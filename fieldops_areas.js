@@ -462,7 +462,7 @@
       if (typeof trayTA === 'function') trayTA();
     };
     const style = document.createElement('style');
-    style.textContent = '.pd-tool{position:relative}.pd-fav{position:absolute;top:2px;right:4px;font-size:14px;color:#8a8b7a;line-height:1}.pd-fav.on{color:#a49f2a}.pd-tool.is-fav{outline:2px solid #a49f2a;outline-offset:-2px;border-radius:10px}';
+    style.textContent = '.pd-tool{position:relative}.pd-fav{position:absolute;top:2px;right:4px;font-size:14px;color:#8a8b7a;line-height:1}.pd-fav.on{color:var(--accent)}.pd-tool.is-fav{outline:2px solid var(--accent);outline-offset:-2px;border-radius:10px}';
     document.head.appendChild(style);
     if (typeof window.trayInit === 'function') window.trayInit();
   })();

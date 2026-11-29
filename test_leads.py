@@ -161,12 +161,19 @@ class LeadsTests(unittest.TestCase):
         self.assertIn('Imported 2', html)
         self.assertIn('List Acme Warehouse', html)
         self.assertIn('class="fit-badge fit-A"', html)
-        self.assertIn('Zack', html)
+        self.assertIn('Imported', html)
+        self.assertNotIn('Zack', html)
         self.assertIn('>Call</a>', html)
         self.assertIn('tel:+17135552100', html)
         self.assertIn('>Notes</a>', html)
         self.assertIn('>Start survey</button>', html)
-        self.assertIn('Import Zack leads', html)
+        self.assertIn('Import leads', html)
+        self.assertIn('id="import-leads"', html)
+        self.assertIn('href="/leads#import-leads"', html)
+        self.assertIn('title="Fit"', html)
+        self.assertNotIn('Import Zack', html)
+        self.assertNotIn('#import-zack', html)
+        self.assertNotIn('zack-import', html)
         # sort by fit: A before B
         a = html.find('List Acme Warehouse')
         b = html.find('List Bayou Offices')
@@ -178,7 +185,7 @@ class LeadsTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         html = r.get_data(as_text=True)
         self.assertIn('List Acme Warehouse', html)
-        self.assertNotIn('Import Zack leads', html)
+        self.assertNotIn('Import leads', html)
         r = self.c.post('/leads/import', data={'payload': payload}, follow_redirects=False)
         self.assertEqual(r.status_code, 403)
         self.c.get('/logout')
@@ -302,6 +309,31 @@ class LeadsTests(unittest.TestCase):
         html = self.c.get('/leads').get_data(as_text=True)
         self.assertIn('name="_csrf"', html)
         self.assertIn('action="/leads/import"', html)
+
+
+    def test_source_label_maps_zack_and_created_by_is_user(self):
+        self.assertEqual(leads.source_label('zack'), 'Imported')
+        self.assertTrue(leads.is_draft_note('Draft email (not sent)\nSubject: Hi'))
+        self.assertTrue(leads.is_draft_note('Zack draft email (not sent)\nSubject: Hi'))
+        self.login()
+        payload = zack_payload('Byline', phone_a='713-555-4100', phone_b='713-555-4200')
+        r = self.c.post('/leads/import', data={'payload': payload}, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        conn = fo.get_db()
+        row = conn.execute(
+            "SELECT created_by, lead_source FROM opportunities WHERE title LIKE 'Byline%' ORDER BY id LIMIT 1"
+        ).fetchone()
+        notes = list(conn.execute(
+            "SELECT created_by, body FROM crm_activities WHERE body LIKE '%Draft email%' ORDER BY id DESC LIMIT 1"))
+        conn.close()
+        self.assertIsNotNone(row)
+        self.assertEqual(row['created_by'], 'Roland')
+        self.assertEqual(row['lead_source'], 'zack')
+        self.assertTrue(notes)
+        self.assertEqual(notes[0]['created_by'], 'Roland')
+        self.assertNotIn('Zack import', notes[0]['created_by'] or '')
+        self.assertIn('Draft email (not sent)', notes[0]['body'])
+        self.c.get('/logout')
 
 
 if __name__ == '__main__':

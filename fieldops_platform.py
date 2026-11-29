@@ -1283,7 +1283,7 @@ def register(fo):
                sel(st_opts, vals.get('site_id'), blank='None yet'),
                sel(OPP_STAGES, vals.get('stage') or 'lead', blank=None),
                h(str(amt)),
-               sel(fo.LEAD_SOURCES if hasattr(fo,'LEAD_SOURCES') else [('zack','Zack'),('website','Website'),('referral','Referral'),('google','Google'),('repeat','Repeat'),('other','Other')], vals.get('lead_source') or '', blank='None'),
+               sel(fo.LEAD_SOURCES if hasattr(fo,'LEAD_SOURCES') else [('zack','Imported'),('website','Website'),('referral','Referral'),('google','Google'),('repeat','Repeat'),('other','Other')], vals.get('lead_source') or '', blank='None'),
                sel([('A','A'),('B','B'),('C','C')], vals.get('fit_grade') or '', blank='None'),
                '' if (vals.get('stage')=='lost') else 'none',
                sel(fo.LOST_REASONS if hasattr(fo,'LOST_REASONS') else [('price','Price'),('timing','Timing'),('no_fit','No fit'),('no_response','No response'),('competitor','Lost to competitor'),('other','Other')], vals.get('lost_reason') or '', blank='Pick a reason'),

@@ -308,16 +308,16 @@ def register(fo):
 {{ theme_css|safe }}
 <style>
 *{box-sizing:border-box}
-body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:var(--soft,#f7f6ef);color:var(--ink,#1d1f14);margin:0}
+body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:var(--soft);color:var(--ink);margin:0}
 .wrap{max-width:880px;margin:0 auto;padding:24px 20px 48px}
-.hdr{display:flex;align-items:center;gap:16px;border-bottom:2px solid var(--accent,#a49f2a);padding-bottom:16px;margin-bottom:20px}
+.hdr{display:flex;align-items:center;gap:16px;border-bottom:2px solid var(--accent);padding-bottom:16px;margin-bottom:20px}
 .hdr img{height:52px}
 h1{font-size:1.7rem;margin:8px 0 4px}
-h2{font-size:1.05rem;color:var(--heading,#5f5b16);margin:22px 0 8px;border-bottom:2px solid var(--accent,#a49f2a);padding-bottom:4px}
+h2{font-size:1.05rem;color:var(--heading);margin:22px 0 8px;border-bottom:2px solid var(--accent);padding-bottom:4px}
 .muted{color:#6b6d60}
 .card{background:#fff;border:1px solid #ecece6;border-radius:14px;padding:14px 16px;margin:8px 0}
-.pill{display:inline-block;background:var(--chip,#f3f0e0);color:var(--heading,#6b6a16);border-radius:8px;padding:2px 8px;font-size:.8rem;font-weight:700}
-.btn{display:inline-block;background:linear-gradient(145deg,var(--gold,#baa205),var(--brand,#7a7a12));color:var(--on-brand,#fff);border:0;padding:12px 18px;border-radius:10px;font-weight:700;text-decoration:none;font-size:1rem}
+.pill{display:inline-block;background:var(--chip);color:var(--heading);border-radius:8px;padding:2px 8px;font-size:.8rem;font-weight:700}
+.btn{display:inline-block;background:linear-gradient(145deg,var(--gold),var(--brand));color:var(--on-brand);border:0;padding:12px 18px;border-radius:10px;font-weight:700;text-decoration:none;font-size:1rem}
 .btn.ghost{background:#fff;color:#1d1f14;border:1px solid #ecece6}
 input,textarea,select{width:100%;padding:12px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:6px 0;font-family:inherit}
 label{font-weight:650;display:block;margin-top:8px}

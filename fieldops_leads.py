@@ -1,8 +1,8 @@
 """Leads on top of the existing Sales opportunities board.
 
-Office and estimators can work leads. Subs get 403. Zack's weekly files
-are imported by an office upload or paste (the live app cannot read the
-box). Draft emails are stored as notes only and are never sent.
+Office and estimators can work leads. Subs get 403. Office can import
+leads with an upload or paste. Draft emails are stored as notes only
+and are never sent.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import fieldops_platform as plat
 import fieldops_crm as crm
 
 LEAD_SOURCES = [
-    ('zack', 'Zack'),
+    ('zack', 'Imported'),
     ('website', 'Website'),
     ('referral', 'Referral'),
     ('google', 'Google'),
@@ -35,7 +35,7 @@ LOST_REASONS = [
 ]
 LOST_SET = {k for k, _ in LOST_REASONS}
 OPEN_STAGES = ('lead', 'qualified', 'estimating', 'proposal')
-DRAFT_MARK = 'Zack draft email (not sent)'
+DRAFT_MARK = 'Draft email (not sent)'
 CONTACT_DAYS = 2
 STALE_DAYS = 7
 
@@ -46,7 +46,7 @@ FORBIDDEN_HTML = (
     '<style>body{font-family:-apple-system,Arial,sans-serif;max-width:520px;'
     'margin:48px auto;padding:20px;color:#111;background:#f7f6ef}'
     'h1{font-size:1.6rem;margin:0 0 12px}p{line-height:1.45}'
-    'a{color:#6b6a16;font-weight:700}</style></head>'
+    'a{color:var(--heading);font-weight:700}</style></head>'
     '<body><h1>Office and estimators</h1>'
     '<p>Leads are for the office and estimators.</p>'
     '<p><a href="/">Back</a></p></body></html>'
@@ -123,7 +123,8 @@ def init_schema(conn):
 
 
 def is_draft_note(body):
-    return (body or '').lstrip().startswith(DRAFT_MARK)
+    text = (body or '').lstrip()
+    return text.startswith(DRAFT_MARK) or text.startswith('Zack draft email (not sent)')
 
 
 def touch_opportunity(conn, opportunity_id, contacted=False, when=None):
@@ -266,7 +267,7 @@ def normalize_record(raw, default_source='zack'):
 
 
 def parse_leads_payload(text, filename=''):
-    """Return (records, error). Accepts Zack JSON or a CSV with a header row."""
+    """Return (records, error). Accepts JSON or a CSV with a header row."""
     raw = (text or '').strip()
     if not raw:
         return [], 'Paste or upload a JSON or CSV file first.'
@@ -403,7 +404,7 @@ def import_leads(conn, records, created_by='', when=None, created_at=None):
             crm.add_activity(
                 conn, 'note', rec['draft'], company_id=co['id'],
                 contact_id=contact['id'] if contact else None, opportunity_id=oid,
-                happened_at=created_at, created_by=created_by or 'Zack import')
+                happened_at=created_at, created_by=created_by or '')
         ids.append(oid)
         added += 1
     return {'added': added, 'skipped': skipped, 'errors': errors, 'ids': ids}
@@ -639,7 +640,7 @@ def register(fo):
         g = (grade or '').upper()
         if g not in FIT_GRADES:
             return ''
-        return '<span class="fit-badge fit-%s" title="Zack fit">%s</span>' % (g, g)
+        return '<span class="fit-badge fit-%s" title="Fit">%s</span>' % (g, g)
 
     def load_leads(conn, source='', fit='', need='', sort='fit'):
         sql = '''SELECT o.*, c.name AS company, s.name AS site_name, s.address AS site_address,
@@ -790,19 +791,19 @@ def register(fo):
         import_html = ''
         if is_office:
             import_html = (
-                '<div class="plat-panel" id="zack-import"><h2>Import Zack leads</h2>'
-                '<p class="muted">The live app cannot read files on the box. Upload or paste Zack\'s weekly '
-                'JSON or CSV here. Duplicates are skipped by company plus address, or by phone. '
+                '<div class="plat-panel" id="import-leads"><h2>Import leads</h2>'
+                '<p class="muted">Upload or paste a JSON or CSV file. Leads are added to this company only. '
+                'Duplicates are skipped by company plus address, or by phone. '
                 'Draft emails are saved as notes only and are never sent.</p>'
                 '<form class="plat-form" method="post" action="/leads/import" enctype="multipart/form-data">'
                 '<label>JSON or CSV file</label><input type="file" name="file" accept=".json,.csv,application/json,text/csv">'
                 '<label>Or paste the file</label><textarea name="payload" rows="8" placeholder="Paste JSON or CSV"></textarea>'
-                '<button class="plat-btn plat-btn-gold" type="submit">Import Zack leads</button></form></div>'
+                '<button class="plat-btn plat-btn-gold" type="submit">Import leads</button></form></div>'
             )
         board_link = '<a class="plat-btn plat-btn-ghost" href="/opportunities">Board</a>'
         actions = board_link
         if is_office:
-            actions = '<a class="plat-btn plat-btn-gold" href="/leads#import-zack">Import Zack leads</a> ' + actions
+            actions = '<a class="plat-btn plat-btn-gold" href="/leads#import-leads">Import leads</a> ' + actions
         actions += ' <a class="plat-btn plat-btn-ghost" href="/opportunities/new">+ Opportunity</a>'
         body = filters + cards + import_html
         return page('Leads', body, back='/sales', kicker='Sales', actions=actions, msg=flash)
@@ -820,11 +821,11 @@ def register(fo):
             try:
                 payload = storage.read().decode('utf-8-sig', errors='replace')
             except Exception:
-                return page('Import Zack leads', '<p>That file could not be read.</p>',
+                return page('Import leads', '<p>That file could not be read.</p>',
                             back='/leads', msg='Could not read the file.')
         recs, err = parse_leads_payload(payload, filename=filename)
         if err:
-            return page('Import Zack leads', '<p>%s</p><p><a href="/leads">Back to Leads</a></p>' % h(err),
+            return page('Import leads', '<p>%s</p><p><a href="/leads">Back to Leads</a></p>' % h(err),
                         back='/leads', msg=err)
         conn = fo.get_db()
         # Prefer a created date from the filename (leads_2026-11-18.json) so aging is honest.

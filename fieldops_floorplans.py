@@ -147,7 +147,7 @@ def create_plan_job(conn, fo, title, customer, address, job_id='', tech=''):
 
 def _star_svg(on):
     if on:
-        return ('<svg viewBox="0 0 24 24" width="22" height="22" fill="var(--accent,#a49f2a)" stroke="var(--accent,#a49f2a)" '
+        return ('<svg viewBox="0 0 24 24" width="22" height="22" fill="var(--accent)" stroke="var(--accent)" '
                 'stroke-width="1.5" aria-hidden="true"><path d="M12 3.2l2.6 5.4 6 .9-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.3-4.2 6-.9z"/></svg>')
     return ('<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#8a8b7a" '
             'stroke-width="1.8" aria-hidden="true"><path d="M12 3.2l2.6 5.4 6 .9-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.3-4.2 6-.9z"/></svg>')
@@ -196,13 +196,13 @@ LIST_CSS = '''
 <style>
 .fp-page{max-width:980px}
 .fp-search{display:flex;gap:8px;margin:0 0 14px}
-.fp-search input{flex:1;min-width:0;padding:12px 14px;border:1px solid var(--line,#ecece6);border-radius:12px;font-size:1rem}
+.fp-search input{flex:1;min-width:0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;font-size:1rem}
 .fp-actions{margin:0 0 14px}
 .fp-list{display:flex;flex-direction:column;gap:10px}
-.fp-row{display:grid;grid-template-columns:44px 1fr auto;gap:10px 12px;align-items:center;background:#fff;border:1px solid var(--line,#ecece6);border-radius:16px;padding:12px 14px}
-.fp-row.fav{border-color:var(--accent,#a49f2a);box-shadow:0 0 0 1px color-mix(in srgb, var(--accent,#a49f2a) 25%, transparent)}
+.fp-row{display:grid;grid-template-columns:44px 1fr auto;gap:10px 12px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px 14px}
+.fp-row.fav{border-color:var(--accent);box-shadow:0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent)}
 .fav-btn{width:44px;height:44px;border:0;background:none;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;color:#8a8b7a;padding:0}
-.fav-btn.on{color:var(--accent,#a49f2a)}
+.fav-btn.on{color:var(--accent)}
 .fp-title{font-size:1.05rem}
 .fp-btns{display:flex;flex-direction:column;gap:8px;min-width:140px}
 .fp-btns a{text-align:center;text-decoration:none}
@@ -225,7 +225,7 @@ LIST_JS = '''
     btn.setAttribute('aria-pressed', yes ? 'true' : 'false');
     btn.setAttribute('aria-label', yes ? 'Remove from favorites' : 'Add to favorites');
     btn.innerHTML = yes
-      ? '<svg viewBox="0 0 24 24" width="22" height="22" fill="var(--accent,#a49f2a)" stroke="var(--accent,#a49f2a)" stroke-width="1.5" aria-hidden="true"><path d="M12 3.2l2.6 5.4 6 .9-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.3-4.2 6-.9z"/></svg>'
+      ? '<svg viewBox="0 0 24 24" width="22" height="22" fill="var(--accent)" stroke="var(--accent)" stroke-width="1.5" aria-hidden="true"><path d="M12 3.2l2.6 5.4 6 .9-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.3-4.2 6-.9z"/></svg>'
       : '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#8a8b7a" stroke-width="1.8" aria-hidden="true"><path d="M12 3.2l2.6 5.4 6 .9-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.3-4.2 6-.9z"/></svg>';
     var row = btn.closest('.fp-row');
     if(row) row.classList.toggle('fav', yes);

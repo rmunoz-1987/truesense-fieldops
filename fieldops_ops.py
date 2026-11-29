@@ -17,7 +17,7 @@ CO_STATUS = ('draft', 'sent', 'accepted')
 TS_STATUS = ('open', 'submitted', 'approved')
 DAY_START, DAY_END = 6, 20  # hours shown on the day grid
 DEFAULT_START, DEFAULT_END = '08:00', '16:00'
-SUB_COLORS = ['#3d4a16', '#5f5b16', '#2f3d1a', '#4a3d12', '#3a4a2a', '#6b5a16', '#2c3a18', '#4d4520']
+SUB_COLORS = ['#3d4a16', '#4e5230', '#2f3d1a', '#4a3d12', '#3a4a2a', '#6b5a16', '#2c3a18', '#4d4520']
 
 
 def now_iso():
@@ -69,7 +69,7 @@ def week_monday(d):
 def color_for(sub):
     k = ckey(sub)
     if not k:
-        return '#5f5b16'
+        return '#4e5230'
     return SUB_COLORS[sum(ord(ch) for ch in k) % len(SUB_COLORS)]
 
 
@@ -802,8 +802,8 @@ const SKED = %(json)s;
 <title>Change order · {{ brand.name }}</title>
 {{ theme_css|safe }}
 <style>
-*{box-sizing:border-box}body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:var(--soft,#fcfcfc);color:var(--ink,#111);max-width:640px;margin:auto;padding:16px}
-h1{font-size:1.35rem;margin:10px 0 4px}h2{font-size:1.05rem;color:var(--heading,#6b6a16);margin:22px 0 8px;border-bottom:2px solid var(--accent,#a49f2a);padding-bottom:4px}
+*{box-sizing:border-box}body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:var(--soft);color:var(--ink);max-width:640px;margin:auto;padding:16px}
+h1{font-size:1.35rem;margin:10px 0 4px}h2{font-size:1.05rem;color:var(--heading);margin:22px 0 8px;border-bottom:2px solid var(--accent);padding-bottom:4px}
 .muted{color:#666}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #eee;padding:8px;text-align:left;vertical-align:top}
 .card{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:14px;margin:10px 0}
 input[type=text]{width:100%;padding:14px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:8px 0}
@@ -1241,7 +1241,7 @@ SCHED_CSS = '''
 .sked-head.today{box-shadow:inset 0 -3px 0 #c9a227}
 .sked-name{font-weight:700;background:#fff;position:sticky;left:0;z-index:1}
 .sked-cell{min-height:88px;vertical-align:top;background:#fff}
-.sked-cell.hot,.sked-hour.hot{background:#f3f0e0}
+.sked-cell.hot,.sked-hour.hot{background:var(--chip)}
 .sked-month{display:grid;grid-template-columns:repeat(7,1fr);min-width:640px}
 .sked-month .sked-cell{min-height:110px}
 .sked-mhead{text-align:center;font-size:.75rem;font-weight:700;color:var(--muted);padding:8px;background:#fafaf6}

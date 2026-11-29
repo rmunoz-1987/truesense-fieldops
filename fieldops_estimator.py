@@ -42,7 +42,7 @@ FORBIDDEN_MSG = 'This is an office area. It is not part of the estimator workspa
 
 FORBIDDEN_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Office only</title>
 <style>body{font-family:-apple-system,Arial,sans-serif;max-width:520px;margin:48px auto;padding:20px;color:#111;background:#f7f6ef}
-h1{font-size:1.6rem;margin:0 0 12px}p{line-height:1.45}a{color:#6b6a16;font-weight:700}</style></head>
+h1{font-size:1.6rem;margin:0 0 12px}p{line-height:1.45}a{color:var(--heading);font-weight:700}</style></head>
 <body><h1>Office only</h1><p>This page is for the office. It is not part of the estimator workspace.</p>
 <p><a href="/">Back to Today</a></p></body></html>'''
 

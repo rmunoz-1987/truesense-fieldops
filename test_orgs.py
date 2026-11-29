@@ -428,12 +428,16 @@ class OrgTests(unittest.TestCase):
         orders = self.c.get('/orders').get_data(as_text=True)
         m = re.search(r'name="adi_account" value="([^"]*)"', orders)
         self.assertIsNotNone(m)
-        self.assertEqual(m.group(1), '')  # Datacom supplier left blank
+        dc_acct = m.group(1) or ''
         self.switch(1)
         orders = self.c.get('/orders').get_data(as_text=True)
         m = re.search(r'name="adi_account" value="([^"]*)"', orders)
         self.assertIsNotNone(m)
-        self.assertTrue(m.group(1) or '463208' in orders)
+        ts_acct = m.group(1) or ''
+        self.assertTrue(ts_acct or '463208' in orders)
+        # Accounts are per company; Datacom must not inherit the True Sense number.
+        if ts_acct == '463208':
+            self.assertNotEqual(dc_acct, '463208')
         self.c.get('/logout')
 
     def test_datacom_agreement_is_separate(self):
@@ -601,6 +605,42 @@ class OrgTests(unittest.TestCase):
         self.assertAlmostEqual(pdf_rgb[1], 128/255.0, places=3)
         self.assertAlmostEqual(pdf_rgb[2], 128/255.0, places=3)
         self.switch(1)
+        self.c.get('/logout')
+
+
+    def test_datacom_pages_have_no_true_sense_hex(self):
+        ts_hex = ('#7a7a12', '#a49f2a', '#baa205', '#dab703', '#5f5b16', '#f3f0e0', '#6b6a16')
+        login(self.c)
+        self.switch(2)
+        pages = ('/', '/leads', '/opportunities', '/settings', '/sales', '/quote', '/orders')
+        for path in pages:
+            r = self.c.get(path)
+            self.assertEqual(r.status_code, 200, path)
+            html = r.get_data(as_text=True).lower()
+            for hx in ts_hex:
+                self.assertNotIn(hx, html, '%s still has %s' % (path, hx))
+        self.switch(1)
+        self.c.get('/logout')
+
+    def test_datacom_adi_account_is_separate(self):
+        login(self.c)
+        self.switch(1)
+        r = self.c.post('/orders', data={'adi_account': '463208'}, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        html = r.get_data(as_text=True)
+        self.assertIn('value="463208"', html)
+        self.switch(2)
+        r = self.c.post('/orders', data={'adi_account': '44125'}, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        html = r.get_data(as_text=True)
+        self.assertIn('value="44125"', html)
+        self.assertNotIn('value="463208"', html)
+        self.assertIn('7425 Pinemont Dr', html)
+        self.assertIn('Matthew.Lonnecker@adiglobal.com', html)
+        self.switch(1)
+        html = self.c.get('/orders').get_data(as_text=True)
+        self.assertIn('value="463208"', html)
+        self.assertNotIn('value="44125"', html)
         self.c.get('/logout')
 
 

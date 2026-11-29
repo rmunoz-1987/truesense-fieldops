@@ -472,10 +472,10 @@ L.map(i=>'<div class="fo-i"><div><b>'+esc(i.label)+'</b><br><span>'+new Date(i.a
 pn.querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{if(confirm('Discard this item? It will not upload.')){await del(+b.dataset.d);paint()}});
 pn.querySelector('#fo-retry').onclick=async()=>{for(const i of await all())if(i.state!=='failed'){i.state='wait';await put(i)}flush()};
 pn.querySelector('#fo-close').onclick=()=>pn.remove()}
-const css=document.createElement('style');css.textContent='#fo-pill{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));z-index:99999;background:var(--accent,#a49f2a);color:#fff;border:0;border-radius:999px;padding:12px 18px;min-height:44px;font:700 1rem system-ui,sans-serif;box-shadow:0 3px 12px rgba(0,0,0,.25);max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#fo-pill.bad{background:#b00020}'+
-'#fo-panel{position:fixed;left:8px;right:8px;bottom:calc(70px + env(safe-area-inset-bottom));z-index:99999;background:#fff;border:2px solid var(--accent,#a49f2a);border-radius:14px;padding:14px;box-shadow:0 6px 24px rgba(0,0,0,.25);max-width:520px;margin:0 auto;max-height:70vh;overflow:auto;font-family:system-ui,sans-serif}'+
+const css=document.createElement('style');css.textContent='#fo-pill{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));z-index:99999;background:var(--accent);color:#fff;border:0;border-radius:999px;padding:12px 18px;min-height:44px;font:700 1rem system-ui,sans-serif;box-shadow:0 3px 12px rgba(0,0,0,.25);max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#fo-pill.bad{background:#b00020}'+
+'#fo-panel{position:fixed;left:8px;right:8px;bottom:calc(70px + env(safe-area-inset-bottom));z-index:99999;background:#fff;border:2px solid var(--accent);border-radius:14px;padding:14px;box-shadow:0 6px 24px rgba(0,0,0,.25);max-width:520px;margin:0 auto;max-height:70vh;overflow:auto;font-family:system-ui,sans-serif}'+
 '#fo-panel .fo-h{font-weight:800;font-size:1.2rem}#fo-panel .fo-s{color:#555;margin:4px 0 8px}#fo-panel .fo-i{display:flex;gap:8px;align-items:center;justify-content:space-between;border-top:1px solid #eee;padding:8px 0}#fo-panel .fo-i span{color:#666;font-size:.9rem}'+
-'#fo-panel .fo-i button{min-height:44px;border:2px solid #b00020;color:#b00020;background:#fff;border-radius:10px;font-weight:700;padding:0 12px}#fo-panel .fo-b{display:block;width:100%;min-height:48px;margin-top:8px;border:0;border-radius:12px;background:var(--accent,#a49f2a);color:#fff;font-weight:800;font-size:1.05rem;text-align:center;line-height:48px;text-decoration:none;padding:0}#fo-panel .fo-g{background:#eee;color:#111}'+
+'#fo-panel .fo-i button{min-height:44px;border:2px solid #b00020;color:#b00020;background:#fff;border-radius:10px;font-weight:700;padding:0 12px}#fo-panel .fo-b{display:block;width:100%;min-height:48px;margin-top:8px;border:0;border-radius:12px;background:var(--accent);color:#fff;font-weight:800;font-size:1.05rem;text-align:center;line-height:48px;text-decoration:none;padding:0}#fo-panel .fo-g{background:#eee;color:#111}'+
 '#fo-toast{position:fixed;left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom));z-index:99999;background:#222;color:#fff;border-radius:12px;padding:14px;font:600 1rem system-ui,sans-serif;text-align:center;opacity:0;pointer-events:none;transition:opacity .2s;max-width:520px;margin:0 auto}#fo-toast.show{opacity:1}';
 document.head.appendChild(css);
 document.addEventListener('submit',async e=>{const f=e.target;if(!f.hasAttribute('data-outbox'))return;if(f._go)return;e.preventDefault();
@@ -483,7 +483,7 @@ let up=navigator.onLine!==false;if(up){try{const c=new AbortController(),t=setTi
 if(up){f._go=1;f.submit();return}
 await enqueue(f.action||location.href,{method:'POST',body:new FormData(f)},f.getAttribute('data-outbox'),true);
 f.querySelectorAll('[type=submit]').forEach(b=>b.disabled=false);
-const m=document.createElement('div');m.className='card';m.id='fo-saved';m.style.cssText='border:2px solid var(--accent,#a49f2a);text-align:center;font-weight:700;font-size:1.1rem;padding:14px;margin:10px 0';m.textContent='Saved on this phone. It will send to the office when you have signal. You can go back to the job.';f.replaceWith(m)},true);
+const m=document.createElement('div');m.className='card';m.id='fo-saved';m.style.cssText='border:2px solid var(--accent);text-align:center;font-weight:700;font-size:1.1rem;padding:14px;margin:10px 0';m.textContent='Saved on this phone. It will send to the office when you have signal. You can go back to the job.';f.replaceWith(m)},true);
 const go=()=>{paint();flush()};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();
 window.addEventListener('online',flush);document.addEventListener('visibilitychange',()=>{if(!document.hidden)flush()});setInterval(()=>{all().then(L=>{if(L.some(i=>i.state!=='failed'))flush()}).catch(()=>{})},30000)})();
 '''
@@ -644,7 +644,7 @@ ICONS = {
 }
 
 SHELL_CSS = """<style id="shell-css">
-:root{--brand:#7a7a12;--gold:#baa205;--gold2:#dab703;--accent:#a49f2a;--ink:#1d1f14;--muted:#6b6d60;--line:#ecece6;--soft:#f7f6ef;--card:#fff;--on-brand:#fff;--heading:#5f5b16;--chip:#f3f0e0;--switch-on:#6b6a16;
+:root{--card:#fff;--on-brand:#fff;
 --shadow:0 1px 2px rgba(29,31,20,.06),0 8px 24px rgba(29,31,20,.06);--r:16px;
 --display:"Palatino Linotype",Palatino,"Book Antiqua",Georgia,"Times New Roman",serif;
 --text:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
@@ -663,7 +663,7 @@ display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"logo switc
 .fo-brand{grid-area:logo;display:flex;align-items:center;gap:8px;min-width:0}
 .fo-org-switch{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
 .fo-org-btn{appearance:none;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:5px 10px;font-weight:700;font-size:.78rem;cursor:pointer;line-height:1.2}
-.fo-org-btn.on{background:var(--switch-on,var(--brand));color:var(--on-brand,#fff);border-color:var(--switch-on,var(--brand))}
+.fo-org-btn.on{background:var(--switch-on,var(--brand));color:var(--on-brand);border-color:var(--switch-on,var(--brand))}
 
 .fo-swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin:12px 0}
 .fo-swatch{display:flex;align-items:center;gap:10px;background:var(--card,#fff);border:1px solid var(--line);border-radius:12px;padding:10px}
@@ -706,7 +706,7 @@ display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"logo switc
 .fo-seg a{flex:1;text-align:center;padding:10px 6px;border-radius:10px;color:var(--muted);text-decoration:none;font-weight:700}.fo-seg a.on{background:#fff;color:var(--ink);box-shadow:var(--shadow)}
 html.fo-shell .job,html.fo-shell .card{border:1px solid var(--line)!important;border-radius:var(--r)!important;box-shadow:var(--shadow);background:#fff}
 html.fo-shell .big-btn,html.fo-shell .btn,html.fo-shell .plat-btn{border-radius:14px!important;font-weight:700;letter-spacing:.1px;min-height:48px}
-html.fo-shell .big-btn:not(.gray):not(.green):not(.stop):not(.red){background:linear-gradient(145deg,var(--gold),var(--brand));color:var(--on-brand,#fff)}
+html.fo-shell .big-btn:not(.gray):not(.green):not(.stop):not(.red){background:linear-gradient(145deg,var(--gold),var(--brand));color:var(--on-brand)}
 html.fo-shell input,html.fo-shell select,html.fo-shell textarea{border-radius:12px!important;font-family:inherit}
 html.fo-shell .tile{border-radius:16px;box-shadow:var(--shadow);border-color:var(--line)}
 .fo-page-h{display:flex;align-items:center;gap:10px;margin:4px 0 12px}.fo-page-h h1{margin:0}
@@ -744,7 +744,7 @@ html.fo-estimator .fo-switch,html.fo-estimator .fo-fab-btn{display:none!importan
 .plat-dot{color:var(--accent)}
 .plat-actions{display:flex;flex-wrap:wrap;gap:8px}
 .plat-btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 18px;border-radius:999px;font-weight:700;text-decoration:none;border:0;cursor:pointer;font-size:1rem;font-family:inherit}
-.plat-btn-gold{background:linear-gradient(145deg,var(--gold),var(--brand));color:var(--on-brand,#fff)}
+.plat-btn-gold{background:linear-gradient(145deg,var(--gold),var(--brand));color:var(--on-brand)}
 .plat-btn-ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
 .plat-msg{background:#fff;border:1px solid var(--line);border-left:5px solid var(--accent);border-radius:12px;padding:12px 14px;margin:0 0 14px}
 .plat-cards{display:grid;grid-template-columns:1fr;gap:12px}
@@ -808,7 +808,7 @@ html.fo-estimator .fo-switch,html.fo-estimator .fo-fab-btn{display:none!importan
   .plat-col{background:rgba(255,255,255,.5);border:1px solid var(--line);border-radius:14px;padding:10px;flex:1 0 186px;min-width:186px}
   .plat-col-h{white-space:nowrap}
   .plat-col .plat-card{margin-bottom:8px;min-height:72px}
-.plat-col.over{outline:2px solid var(--gold,#a49f2a);background:#fff}
+.plat-col.over{outline:2px solid var(--gold);background:#fff}
 .plat-opp{position:relative;cursor:grab;touch-action:none;user-select:none}
 .plat-opp:active{cursor:grabbing}
 .plat-opp.dragging{opacity:.45}
@@ -840,7 +840,7 @@ html.fo-estimator .fo-switch,html.fo-estimator .fo-fab-btn{display:none!importan
 html[data-theme=dark]{filter:invert(.93) hue-rotate(180deg);background:#fff}
 html[data-theme=dark] img,html[data-theme=dark] video,html[data-theme=dark] canvas,html[data-theme=dark] .leaflet-container,html[data-theme=dark] iframe,html[data-theme=dark] [style*="background-image"]{filter:invert(1) hue-rotate(180deg)}
 html[data-theme=dark] .leaflet-container img{filter:none}
-.plat-link-btn{background:none;border:0;color:var(--gold,#6b6a16);padding:0;font:inherit;font-weight:650;cursor:pointer;text-decoration:underline}
+.plat-link-btn{background:none;border:0;color:var(--gold);padding:0;font:inherit;font-weight:650;cursor:pointer;text-decoration:underline}
 .plat-mini-actions{display:flex;flex-wrap:wrap;gap:10px 16px;margin-top:6px}
 .cat-row{display:grid;grid-template-columns:minmax(8em,2fr) 6em 5em 7em 6em 6em auto;gap:6px 8px;align-items:end;margin:0 0 8px}
 .cat-row label{display:flex;flex-direction:column;gap:2px;font-size:.75rem;font-weight:650;color:var(--muted);margin:0}
@@ -1973,7 +1973,7 @@ data_report()
 
 HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Field Ops"><title>True Sense Field</title>
 <style>
-:root{--bg:#fcfcfc;--card:#fff;--accent:#a49f2a;--text:#111;--muted:#666;--border:#e5e5e5}
+:root{--bg:var(--soft);--card:#fff;--text:var(--ink);--muted:var(--muted);--border:var(--line)}
 *,*::before,*::after{box-sizing:border-box}
 .job{overflow-wrap:anywhere}
 body{margin:0;font-family:-apple-system,sans-serif;background:var(--bg);color:var(--text);padding:12px;max-width:480px;margin:auto}
@@ -1987,7 +1987,7 @@ body{margin:0;font-family:-apple-system,sans-serif;background:var(--bg);color:va
 .big-btn.green{background:#2d6a4f}.big-btn.stop{background:#b00020}
 .hidden{display:none}#detail.guided>[id^="sec-"]:not(.focus){display:none}
 #steps-box{margin:8px 0}.stp-bar{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.stp{flex:1 1 30%;min-width:96px;padding:8px 6px;border-radius:8px;background:#eee;color:#333;font-size:.85rem;font-weight:600;text-align:center}
-.stp.done{background:#2e7d32;color:#fff}.stp.cur{outline:3px solid #a49f2a;background:#fff}#next-btn{font-size:1.4rem;padding:22px}#toast{position:fixed;left:10px;right:10px;top:10px;z-index:60;pointer-events:none;background:#111;color:#fff;padding:16px;border-radius:12px;font-size:1.15rem;font-weight:700;text-align:center}.fs-row{display:flex;align-items:center;gap:8px;margin:6px 0}.fs-row span{flex:1;font-weight:600}.fs-row select{flex:0 0 120px;padding:10px;font-size:1rem}.fs-sig{width:100%;height:140px;border:2px solid #ddd;border-radius:10px;touch-action:none;background:#fff}#next-btn:disabled{background:#999}.stp-why{color:#b00020;font-weight:700;text-align:center;margin:4px 0;font-size:1.05rem}
+.stp.done{background:#2e7d32;color:#fff}.stp.cur{outline:3px solid var(--accent);background:#fff}#next-btn{font-size:1.4rem;padding:22px}#toast{position:fixed;left:10px;right:10px;top:10px;z-index:60;pointer-events:none;background:#111;color:#fff;padding:16px;border-radius:12px;font-size:1.15rem;font-weight:700;text-align:center}.fs-row{display:flex;align-items:center;gap:8px;margin:6px 0}.fs-row span{flex:1;font-weight:600}.fs-row select{flex:0 0 120px;padding:10px;font-size:1rem}.fs-sig{width:100%;height:140px;border:2px solid #ddd;border-radius:10px;touch-action:none;background:#fff}#next-btn:disabled{background:#999}.stp-why{color:#b00020;font-weight:700;text-align:center;margin:4px 0;font-size:1.05rem}
 .chk{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);font-size:1rem}
 .chk input{width:24px;height:24px;margin:0;accent-color:var(--accent)}
 .day{font-weight:700;color:var(--accent);margin:16px 0 6px}
@@ -2009,7 +2009,7 @@ body.office{max-width:1100px;background:#fff}body.office #detail{max-width:480px
 body.office #home .tiles4{gap:10px;margin:4px 0 12px}
 body.office #home .tiles4 .tile{position:relative;display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto auto;column-gap:10px;align-items:center;text-align:left;padding:14px;border:1px solid var(--border);border-radius:16px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.04),0 4px 14px rgba(0,0,0,.05);min-height:84px;overflow:hidden}
 body.office #home .tiles4 .tile:before{content:'';position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--accent)}
-body.office #home .tiles4 .ti{grid-row:1/3;width:44px;height:44px;border-radius:12px;background:#f7f6ea;color:var(--accent);display:flex;align-items:center;justify-content:center}
+body.office #home .tiles4 .ti{grid-row:1/3;width:44px;height:44px;border-radius:12px;background:var(--soft);color:var(--accent);display:flex;align-items:center;justify-content:center}
 body.office #home .tiles4 .tile b{font-size:1.9rem;line-height:1.1;color:var(--text)}
 body.office #home .tiles4 .tl{font-size:.92rem;color:var(--muted);font-weight:600}
 body.office #home .tiles4 .tile.red:before{background:#b00020}body.office #home .tiles4 .tile.red .ti{background:#fdecea;color:#b00020}body.office #home .tiles4 .tile.red b{color:#b00020}
@@ -2230,7 +2230,7 @@ canvas.style.touchAction='none';
 function clearSig(){ctx.clearRect(0,0,canvas.width,canvas.height)}
 function esc(v){const d=document.createElement('div');d.textContent=v==null?'':String(v);return d.innerHTML}
 const OFFICE={{ office|tojson }};const VIEW={{ view|tojson }};let F=new URLSearchParams(location.search).get('f')||'';
-function foFavStar(on){return on?'<svg viewBox="0 0 24 24" width="20" height="20" fill="#a49f2a" stroke="#a49f2a" stroke-width="1.5" aria-hidden="true"><path d="M12 3.2l2.6 5.4 6 .9-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.3-4.2 6-.9z"/></svg>':'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#8a8b7a" stroke-width="1.8" aria-hidden="true"><path d="M12 3.2l2.6 5.4 6 .9-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.3-4.2 6-.9z"/></svg>'}
+function foFavStar(on){return on?'<svg viewBox="0 0 24 24" width="20" height="20" fill="var(--accent)" stroke="var(--accent)" stroke-width="1.5" aria-hidden="true"><path d="M12 3.2l2.6 5.4 6 .9-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.3-4.2 6-.9z"/></svg>':'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#8a8b7a" stroke-width="1.8" aria-hidden="true"><path d="M12 3.2l2.6 5.4 6 .9-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.3-4.2 6-.9z"/></svg>'}
 function foFavOn(id){return !!(window.FO_FAVS&&(window.FO_FAVS.jobs||[]).indexOf(id)>=0)}
 async function foFavReady(){if(window.FO_FAVS&&window.FO_FAVS.jobs)return;try{window.FO_FAVS=await (await fetch('/api/favorites')).json()}catch(e){window.FO_FAVS={jobs:[]}}}
 function foFavToggle(btn){const want=!btn.classList.contains('on');fetch('/api/favorites',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:btn.getAttribute('data-kind'),item_key:btn.getAttribute('data-key'),on:want})}).then(r=>r.json().then(d=>({ok:r.ok,d}))).then(res=>{if(!res.ok){alert((res.d&&res.d.error)||'Could not save favorite');return}window.FO_FAVS=Object.assign(window.FO_FAVS||{},res.d);btn.classList.toggle('on',want);btn.setAttribute('aria-pressed',want?'true':'false');btn.setAttribute('aria-label',want?'Remove from favorites':'Add to favorites');btn.innerHTML=foFavStar(want);if(typeof load==='function'&&btn.getAttribute('data-kind')==='job')try{load()}catch(e){}}).catch(()=>alert('Could not save favorite'))}
@@ -2240,7 +2240,7 @@ const dcard=j=>`<div class="job" style="cursor:pointer;position:relative" data-i
 function setF(f){F=F===f?'':f;load()}
 const $id=x=>document.getElementById(x);
 function spark(a,money){const w=120,h=34,m=Math.max(...a,1),n=a.length-1;const pts=a.map((v,i)=>[(i*w/n).toFixed(1),(h-3-(v/m)*(h-6)).toFixed(1)]);
-return '<svg class="fo-spark" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,'+h+' '+pts.map(p=>p.join(',')).join(' ')+' '+w+','+h+'" fill="rgba(186,162,5,.16)"/><polyline points="'+pts.map(p=>p.join(',')).join(' ')+'" fill="none" stroke="#7a7a12" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>'}
+return '<svg class="fo-spark" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,'+h+' '+pts.map(p=>p.join(',')).join(' ')+' '+w+','+h+'" fill="color-mix(in srgb, var(--gold) 16%, transparent)"/><polyline points="'+pts.map(p=>p.join(',')).join(' ')+'" fill="none" stroke="var(--brand)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>'}
 function fwhen(s){if(!s)return'';const d=new Date(/Z|[+-]\d\d:?\d\d$/.test(s)||!/T/.test(s)?s:s+'Z');if(isNaN(d))return s;const t=new Date();const same=d.toDateString()===t.toDateString();return (same?'':d.toLocaleDateString([], {month:'short',day:'numeric'})+' ')+d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}
 let liveMap=null;
 async function loadToday(){await foFavReady();let d;try{d=await (await fetch('/api/today')).json()}catch(e){return}
@@ -2255,7 +2255,7 @@ $id('fo-tjobs').innerHTML=d.today.length?d.today.map(dcard).join(''):'<div class
 const lv=d.live.filter(x=>x.lat!=null&&x.lng!=null);
 $id('fo-live').innerHTML=(d.live.length?(lv.length?'<div id="fo-map"></div>':'')+d.live.map(x=>'<div class="fo-row" data-id="'+esc(x.job)+'" onclick="openJob(this.dataset.id)"><span class="fo-pulse"></span><b>'+esc(x.sub)+'</b> <span class="muted">at '+esc(x.customer||x.title)+' since '+esc(fwhen(x.since))+(x.lat==null?' (no GPS)':'')+'</span></div>').join(''):'<div class="fo-empty">No one is clocked in right now.</div>');
 if(lv.length&&await loadLeaflet()){if(liveMap){liveMap.remove();liveMap=null}liveMap=L.map('fo-map',{zoomControl:false,attributionControl:true});L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(liveMap);
-const b=[];lv.forEach(x=>{L.circleMarker([x.lat,x.lng],{radius:9,color:'#fff',weight:3,fillColor:'#7a7a12',fillOpacity:1}).addTo(liveMap).bindTooltip(x.sub,{permanent:true,direction:'top',offset:[0,-8]});b.push([x.lat,x.lng])});
+const b=[];lv.forEach(x=>{L.circleMarker([x.lat,x.lng],{radius:9,color:'#fff',weight:3,fillColor:(getComputedStyle(document.documentElement).getPropertyValue('--brand').trim()||'#333'),fillOpacity:1}).addTo(liveMap).bindTooltip(x.sub,{permanent:true,direction:'top',offset:[0,-8]});b.push([x.lat,x.lng])});
 if(b.length===1)liveMap.setView(b[0],14);else liveMap.fitBounds(b,{padding:[30,30]})}
 $id('fo-feed').innerHTML=d.feed.length?d.feed.map(f=>'<div class="fo-row" data-id="'+esc(f.job)+'" onclick="openJob(this.dataset.id)"><b>'+esc(f.author)+'</b> <span class="muted">'+esc(f.customer||f.job)+' &middot; '+esc(fwhen(f.at))+'</span><div>'+esc(f.note)+'</div></div>').join(''):'<div class="fo-empty">No activity yet.</div>'}
 
@@ -3596,11 +3596,11 @@ def save_private_notes(job_id):
 CLIENTS_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Clients</title>
 <style>body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:#fcfcfc;color:#111;max-width:480px;margin:auto;padding:12px}
 .job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:16px;margin-bottom:12px}
-.job-id{color:#a49f2a;font-weight:700;font-size:.8rem}a{color:#111}.muted{color:#666}
+.job-id{color:var(--accent);font-weight:700;font-size:.8rem}a{color:#111}.muted{color:#666}
 .btn{display:block;background:#f0f0f0;color:#111;padding:14px;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;margin:8px 0}
-.client{display:block;text-decoration:none}h2{color:#a49f2a;margin:8px 0 12px}img{width:80px;height:80px;object-fit:cover;border-radius:8px;margin:4px 4px 0 0}
+.client{display:block;text-decoration:none}h2{color:var(--accent);margin:8px 0 12px}img{width:80px;height:80px;object-fit:cover;border-radius:8px;margin:4px 4px 0 0}
 input{width:100%;padding:12px;border:1px solid #e5e5e5;border-radius:10px;margin:6px 0;font-size:1rem;box-sizing:border-box}
-.sec{font-weight:600;margin-top:10px;font-size:.9rem}.badge{font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:10px;background:#f0f0f0;color:#333}.folder{font-weight:700;color:#a49f2a;margin:16px 0 6px}summary{cursor:pointer}</style></head><body>
+.sec{font-weight:600;margin-top:10px;font-size:.9rem}.badge{font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:10px;background:#f0f0f0;color:#333}.folder{font-weight:700;color:var(--accent);margin:16px 0 6px}summary{cursor:pointer}</style></head><body>
 <img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;width:auto;object-fit:contain;margin:0 auto 4px;display:block;border-radius:0">
 {% macro bplist(j) %}{% if j.job_type != 'Office Task' and j.blueprints %}<div class="sec">Blueprints ({{ j.blueprints|length }})</div>{% for b in j.blueprints %}<div style="margin:4px 0"><a href="/uploads/{{ b.filename|urlencode }}" target="_blank">{% if b.image %}<img src="/uploads/{{ b.filename|urlencode }}" alt="blueprint" style="width:56px;height:56px;vertical-align:middle">{% else %}&#128196;{% endif %} {{ b.name }}</a></div>{% endfor %}{% endif %}{% endmacro %}
 {% macro photogroups(j) %}{% if j.job_type == 'Survey' %}{% for p in j.photos %}<a href="/uploads/{{ p.filename|urlencode }}" target="_blank"><img src="/uploads/{{ p.filename|urlencode }}" alt="photo"></a>{% else %}<div class="muted">None</div>{% endfor %}{% else %}{% for t,lbl in [('before','Before'),('during','During'),('after','After'),('doors','Doors'),('power','Power'),('network','Network'),('proposed','Proposed locations')] %}{% set g = j.photos|selectattr('photo_type','equalto',t)|list %}{% if loop.index <= 3 or g %}<div class="muted" style="font-size:.85rem;margin-top:4px">{{ lbl }} ({{ g|length }})</div>{% endif %}{% for p in g %}<a href="/uploads/{{ p.filename|urlencode }}" target="_blank"><img src="/uploads/{{ p.filename|urlencode }}" alt="{{ t }}"></a>{% endfor %}{% endfor %}{% endif %}{% endmacro %}
@@ -3609,7 +3609,7 @@ input{width:100%;padding:12px;border:1px solid #e5e5e5;border-radius:10px;margin
 {% if j.job_type == 'Survey' %}<a class="btn" style="background:#6a1b9a;color:#fff" href="/?job={{ j.id|urlencode }}">Open Survey</a>{% endif %}
 {% if j.scope %}<div class="sec">Scope</div><div style="white-space:pre-wrap">{{ j.scope }}</div>{% endif %}
 <div class="sec">{{ {'Service':'Problem &amp; What Was Done','Survey':'Notes','Office Task':'Notes'}.get(j.job_type, 'Notes &amp; Updates')|safe }}</div>{% for u in j.updates %}<div style="padding:4px 0;border-bottom:1px solid #eee"><div class="muted" style="font-size:.8rem">{{ u.created_at }} &middot; {{ u.author }}</div><div style="white-space:pre-wrap">{{ u.note }}</div></div>{% endfor %}{% if j.notes %}<div style="white-space:pre-wrap">{{ j.notes }}</div>{% endif %}{% if not j.notes and not j.updates %}<div class="muted">None</div>{% endif %}
-{% if j.job_type == 'Survey' %}{% set s = j.survey %}{% if j.hub_approved_at %}<div style="font-weight:700;color:#2e7d32">Estimate approved by {{ j.hub_approved_name or 'client' }} on {{ j.hub_approved_at }}</div>{% endif %}<div class="sec">Estimating Site Survey</div><div style="border-left:3px solid #a49f2a;padding-left:8px">
+{% if j.job_type == 'Survey' %}{% set s = j.survey %}{% if j.hub_approved_at %}<div style="font-weight:700;color:#2e7d32">Estimate approved by {{ j.hub_approved_name or 'client' }} on {{ j.hub_approved_at }}</div>{% endif %}<div class="sec">Estimating Site Survey</div><div style="border-left:3px solid var(--accent);padding-left:8px">
 <div><b>Site contact:</b> {{ s.contact_name or '-' }}{% if s.contact_phone %} &middot; {% if s.contact_tel %}<a href="tel:{{ s.contact_tel }}">{{ s.contact_phone }}</a>{% else %}{{ s.contact_phone }}{% endif %}{% endif %}</div>
 {% if s.want_desc %}<div><b>What they want:</b> <span style="white-space:pre-wrap">{{ s.want_desc }}</span></div>{% endif %}
 <div style="margin-top:4px"><b>Site conditions:</b></div><div style="white-space:pre-wrap">{{ s.conditions or '-' }}</div>
@@ -3757,8 +3757,8 @@ app.jinja_env.globals.update(DEV_SYM=DEV_SYM, CAM_DEF=CAM_DEF, CAM_RANGE=CAM_RAN
 
 OPS_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ title }}</title>
 <style>*{box-sizing:border-box}body{font-family:-apple-system,Arial,sans-serif;background:#fff;color:#111;max-width:760px;margin:auto;padding:14px;overflow-wrap:anywhere}
-h1{font-size:1.4rem;margin:8px 0}h2{font-size:1.15rem;color:#a49f2a;border-bottom:2px solid #a49f2a;margin:22px 0 8px}
-.big-btn{display:block;width:100%;text-align:center;padding:16px;border:0;border-radius:10px;background:#a49f2a;color:#fff;font-size:1.1rem;font-weight:700;text-decoration:none;margin:6px 0}
+h1{font-size:1.4rem;margin:8px 0}h2{font-size:1.15rem;color:var(--accent);border-bottom:2px solid var(--accent);margin:22px 0 8px}
+.big-btn{display:block;width:100%;text-align:center;padding:16px;border:0;border-radius:10px;background:var(--accent);color:#fff;font-size:1.1rem;font-weight:700;text-decoration:none;margin:6px 0}
 .big-btn.gray{background:#eee;color:#111}.big-btn.red{background:#c62828}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 140px}
 input,select,textarea{width:100%;padding:13px;border:1px solid #ccc;border-radius:10px;font-size:1rem;margin:4px 0;background:#fff;font-family:inherit}
 label{display:block;font-weight:600;margin-top:6px}.card{border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin:8px 0;background:#fff}
@@ -4017,8 +4017,37 @@ def job_parts_cost(conn, job_id):
     r=conn.execute('SELECT SUM(-qty*IFNULL(unit_cost,0)) c FROM stock_moves WHERE job_id=? AND qty<0',(job_id,)).fetchone()
     return round(r['c'] or 0,2)
 
+def brand_accent():
+    try:
+        import fieldops_orgs as _orgs
+        th=_orgs.theme_of(_orgs.current_branding())
+        return th.get('accent') or th.get('primary') or '#555555'
+    except Exception:
+        return '#555555'
+def brand_heading():
+    try:
+        import fieldops_orgs as _orgs
+        th=_orgs.theme_of(_orgs.current_branding())
+        return th.get('heading') or th.get('primary') or '#333333'
+    except Exception:
+        return '#333333'
+def ch_pal():
+    try:
+        import fieldops_orgs as _orgs
+        th=_orgs.theme_of(_orgs.current_branding())
+        return [
+            th.get('accent') or '#555555',
+            th.get('heading') or '#333333',
+            th.get('gold') or '#888888',
+            th.get('primary') or '#444444',
+            th.get('gold2') or '#666666',
+            th.get('chip') or '#dddddd',
+            '#9e9e9e',
+        ]
+    except Exception:
+        return ['#555555','#333333','#888888','#444444','#666666','#dddddd','#9e9e9e']
+
 # ---------------- Office charts (inline SVG, no libraries) ----------------
-CH_PAL=['#a49f2a','#5f5b16','#cfca72','#2f2d0c','#8f8a3a','#e6e3b5','#9e9e9e']
 WORK_TYPES=['Cameras','Access','Intercom','Data','AV','Service','Other']
 _WT_TPL={'Camera Install':'Cameras','Access Control Install':'Access','Intercom Install':'Intercom','Structured Cabling Install':'Data','Fiber Install':'Data','AV Install':'AV','Service Call':'Service'}
 _WT_KW=[('Cameras',('camera','cctv','nvr','dvr','video surveillance')),('Access',('access','card reader','reader','door lock','maglock','strike','keypad')),('Intercom',('intercom','door station','buzzer')),
@@ -4058,7 +4087,7 @@ def ch_hbars(items, empty):
     for n,v in items:
         L=abs(v)/mx*(span if v>=0 else (zero-lw)); x=zero if v>=0 else zero-L
         rows+='<text x="%d" y="%.1f" font-size="12" fill="#111" text-anchor="end">%s</text><rect x="%.1f" y="%.1f" width="%.1f" height="18" rx="4" fill="%s"><title>%s: %s</title></rect><text x="%d" y="%.1f" font-size="12" font-weight="700" fill="%s" text-anchor="end">%s</text>'%(
-            lw-6,y+13,h(n[:14]),x,y,max(L,1.5),'#a49f2a' if v>=0 else '#c62828',h(n),h(money(v)),W-4,y+13,'#111' if v>=0 else '#c62828',h(ch_short(v))); y+=26
+            lw-6,y+13,h(n[:14]),x,y,max(L,1.5),brand_accent() if v>=0 else '#c62828',h(n),h(money(v)),W-4,y+13,'#111' if v>=0 else '#c62828',h(ch_short(v))); y+=26
     if neg: rows+='<line x1="%.1f" x2="%.1f" y1="0" y2="%d" stroke="#999" stroke-width="1"/>'%(zero,zero,y)
     return '<svg viewBox="0 0 %d %d" class="ch-svg" role="img" aria-label="Profit by sub">%s</svg>'%(W,y,rows)
 def ch_months(rows):
@@ -4068,7 +4097,7 @@ def ch_months(rows):
         y=base-(base-top)*g/4; out+='<line x1="4" x2="%d" y1="%.1f" y2="%.1f" stroke="#f0efe8"/>'%(W-4,y,y)
     for i,r in enumerate(rows):
         hh=(base-top)*r['n']/mx; x=4+slot*i+slot*.18; w=slot*.64
-        out+='<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="3" fill="#a49f2a"><title>%s: %d jobs</title></rect>'%(x,base-hh,w,max(hh,0),h(r['label']),r['n'])
+        out+='<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="3" fill="%s"><title>%s: %d jobs</title></rect>'%(x,base-hh,w,max(hh,0),brand_accent(),h(r['label']),r['n'])
         if r['n']: out+='<text x="%.1f" y="%.1f" text-anchor="middle" font-size="11" font-weight="700" fill="#111">%d</text>'%(x+w/2,base-hh-4,r['n'])
         out+='<text x="%.1f" y="%d" text-anchor="middle" font-size="11" fill="#555">%s</text>'%(x+w/2,base+16,h(r['short'][0] if False else r['short']))
     out+='<line x1="4" x2="%d" y1="%d" y2="%d" stroke="#111"/>'%(W-4,base,base)
@@ -4098,10 +4127,10 @@ def charts_html(conn, jobs_rows, jobs, subs, fr, to):
     for r in jobs_rows:
         s=r['sale_amount'] or 0
         if s>0: k=work_type(r); wt[k]=wt.get(k,0)+s
-    pie1=ch_donut([(n,wt.get(n,0),CH_PAL[i]) for i,n in enumerate(WORK_TYPES)],'No sales in this date range yet.',True)
+    pie1=ch_donut([(n,wt.get(n,0),ch_pal()[i]) for i,n in enumerate(WORK_TYPES)],'No sales in this date range yet.',True)
     stc={}
     for j in jobs: stc[j['status']]=stc.get(j['status'],0)+1
-    pie2=ch_donut([(lab,stc.get(k,0),CH_PAL[i]) for i,(k,lab) in enumerate(STATUSES)],'No jobs in this date range yet.',False)
+    pie2=ch_donut([(lab,stc.get(k,0),ch_pal()[i]) for i,(k,lab) in enumerate(STATUSES)],'No jobs in this date range yet.',False)
     sp=sorted([(x['name'],round(x['profit'],2)) for x in subs.values() if x['name'] and (x['sale'] or x['profit'])],key=lambda t:-t[1])[:12]
     bars=ch_hbars(sp,'No profit to show yet. Profit shows once jobs have a sale amount.')
     months=ch_months(ch_months_data(conn))
@@ -4111,7 +4140,7 @@ def charts_html(conn, jobs_rows, jobs, subs, fr, to):
         if st: pipe[st][0]+=1; pipe[st][1]+=e['price']
     if not any(v[0] for v in pipe.values()): pipe_html='<div class="ch-empty"><div>No estimates in this date range yet.</div></div>'
     else:
-        tot=sum(v[1] for v in pipe.values()); cols={'sent':'#cfca72','approved':'#a49f2a','lost':'#9e9e9e'}; labs={'sent':'Sent','approved':'Approved','lost':'Lost'}
+        tot=sum(v[1] for v in pipe.values()); cols={'sent':ch_pal()[2],'approved':brand_accent(),'lost':'#9e9e9e'}; labs={'sent':'Sent','approved':'Approved','lost':'Lost'}
         pipe_html='<div class="pl">'+''.join('<div style="border-color:%s"><span>%s</span><b>%d</b><small>%s</small></div>'%(cols[k],labs[k],pipe[k][0],h(money(pipe[k][1]))) for k in ('sent','approved','lost'))+'</div>'
         if tot>0:
             x=0; segs=''
@@ -4477,9 +4506,9 @@ def job_full(conn, r):
 CAL_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calendar</title>
 <style>body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:#fcfcfc;color:#111;max-width:480px;margin:auto;padding:12px}
 .job{display:block;background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin-bottom:8px;text-decoration:none;color:#111}
-.job-id{color:#a49f2a;font-weight:700;font-size:.8rem}.muted{color:#666}.day{font-weight:700;color:#a49f2a;margin:16px 0 6px}.today{background:#a49f2a;color:#fff;padding:2px 8px;border-radius:8px}
+.job-id{color:var(--accent);font-weight:700;font-size:.8rem}.muted{color:#666}.day{font-weight:700;color:var(--accent);margin:16px 0 6px}.today{background:var(--accent);color:#fff;padding:2px 8px;border-radius:8px}
 .btn{display:block;flex:1;background:#f0f0f0;color:#111;padding:14px;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;margin:8px 0}
-.badge{font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:10px;background:#f0f0f0;color:#333}h2{color:#a49f2a;margin:8px 0}</style></head><body>
+.badge{font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:10px;background:#f0f0f0;color:#333}h2{color:var(--accent);margin:8px 0}</style></head><body>
 <img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
 <h2>Calendar</h2><a class="btn" href="/">Back to Jobs</a>
 <div style="display:flex;gap:8px"><a class="btn" href="/calendar?start={{ prev }}">&larr; Prev</a><a class="btn" href="/calendar">This Week</a><a class="btn" href="/calendar?start={{ next }}">Next &rarr;</a></div>
@@ -4514,9 +4543,9 @@ def _render_print(tmpl, **kw):
 
 PRINT_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ heading }}</title>
 {{ theme_css|safe }}
-<style>body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;color:var(--ink,#111);max-width:760px;margin:auto;padding:16px;background:var(--soft,#fff)}h1{font-size:1.3rem;margin:8px 0}h2{font-size:1.1rem;color:var(--heading,#a49f2a);margin:20px 0 4px;border-bottom:2px solid var(--accent,#a49f2a)}
-.sec{font-weight:700;margin-top:10px}.muted{color:var(--muted,#666)}img{width:120px;height:120px;object-fit:cover;margin:4px 4px 0 0;border-radius:6px}
-.btn{display:block;width:100%;background:linear-gradient(145deg,var(--gold,#a49f2a),var(--brand,#7a7a12));color:var(--on-brand,#fff);border:none;padding:16px;border-radius:10px;font-size:1.05rem;font-weight:600;margin:8px 0}
+<style>body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;color:var(--ink);max-width:760px;margin:auto;padding:16px;background:var(--soft)}h1{font-size:1.3rem;margin:8px 0}h2{font-size:1.1rem;color:var(--heading);margin:20px 0 4px;border-bottom:2px solid var(--accent)}
+.sec{font-weight:700;margin-top:10px}.muted{color:var(--muted)}img{width:120px;height:120px;object-fit:cover;margin:4px 4px 0 0;border-radius:6px}
+.btn{display:block;width:100%;background:linear-gradient(145deg,var(--gold),var(--brand));color:var(--on-brand);border:none;padding:16px;border-radius:10px;font-size:1.05rem;font-weight:600;margin:8px 0}
 .job{page-break-inside:avoid;margin-bottom:16px}@media print{.noprint{display:none}}</style></head><body>
 <img class="fo-print-logo" src="{{ logo_url }}" alt="{{ brand_name }}" style="height:48px;display:block;width:auto;object-fit:contain">
 <button class="btn noprint" onclick="window.print()">Print</button>
@@ -4528,7 +4557,7 @@ PRINT_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="vie
 {% if j.job_type not in ('Survey','Office Task') %}<div>Hours: {{ j.hours }}</div>{% endif %}
 {% if j.scope %}<div class="sec">Scope</div><div style="white-space:pre-wrap">{{ j.scope }}</div>{% endif %}
 {% set lt = {'Service':'Problem &amp; What Was Done','Survey':'Notes','Office Task':'Notes'}.get(j.job_type, 'Notes &amp; Updates') %}{% if j.notes or j.updates %}<div class="sec">{{ lt|safe }}</div>{% for u in j.updates|reverse %}<div><span class="muted">{{ u.created_at }} &middot; {{ u.author }}:</span> <span style="white-space:pre-wrap">{{ u.note }}</span></div>{% endfor %}{% if j.notes %}<div style="white-space:pre-wrap">{{ j.notes }}</div>{% endif %}{% endif %}
-{% if j.job_type == 'Survey' %}{% set s = j.survey %}{% if j.hub_approved_at %}<div style="font-weight:700;color:#2e7d32">Estimate approved by {{ j.hub_approved_name or 'client' }} on {{ j.hub_approved_at }}</div>{% endif %}<div class="sec">Estimating Site Survey</div><div style="border-left:3px solid #a49f2a;padding-left:8px">
+{% if j.job_type == 'Survey' %}{% set s = j.survey %}{% if j.hub_approved_at %}<div style="font-weight:700;color:#2e7d32">Estimate approved by {{ j.hub_approved_name or 'client' }} on {{ j.hub_approved_at }}</div>{% endif %}<div class="sec">Estimating Site Survey</div><div style="border-left:3px solid var(--accent);padding-left:8px">
 <div><b>Site contact:</b> {{ s.contact_name or '-' }}{% if s.contact_phone %} &middot; {% if s.contact_tel %}<a href="tel:{{ s.contact_tel }}">{{ s.contact_phone }}</a>{% else %}{{ s.contact_phone }}{% endif %}{% endif %}</div>
 {% if s.want_desc %}<div><b>What they want:</b> <span style="white-space:pre-wrap">{{ s.want_desc }}</span></div>{% endif %}
 <div style="margin-top:4px"><b>Site conditions:</b></div><div style="white-space:pre-wrap">{{ s.conditions or '-' }}</div>
@@ -4574,8 +4603,8 @@ def print_client():
 
 ORDER_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>To Order</title>
 <style>body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:#fcfcfc;color:#111;max-width:480px;margin:auto;padding:12px}
-.job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin-bottom:10px}.job-id{color:#a49f2a;font-weight:700;font-size:.8rem}.muted{color:#666}
-.btn{display:block;background:#f0f0f0;color:#111;padding:14px;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;margin:8px 0}h2{color:#a49f2a;margin:8px 0}a{color:#111}</style></head><body>
+.job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin-bottom:10px}.job-id{color:var(--accent);font-weight:700;font-size:.8rem}.muted{color:#666}
+.btn{display:block;background:#f0f0f0;color:#111;padding:14px;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;margin:8px 0}h2{color:var(--accent);margin:8px 0}a{color:#111}</style></head><body>
 <img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
 <h2>To Order</h2><a class="btn" href="/">Back to Jobs</a><div class="muted" style="margin-bottom:8px">Unchecked materials on open jobs ({{ total }} item{{ '' if total == 1 else 's' }})</div>
 {% for j in jobs %}<div class="job"><a href="/?job={{ j.id|urlencode }}"><span class="job-id">{{ j.id }}</span> <b>{{ j.title }}</b></a>{% if j.help_open %} <span class="badge" style="background:#b00020;color:#fff;font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:10px;margin-left:6px">Needs Help</span>{% endif %}<div class="muted">{{ j.customer }} &middot; {{ j.tech or '-' }} &middot; {{ j.status_label }}</div>
@@ -4584,8 +4613,8 @@ ORDER_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="vie
 
 TECHS_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Subs</title>
 <style>body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:#fcfcfc;color:#111;max-width:480px;margin:auto;padding:12px}
-.job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin-bottom:10px}.job-id{color:#a49f2a;font-weight:700;font-size:.8rem}.muted{color:#666}
-.btn{display:block;background:#f0f0f0;color:#111;padding:14px;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;margin:8px 0}h2{color:#a49f2a;margin:8px 0}h3{margin:18px 0 6px;border-bottom:2px solid #a49f2a;padding-bottom:4px}a{color:#111}</style></head><body>
+.job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin-bottom:10px}.job-id{color:var(--accent);font-weight:700;font-size:.8rem}.muted{color:#666}
+.btn{display:block;background:#f0f0f0;color:#111;padding:14px;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;margin:8px 0}h2{color:var(--accent);margin:8px 0}h3{margin:18px 0 6px;border-bottom:2px solid var(--accent);padding-bottom:4px}a{color:#111}</style></head><body>
 <img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
 <h2>Subs</h2><a class="btn" href="/">Back to Jobs</a>
 {% for t, jobs in techs %}<h3>{{ t }}{% if co.get(t.lower()) %} ({{ co.get(t.lower()) }}){% endif %} &middot; {{ jobs|length }} open job{{ '' if jobs|length == 1 else 's' }}</h3>
@@ -4593,7 +4622,7 @@ TECHS_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="vie
 <div style="display:flex;gap:8px"><label style="flex:1;font-weight:600">Hourly rate $<input name="rate_hourly" type="number" step="0.01" min="0" inputmode="decimal" value="{{ rates.get(t.lower(), {}).get('h', '') }}" placeholder="Per hour" style="width:100%;box-sizing:border-box;padding:14px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:6px 0"></label>
 <label style="flex:1;font-weight:600">Flat per job $<input name="rate_flat" type="number" step="0.01" min="0" inputmode="decimal" value="{{ rates.get(t.lower(), {}).get('f', '') }}" placeholder="Per job" style="width:100%;box-sizing:border-box;padding:14px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:6px 0"></label></div>
 <div style="color:#666;font-size:.85rem">Rates are office only. Subs never see them. Leave blank if not used.</div>
-<button type="submit" style="width:100%;background:#a49f2a;color:#fff;border:0;padding:14px;border-radius:10px;font-size:1rem;font-weight:600;margin-top:6px">Save</button></form>
+<button type="submit" style="width:100%;background:var(--accent);color:#fff;border:0;padding:14px;border-radius:10px;font-size:1rem;font-weight:600;margin-top:6px">Save</button></form>
 {% for k, label in doc_kinds %}{% set d = docs.get((t.lower(), k)) %}<form method="post" action="/subs/doc" enctype="multipart/form-data" class="job" style="border-color:{{ '#b00020' if d and d.expires and d.expires < today else ('#e69500' if d and d.expires and d.expires <= soon else '#e5e5e5') }}"><input type="hidden" name="name" value="{{ t }}"><input type="hidden" name="kind" value="{{ k }}">
 <div style="font-weight:700">{{ label }}: {% if not d %}<span style="color:#b00020">Missing</span>{% elif d.expires < today %}<span style="color:#b00020">EXPIRED {{ d.expires }}</span>{% elif d.expires <= soon %}<span style="color:#e69500">Expires soon {{ d.expires }}</span>{% else %}<span style="color:#2e7d32">Good until {{ d.expires }}</span>{% endif %}</div>
 {% if d %}<a href="/uploads/{{ d.filename|urlencode }}" target="_blank" style="display:block;margin:4px 0">Open {{ d.orig_name or 'file' }}</a>{% endif %}
@@ -4605,9 +4634,9 @@ TECHS_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="vie
 
 CHK_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Checklists</title>
 <style>*{box-sizing:border-box}body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:#fcfcfc;color:#111;max-width:480px;margin:auto;padding:12px}
-.job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin-bottom:10px}.muted{color:#666}h2{color:#a49f2a;margin:8px 0}
+.job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin-bottom:10px}.muted{color:#666}h2{color:var(--accent);margin:8px 0}
 .btn{display:block;width:100%;background:#f0f0f0;color:#111;padding:14px;border:0;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;font-size:1rem;margin:8px 0}
-.go{background:#a49f2a;color:#fff}.red{background:#b00020;color:#fff}input,select,textarea{width:100%;padding:12px;border:1px solid #e5e5e5;border-radius:10px;margin:6px 0;font-size:1rem;background:#fff}summary{font-weight:700;font-size:1.1rem;padding:4px 0}</style></head><body>
+.go{background:var(--accent);color:#fff}.red{background:#b00020;color:#fff}input,select,textarea{width:100%;padding:12px;border:1px solid #e5e5e5;border-radius:10px;margin:6px 0;font-size:1rem;background:#fff}summary{font-weight:700;font-size:1.1rem;padding:4px 0}</style></head><body>
 <img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
 <h2>Checklists</h2><a class="btn" href="/">Back to Jobs</a><div class="muted">Pick one of these when you add a job to fill its checklist.</div>
 {% macro tform(t) %}<form method="post" action="/checklists/save"><input type="hidden" name="id" value="{{ t.id if t else '' }}"><input name="name" placeholder="Name (e.g. Camera install)" value="{{ t.name if t else '' }}" required>
@@ -4644,13 +4673,13 @@ def checklists_delete():
 
 SCHED_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Schedule</title>
 <style>*{box-sizing:border-box}body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:#fcfcfc;color:#111;max-width:1200px;margin:auto;padding:12px}
-h2{color:#a49f2a;margin:8px 0}.btn{display:block;flex:1;background:#f0f0f0;color:#111;padding:14px;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;margin:8px 0}
+h2{color:var(--accent);margin:8px 0}.btn{display:block;flex:1;background:#f0f0f0;color:#111;padding:14px;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;margin:8px 0}
 .wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid #e5e5e5;border-radius:10px;background:#fff}
 table{border-collapse:collapse;min-width:100%}th,td{border:1px solid #eee;vertical-align:top;padding:4px}th{background:#fafafa;font-size:.85rem;white-space:nowrap;padding:8px 4px}
-th.today{background:#a49f2a;color:#fff}td{min-width:130px;height:70px}td.tech{min-width:80px;font-weight:700;background:#fafafa;position:sticky;left:0;z-index:1}
-td.drop{cursor:pointer}td.drop.hot{background:#fbfaf0;outline:2px dashed #a49f2a}
-.card{background:#fff;border:1px solid #ddd;border-left:5px solid #a49f2a;border-radius:8px;padding:8px;margin:3px 0;font-size:.85rem;cursor:grab;user-select:none}
-.card.sel{outline:3px solid #111}.card .id{color:#a49f2a;font-weight:700}.card a{color:#666;font-size:.8rem}
+th.today{background:var(--accent);color:#fff}td{min-width:130px;height:70px}td.tech{min-width:80px;font-weight:700;background:#fafafa;position:sticky;left:0;z-index:1}
+td.drop{cursor:pointer}td.drop.hot{background:var(--soft);outline:2px dashed var(--accent)}
+.card{background:#fff;border:1px solid #ddd;border-left:5px solid var(--accent);border-radius:8px;padding:8px;margin:3px 0;font-size:.85rem;cursor:grab;user-select:none}
+.card.sel{outline:3px solid #111}.card .id{color:var(--accent);font-weight:700}.card a{color:#666;font-size:.8rem}
 #bar{position:sticky;top:0;z-index:5;background:#111;color:#fff;padding:12px;border-radius:10px;font-weight:700;text-align:center;margin:8px 0}#bar.hidden{display:none}</style></head><body>
 <img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
 <h2>Schedule</h2><a class="btn" href="/">Back to Jobs</a>
@@ -4719,8 +4748,8 @@ def schedule_job(job_id):
 
 HUB_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>{{ brand.name }}: {{ j.title }}</title>
 {{ theme_css|safe }}
-<style>*{box-sizing:border-box}body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:var(--soft,#fcfcfc);color:var(--ink,#111);max-width:640px;margin:auto;padding:14px}
-h1{font-size:1.3rem;margin:10px 0 4px}h2{font-size:1.1rem;color:var(--heading,#a49f2a);margin:20px 0 6px;border-bottom:2px solid var(--accent,#a49f2a)}.muted{color:var(--muted,#666)}.card{background:#fff;border:1px solid var(--line,#e5e5e5);border-radius:12px;padding:12px;margin:10px 0}
+<style>*{box-sizing:border-box}body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:var(--soft);color:var(--ink);max-width:640px;margin:auto;padding:14px}
+h1{font-size:1.3rem;margin:10px 0 4px}h2{font-size:1.1rem;color:var(--heading);margin:20px 0 6px;border-bottom:2px solid var(--accent)}.muted{color:var(--muted)}.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0}
 .ph img{width:31%;aspect-ratio:1;object-fit:cover;border-radius:8px;margin:1%}.plan{position:relative;margin:8px 0;border:1px solid #ddd}.plan img{width:100%;display:block}
 .pin{position:absolute;transform:translate(-50%,-50%);color:#fff;border:2px solid #fff;border-radius:14px;min-width:26px;padding:0 3px;height:26px;line-height:22px;text-align:center;font-size:11px;font-weight:700}
 table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #eee;padding:6px;text-align:left}input{width:100%;padding:14px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:8px 0}
@@ -5058,12 +5087,12 @@ def bump_version(v):
 
 AGR_HEAD = """<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Subcontractor Agreement</title>
 <style>*{box-sizing:border-box}body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:#fcfcfc;color:#111;max-width:720px;margin:auto;padding:12px}
-h2{color:#a49f2a;margin:8px 0;text-align:center}.job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin:10px 0}.muted{color:#666}
-.btn{display:block;width:100%;background:#f0f0f0;color:#111;padding:16px;border:0;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;font-size:1.05rem;margin:8px 0}.go{background:#2e7d32;color:#fff}.gold{background:#a49f2a;color:#fff}
+h2{color:var(--accent);margin:8px 0;text-align:center}.job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin:10px 0}.muted{color:#666}
+.btn{display:block;width:100%;background:#f0f0f0;color:#111;padding:16px;border:0;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;font-size:1.05rem;margin:8px 0}.go{background:#2e7d32;color:#fff}.gold{background:var(--accent);color:#fff}
 .text{white-space:pre-wrap;font-family:Arial,Helvetica,sans-serif;font-size:1rem;line-height:1.5;background:#fff;border:1px solid #ddd;border-radius:10px;padding:12px}
 input[type=text],textarea{width:100%;padding:14px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:6px 0}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #eee;padding:8px 4px;text-align:left}
 .fill{display:inline-block;width:15em;max-width:100%;padding:10px;font-size:16px;font-family:Arial,Helvetica,sans-serif;background:#fff59d;border:2px solid #d4b000;border-radius:8px;margin:3px 0;white-space:normal}
-.box{width:28px;height:28px;vertical-align:middle;accent-color:#a49f2a;outline:3px solid #fff59d}.ofc{background:#ffe0b2;border-radius:4px;padding:1px 4px}.auto{background:#eee;border-radius:4px;padding:1px 4px;color:#555}
+.box{width:28px;height:28px;vertical-align:middle;accent-color:var(--accent);outline:3px solid #fff59d}.ofc{background:#ffe0b2;border-radius:4px;padding:1px 4px}.auto{background:#eee;border-radius:4px;padding:1px 4px;color:#555}
 .val{text-decoration:underline;font-weight:700}
 @media print{.noprint{display:none}.ofc,.auto{background:none}body{max-width:none;padding:0}.text{border:0;padding:0;max-height:none!important;overflow:visible!important}}</style></head><body>
 <img src="{{ brand.logo_url }}" alt="{{ brand.name }}" style="height:56px;margin:0 auto 4px;display:block">"""
@@ -5409,8 +5438,8 @@ def qbo_monthly_api():
     return jsonify({'ok':True,'saved':len(rows),'synced_at':save_qbo_rows(rows,'api', org_id=oid),'org_id':oid})
 
 REV_HTML = """<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Revenue</title>
-<style>*{box-sizing:border-box}body{font-family:-apple-system,Arial,sans-serif;background:#fff;color:#111;max-width:900px;margin:auto;padding:12px}h2{color:#a49f2a;margin:8px 0;text-align:center}
-.job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin:10px 0}.muted{color:#666}.btn{display:block;width:100%;background:#f0f0f0;color:#111;padding:16px;border:0;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;font-size:1.05rem;margin:8px 0}.gold{background:#a49f2a;color:#fff}
+<style>*{box-sizing:border-box}body{font-family:-apple-system,Arial,sans-serif;background:#fff;color:#111;max-width:900px;margin:auto;padding:12px}h2{color:var(--accent);margin:8px 0;text-align:center}
+.job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin:10px 0}.muted{color:#666}.btn{display:block;width:100%;background:#f0f0f0;color:#111;padding:16px;border:0;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;font-size:1.05rem;margin:8px 0}.gold{background:var(--accent);color:#fff}
 .wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}table{border-collapse:collapse;width:100%;font-size:1rem}td,th{border-bottom:1px solid #eee;padding:10px 6px;text-align:right;white-space:nowrap}td:first-child,th:first-child{text-align:left}tr.tot td{font-weight:700;border-top:2px solid #111}
 .big{display:flex;gap:8px;flex-wrap:wrap}.big div{flex:1 1 140px;border:2px solid #e5e5e5;border-radius:12px;padding:12px;text-align:center}.big b{display:block;font-size:1.5rem}
 .key{display:flex;gap:14px;flex-wrap:wrap;font-weight:600;margin:6px 0}.key span:before{content:"";display:inline-block;width:14px;height:14px;border-radius:3px;margin-right:6px;vertical-align:-2px;background:var(--c)}
@@ -5419,7 +5448,7 @@ textarea{width:100%;padding:12px;border:1px solid #ddd;border-radius:10px;font-s
 <h2>Revenue (office only)</h2><a class="btn" href="/">Back to Jobs</a><a class="btn" href="/reports#charts">Charts: work type, status, profit by sub, jobs per month, estimates</a>
 <div class="big"><div>Field Ops sales {{ year }}<b>{{ money(ytd.fo) }}</b></div><div>QuickBooks invoiced {{ year }}<b>{{ money(ytd.qi) }}</b></div><div>QuickBooks paid {{ year }}<b>{{ money(ytd.qp) }}</b></div><div>Field Ops margin {{ year }}<b>{{ money(ytd.fo - ytd.lab) }}</b></div></div>
 <div class="job"><div style="font-weight:700;font-size:1.1rem">Last 12 months</div>
-<div class="key"><span style="--c:#a49f2a">Field Ops sales</span><span style="--c:#1565c0">QuickBooks invoiced</span><span style="--c:#2e7d32">QuickBooks paid</span></div>
+<div class="key"><span style="--c:var(--accent)">Field Ops sales</span><span style="--c:#1565c0">QuickBooks invoiced</span><span style="--c:#2e7d32">QuickBooks paid</span></div>
 <div class="wrap"><svg viewBox="0 0 {{ W }} {{ H }}" style="min-width:640px;width:100%;height:auto" role="img" aria-label="Monthly revenue chart">
 {% for g in grid %}<line x1="70" x2="{{ W-10 }}" y1="{{ g.y }}" y2="{{ g.y }}" stroke="#eee"/><text x="64" y="{{ g.y+5 }}" text-anchor="end" font-size="14" fill="#666">{{ g.label }}</text>{% endfor %}
 {% for b in bars %}<rect x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" fill="{{ b.c }}"><title>{{ b.t }}</title></rect>{% endfor %}
@@ -5465,7 +5494,7 @@ def revenue_page(msg=None, ok=True):
     slot=(W-80)/12; bw=slot/4; bars=[]
     for i,r in enumerate(rows):
         x0=80+slot*i+bw*0.5; r['cx']=80+slot*i+slot/2
-        for k,(v,c,nm) in enumerate([(r['fo'],'#a49f2a','Field Ops sales'),(r['qi'] or 0,'#1565c0','QuickBooks invoiced'),(r['qp'] or 0,'#2e7d32','QuickBooks paid')]):
+        for k,(v,c,nm) in enumerate([(r['fo'],brand_accent(),'Field Ops sales'),(r['qi'] or 0,'#1565c0','QuickBooks invoiced'),(r['qp'] or 0,'#2e7d32','QuickBooks paid')]):
             h=v*sc; bars.append({'x':round(x0+bw*k,1),'y':round(base-h,1),'w':round(bw*0.9,1),'h':round(h,1),'c':c,'t':'%s %s: $%s'%(r['label'],nm,format(v,',.2f'))})
     return render_template_string(REV_HTML, rows=rows, tot=tot, ytd=ytd, year=year, synced=synced, grid=grid, bars=bars, W=W, H=H, base=base, msg=msg, ok=ok, money=lambda v: '$'+format(v or 0,',.2f'))
 
@@ -5567,8 +5596,8 @@ def clock_tap(job_id):
     conn.close(); return jsonify(out)
 
 TIMELOG_HTML = """<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Time Log</title>
-<style>*{box-sizing:border-box}body{font-family:-apple-system,Arial,sans-serif;background:#fff;color:#111;max-width:900px;margin:auto;padding:12px;font-size:1.05rem}h2{color:#a49f2a;text-align:center;margin:8px 0}
-.job{border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin:10px 0}.flag{color:#b00020;font-weight:700}.muted{color:#666}.btn{display:block;width:100%;background:#f0f0f0;color:#111;padding:16px;border:0;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;font-size:1.05rem;margin:8px 0}.gold{background:#a49f2a;color:#fff}
+<style>*{box-sizing:border-box}body{font-family:-apple-system,Arial,sans-serif;background:#fff;color:#111;max-width:900px;margin:auto;padding:12px;font-size:1.05rem}h2{color:var(--accent);text-align:center;margin:8px 0}
+.job{border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin:10px 0}.flag{color:#b00020;font-weight:700}.muted{color:#666}.btn{display:block;width:100%;background:#f0f0f0;color:#111;padding:16px;border:0;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;font-size:1.05rem;margin:8px 0}.gold{background:var(--accent);color:#fff}
 input,select{width:100%;padding:12px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:4px 0}label{font-weight:600;display:block;margin-top:6px}details summary{cursor:pointer;font-weight:600;padding:8px 0}</style></head><body>
 <h2>Time Log (office only)</h2><a class="btn" href="{{ '/?job='+job if job else '/' }}">Back</a>
 <form method="get"><div style="display:flex;gap:8px"><input name="job" value="{{ job }}" placeholder="Job ID (blank = all)"><select name="flag"><option value="">All</option><option value="1"{% if flagged %} selected{% endif %}>Flagged only</option></select></div><button class="btn" type="submit">Show</button></form>
@@ -5615,9 +5644,9 @@ def timelog_edit(pid):
     return timelog_page(msg='Saved. Hours updated.')
 
 FIELD_HEAD = """<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ title }}</title>
-<style>*{box-sizing:border-box}body{font-family:-apple-system,Arial,sans-serif;background:#fff;color:#111;max-width:700px;margin:auto;padding:12px;font-size:1.05rem}h2{color:#a49f2a;text-align:center;margin:8px 0}
+<style>*{box-sizing:border-box}body{font-family:-apple-system,Arial,sans-serif;background:#fff;color:#111;max-width:700px;margin:auto;padding:12px;font-size:1.05rem}h2{color:var(--accent);text-align:center;margin:8px 0}
 .job{border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin:10px 0}.muted{color:#666}.flag{color:#b00020;font-weight:700}.ok{color:#2e7d32;font-weight:700}
-.btn{display:block;width:100%;background:#f0f0f0;color:#111;padding:16px;border:0;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;font-size:1.1rem;margin:8px 0;font-family:inherit}.gold{background:#a49f2a;color:#fff}
+.btn{display:block;width:100%;background:#f0f0f0;color:#111;padding:16px;border:0;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;font-size:1.1rem;margin:8px 0;font-family:inherit}.gold{background:var(--accent);color:#fff}
 input,select,textarea{width:100%;padding:12px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:4px 0;font-family:inherit}label{font-weight:600;display:block;margin-top:10px}
 .pics img{width:31%;margin:1%;border-radius:8px;aspect-ratio:1;object-fit:cover}.pre{white-space:pre-wrap}</style></head><body>
 <img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:44px;margin:0 auto 4px;display:block">"""
@@ -6038,6 +6067,7 @@ def get_invoice_draft(job_id):
 # ---------- Material requests (ADI will call) ----------
 MR_SHIP_TO='ADI Northwest, 7425 Pinemont Dr, Houston, TX 77040 (will call)'
 MR_ACCOUNT_DEFAULT='463208'  # ADI customer account #, not a secret
+MR_ADI_CONTACT='Matthew.Lonnecker@adiglobal.com'
 MR_MARKUP=1.25
 def mr_sell(cost): return round(cost*MR_MARKUP+1e-9,2)
 MR_STATUS=[('submitted','Submitted'),('waiting_roland','Waiting on Roland'),('ordered','Ordered'),('ready','Ready for pickup'),('picked_up','Picked up'),('backordered','Backordered'),('canceled','Canceled')]
@@ -6062,11 +6092,12 @@ def mr_init():
     conn.commit(); conn.close()
 mr_init()
 
-def mr_account(conn):
+def mr_account(conn, org_id=None):
     try:
         import fieldops_orgs as _orgs
-        raw=(_orgs.org_setting(conn, 'adi_account') or '').strip()
-        if _orgs.current_org_id()==_orgs.ORG_DATACOM:
+        oid=int(org_id or _orgs.current_org_id() or 1)
+        raw=(_orgs.org_setting(conn, 'adi_account', org_id=oid) or '').strip()
+        if oid==_orgs.ORG_DATACOM:
             return raw
         return raw or MR_ACCOUNT_DEFAULT
     except Exception:
@@ -6098,7 +6129,25 @@ def mr_line(d):
 def mr_qty(q): return '%g'%q
 def mr_dict(r, prices):
     d={k:r[k] for k in ('id','job_id','customer','account_no','sub','requested_by','ship_to','needed_by','urgency','note','photo','status','status_at','status_by','pickup_photo','created_at')}
-    d['ship_to']=MR_SHIP_TO; d['account_no']=d['account_no'] or MR_ACCOUNT_DEFAULT
+    d['ship_to']=d.get('ship_to') or MR_SHIP_TO
+    acct=(d.get('account_no') or '').strip()
+    if not acct:
+        oid=None
+        try:
+            if r is not None and 'org_id' in r.keys() and r['org_id']:
+                oid=int(r['org_id'])
+        except Exception:
+            oid=None
+        _c=None
+        try:
+            _c=get_db(); acct=mr_account(_c, org_id=oid)
+        except Exception:
+            acct='' if oid==2 else MR_ACCOUNT_DEFAULT
+        finally:
+            if _c is not None:
+                try: _c.close()
+                except Exception: pass
+    d['account_no']=acct
     d['rid']='MR-%d'%r['id']; d['status_label']=MR_LABEL.get(r['status'],r['status']); d['status_line']=mr_line(d); d['created_local']=mr_when(r['created_at'])
     items=mr_items(r['items'])
     if prices:
@@ -6168,7 +6217,7 @@ def mr_job_lines(conn, job_id):
 
 MR_FORM_CSS='''<style>.mr-line{border:2px solid #e5e5e5;border-radius:12px;padding:10px;margin:8px 0;background:#fafaf5}.mr-line .row>*{flex:1 1 120px}
 .seg2{display:flex;gap:8px}.seg2 label{flex:1;margin:0}.seg2 input{display:none}.seg2 span{display:block;text-align:center;padding:16px;border:2px solid #ccc;border-radius:10px;font-weight:700;font-size:1.1rem;cursor:pointer}
-.seg2 input:checked+span{border-color:#a49f2a;background:#a49f2a;color:#fff}.seg2 input.urg:checked+span{border-color:#c62828;background:#c62828}
+.seg2 input:checked+span{border-color:var(--accent);background:var(--accent);color:#fff}.seg2 input.urg:checked+span{border-color:#c62828;background:#c62828}
 .auto{background:#f6f6f0;border-radius:12px;padding:10px 12px;margin:8px 0}.auto div{padding:2px 0}button,.big-btn{cursor:pointer}</style>'''
 MR_LINE='''<div class="mr-line"><div class="row"><div><label>Part #</label><input name="part" maxlength="80" placeholder="Part # (if you know it)"></div><div><label>Qty</label><input name="qty" type="number" min="1" step="any" inputmode="decimal" value="1" onfocus="this.select()"></div></div>
 <label>Description</label><input name="desc" maxlength="300" placeholder="What is it? e.g. Cat6 cable, 1000 ft box, blue">
@@ -6212,8 +6261,8 @@ def mr_new(job_id):
     if request.method=='GET' and request.args.get('from')=='bom':
         _,bl=bom_build(conn,row,False); pre=bl[:60]
     conn.close()
-    auto='<div class="auto"><div><b>Job:</b> %s %s</div><div><b>Customer:</b> %s</div><div><b>ADI account #:</b> %s</div><div><b>Sub:</b> %s</div><div><b>Ship to:</b> %s</div></div>'%(
-        h(job_id),h(row['title'] or ''),h(row['customer'] or ''),h(acct) if acct else '<span class="muted">Office fills this in</span>',h(sub or '-'),h(MR_SHIP_TO))
+    auto='<div class="auto"><div><b>Job:</b> %s %s</div><div><b>Customer:</b> %s</div><div><b>ADI account #:</b> %s</div><div><b>Sub:</b> %s</div><div><b>Ship to:</b> %s</div><div><b>ADI contact:</b> %s</div></div>'%(
+        h(job_id),h(row['title'] or ''),h(row['customer'] or ''),h(acct) if acct else '<span class="muted">Office fills this in</span>',h(sub or '-'),h(MR_SHIP_TO),h(MR_ADI_CONTACT))
     body=MR_FORM_CSS+auto+('<div class="flag" style="display:block;padding:10px;margin:8px 0">%s</div>'%h(err) if err else '')+'''<form method="post" enctype="multipart/form-data" data-outbox="Material request for '''+h(job_id)+'''" onsubmit="this.querySelector('[type=submit]').disabled=true">
 <h2>Items</h2>'''+('<div class="muted">Filled in from the floor plan. Change anything you need.</div>' if pre else '')+'''<div id="mr-lines">'''+(''.join(mr_line_filled(l) for l in pre) if pre else MR_LINE)+'''</div><button type="button" class="big-btn gray" style="font-size:1.15rem" onclick="mrAdd()">+ Add another item</button>
 <h2>When</h2><label>Needed by</label><input type="date" name="needed_by" required min="%s" value="%s">
@@ -6280,7 +6329,7 @@ def mr_orders():
             conn.execute("INSERT OR REPLACE INTO settings (key,value) VALUES ('adi_account',?)",(acct,))
         conn.commit(); msg='ADI account # saved.'
     acct=mr_account(conn); rows=[mr_dict(r, True) for r in conn.execute('SELECT * FROM material_requests WHERE org_id=? ORDER BY id DESC LIMIT 300',(current_org_id(),))]; conn.close()
-    show_all=request.args.get('all')=='1'; body='<div class="card"><b>Ship to:</b> %s<form method="post" class="row" style="margin-top:6px"><div><label>ADI account #</label><input name="adi_account" value="%s" placeholder="463208 (default)"></div><button class="big-btn gray" style="flex:0 0 120px;align-self:end">Save</button></form></div>'%(h(MR_SHIP_TO),h(acct))
+    show_all=request.args.get('all')=='1'; body='<div class="card"><b>Ship to:</b> %s<div><b>ADI contact:</b> %s</div><form method="post" class="row" style="margin-top:6px"><div><label>ADI account #</label><input name="adi_account" value="%s" placeholder="Account number"></div><button class="big-btn gray" style="flex:0 0 120px;align-self:end">Save</button></form></div>'%(h(MR_SHIP_TO),h(MR_ADI_CONTACT),h(acct))
     if not rows: body+='<div class="card muted" style="text-align:center">No material requests yet. Subs send them from the job screen with Request materials.</div>'
     for k,l in MR_STATUS:
         g=[d for d in rows if d['status']==k]
@@ -6310,9 +6359,9 @@ def mr_order(rid):
         conn.commit(); msg='Saved.'; r=conn.execute('SELECT * FROM material_requests WHERE id=? AND org_id=?',(rid,current_org_id())).fetchone()
     d=mr_dict(r, True); j=conn.execute('SELECT title,address FROM jobs WHERE id=?',(r['job_id'],)).fetchone(); conn.close()
     pic=lambda fn,lbl: '<div><b>%s</b><br><a href="/uploads/%s" target="_blank"><img src="/uploads/%s" style="width:140px;height:140px;object-fit:cover;border-radius:8px"></a></div>'%(lbl,urllib.parse.quote(fn),urllib.parse.quote(fn)) if fn else ''
-    body='<div class="card"><b>%s</b> &middot; <span class="okf">%s</span>%s<div>Job <a href="/?job=%s">%s</a> %s</div><div class="muted">%s</div><div><b>Customer:</b> %s &middot; <b>ADI account #:</b> %s</div><div><b>Sub:</b> %s &middot; <b>Sent:</b> %s</div><div><b>Ship to:</b> %s</div><div><b>Needed by:</b> %s &middot; <b>Urgency:</b> %s</div>%s</div>'%(
+    body='<div class="card"><b>%s</b> &middot; <span class="okf">%s</span>%s<div>Job <a href="/?job=%s">%s</a> %s</div><div class="muted">%s</div><div><b>Customer:</b> %s &middot; <b>ADI account #:</b> %s</div><div><b>Sub:</b> %s &middot; <b>Sent:</b> %s</div><div><b>Ship to:</b> %s</div><div><b>ADI contact:</b> %s</div><div><b>Needed by:</b> %s &middot; <b>Urgency:</b> %s</div>%s</div>'%(
         h(d['rid']),h(d['status_label']),' <span class="flag">Urgent</span>' if d['urgency']=='Urgent' else '',urllib.parse.quote(d['job_id']),h(d['job_id']),h(j['title'] if j else ''),h(j['address'] if j else ''),
-        h(d['customer'] or ''),h(d['account_no'] or 'not set'),h(d['sub'] or ''),h(d['created_local']),h(d['ship_to'] or MR_SHIP_TO),h(d['needed_by'] or '-'),h(d['urgency'] or 'Normal'),
+        h(d['customer'] or ''),h(d['account_no'] or 'not set'),h(d['sub'] or ''),h(d['created_local']),h(d['ship_to'] or MR_SHIP_TO),h(MR_ADI_CONTACT),h(d['needed_by'] or '-'),h(d['urgency'] or 'Normal'),
         '<div><b>Note:</b> %s</div>'%h(d['note']) if d['note'] else '')
     body+='<div class="row">%s%s</div>'%(pic(d['photo'],'Sub photo'),pic(d['pickup_photo'],'Pickup ticket'))
     body+='<form method="post"><h2>Items and prices (office only)</h2>'
@@ -6345,13 +6394,13 @@ def mr_summary(rid):
         ('<td class="num">%s</td><td class="num">%s</td><td class="num">%s</td><td class="num">%s</td>'%(money(i['unit_cost']) if i['unit_cost'] is not None else '-',money(i['total']) if i['total'] is not None else '-',money(i['sell']) if i['sell'] is not None else '-',money(i['sell_total']) if i['sell_total'] is not None else '-')) if pr else '') for i in d['items'])
     html='''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Order summary %s</title>
 <style>body{font-family:-apple-system,Arial,sans-serif;max-width:800px;margin:auto;padding:16px;color:#111}h1{font-size:1.4rem;margin:4px 0}table{width:100%%;border-collapse:collapse;margin:10px 0}td,th{border:1px solid #ccc;padding:7px;text-align:left;vertical-align:top}th{background:#f4f4ec}.num{text-align:right}
-.kv div{padding:2px 0}.btns a,.btns button{display:inline-block;padding:12px 16px;margin:4px 4px 4px 0;border-radius:10px;border:0;background:#a49f2a;color:#fff;font-size:1rem;font-weight:700;text-decoration:none;cursor:pointer}.btns .g{background:#eee;color:#111}@media print{.btns{display:none}}</style></head><body>
+.kv div{padding:2px 0}.btns a,.btns button{display:inline-block;padding:12px 16px;margin:4px 4px 4px 0;border-radius:10px;border:0;background:var(--accent);color:#fff;font-size:1rem;font-weight:700;text-decoration:none;cursor:pointer}.btns .g{background:#eee;color:#111}@media print{.btns{display:none}}</style></head><body>
 <div class="btns"><button onclick="print()">Print</button><a class="g" href="/orders/%d">Back</a><a class="g" href="?prices=%s">%s</a></div>
 <img src="%s" alt="%s" style="height:44px"><h1>Order Request %s</h1>
-<div class="kv"><div><b>Job:</b> %s %s</div><div><b>Site:</b> %s</div><div><b>Customer:</b> %s</div><div><b>ADI account #:</b> %s</div><div><b>Ship to:</b> %s</div><div><b>Needed by:</b> %s &middot; <b>Urgency:</b> %s</div><div><b>Requested by:</b> %s, %s</div></div>
+<div class="kv"><div><b>Job:</b> %s %s</div><div><b>Site:</b> %s</div><div><b>Customer:</b> %s</div><div><b>ADI account #:</b> %s</div><div><b>Ship to:</b> %s</div><div><b>ADI contact:</b> %s</div><div><b>Needed by:</b> %s &middot; <b>Urgency:</b> %s</div><div><b>Requested by:</b> %s, %s</div></div>
 <table><tr><th>Part #</th><th>Description</th><th class="num">Qty</th><th>Notes</th>%s</tr>%s%s</table>%s<div style="font-size:.85rem;color:#666">Status: %s. Printed %s.</div></body></html>'''%(
         h(d['rid']),rid,'0' if pr else '1','Hide prices' if pr else 'Show prices (office copy)',h((record_brand(r) or {}).get('logo_url') or '/static/logo.png'),h((record_brand(r) or {}).get('name') or ''),h(d['rid']),h(d['job_id']),h(j['title'] if j else ''),h(j['address'] if j else ''),h(d['customer'] or ''),
-        h(d['account_no'] or 'not set'),h(d['ship_to'] or MR_SHIP_TO),h(d['needed_by'] or '-'),h(d['urgency'] or 'Normal'),h(d['sub'] or ''),h(d['created_local']),
+        h(d['account_no'] or 'not set'),h(d['ship_to'] or MR_SHIP_TO),h(MR_ADI_CONTACT),h(d['needed_by'] or '-'),h(d['urgency'] or 'Normal'),h(d['sub'] or ''),h(d['created_local']),
         '<th class="num">Unit cost</th><th class="num">Cost total</th><th class="num">Sell each</th><th class="num">Sell total</th>' if pr else '',rows,'<tr><td colspan="5"><b>Totals</b></td><td class="num"><b>%s</b></td><td></td><td class="num"><b>%s</b></td></tr>'%(money(d['total']),money(d['sell_total'])) if pr else '',
         '<div><b>Notes:</b> %s</div>'%h(d['note']) if d['note'] else '',h(d['status_label']),h(now_local_str()))
     return html
@@ -6527,7 +6576,7 @@ DESIGN_CSS = r'''<style>
 .pd-top{display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #ecebe4;background:#fff;position:sticky;top:0;z-index:6;overflow-x:auto;scrollbar-width:none}
 .pd-top::-webkit-scrollbar{display:none}
 .pd-btn{min-height:44px;min-width:44px;padding:0 14px;border:1px solid #e3e2d8;border-radius:12px;background:#fff;font-weight:600;font-size:15px;line-height:1;font-family:inherit;color:#111;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;white-space:nowrap;flex:none}
-.pd-btn:active{transform:scale(.97)}.pd-btn.on,.pd-btn.gold{background:#a49f2a;border-color:#a49f2a;color:#fff}.pd-btn.red{color:#b00020;border-color:#f1c9cf}
+.pd-btn:active{transform:scale(.97)}.pd-btn.on,.pd-btn.gold{background:var(--accent);border-color:var(--accent);color:#fff}.pd-btn.red{color:#b00020;border-color:#f1c9cf}
 .pd-btn[disabled]{opacity:.35;cursor:default}
 .pd-title{font-weight:800;font-size:16px;white-space:nowrap;padding:0 4px}
 .pd-tabs{display:flex;gap:6px}
@@ -6555,14 +6604,14 @@ label.pd-l{display:block;font-weight:600;font-size:14px;margin-top:4px}
 .pd-pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin:10px 0}
 .pd-page{border:2px solid #e3e2d8;border-radius:12px;padding:6px;background:#fff;cursor:pointer;text-align:center;font-weight:600;font-size:14px;font-family:inherit}
 .pd-page img{width:100%;height:120px;object-fit:contain;background:#f6f6f2;border-radius:8px;display:block;margin-bottom:4px}
-.pd-page.on{border-color:#a49f2a;box-shadow:0 0 0 3px rgba(164,159,42,.25)}
+.pd-page.on{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent)}
 @media(min-width:768px){.pd-main{flex-direction:row}.pd-view{flex:1;height:calc(100vh - 61px);height:calc(100dvh - 61px);border-bottom:0}.pd-side{width:290px;flex:none;height:calc(100vh - 61px);height:calc(100dvh - 61px);overflow:auto;border-left:1px solid #ecebe4}}
 @media(min-width:1024px){.pd-side{width:340px}}@media(min-width:1280px){.pd-side{width:380px}}
 .pd-fs{position:absolute;right:10px;top:10px;background:rgba(255,255,255,.96);font-weight:800}
 .pd-isz{font-size:13px!important}
 body.pd-full{overflow:hidden}body.pd-full .pd-top{display:none}
 body.pd-full .pd-view{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;min-height:0;z-index:15;border:0}
-body.pd-full .pd-fs{background:#a49f2a;border-color:#a49f2a;color:#fff;padding:0 20px}
+body.pd-full .pd-fs{background:var(--accent);border-color:var(--accent);color:#fff;padding:0 20px}
 body.pd-full .pd-side{height:0;padding:0;overflow:visible;border:0;width:0}
 body.pd-full .pd-side>.pd-card{display:none}
 body.pd-full #pd-traycard,body.pd-full #pd-sel:not(.hidden),body.pd-full #pd-sc:not(.hidden){display:block;position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:17;margin:0;box-shadow:0 6px 24px rgba(0,0,0,.22);padding:8px}
@@ -6641,7 +6690,7 @@ if(!p){img.removeAttribute('href');ov.innerHTML='';svg.removeAttribute('viewBox'
 const href='/uploads/'+encodeURIComponent(p.fn);if(img.getAttribute('href')!==href){img.setAttribute('href',href)}img.setAttribute('width',p.w);img.setAttribute('height',p.h);
 if(!vb)fit();svg.setAttribute('viewBox',vb.x+' '+vb.y+' '+vb.w+' '+vb.h);const K=k(),IZ=ISZ[iszK()],s=IZ[0]*K,fz=IZ[1]*K,W=p.w,H=p.h;let h='';
 if(covOn())planDevs().filter(d=>CAM_DEF[d.type]).forEach(d=>{const v=camView(d),c=col(d.type);h+='<path d="'+conePath(d.x*W/100,d.y*H/100,rangePct(d)*W/100,v.dir,v.fov)+'" fill="'+c+'" fill-opacity="'+(sel===d.id?.2:.11)+'" stroke="'+c+'" stroke-opacity=".55" stroke-width="1.5" vector-effect="non-scaling-stroke"'+(d.type==='PTZ Cam'?' stroke-dasharray="6 4"':'')+' pointer-events="none"/>'});
-planDevs().forEach(d=>{const x=d.x*W/100,y=d.y*H/100,lf=d.x>82;h+='<g data-id="'+esc(d.id)+'" style="cursor:pointer">'+(sel===d.id?'<circle cx="'+x+'" cy="'+y+'" r="'+(s*.78)+'" fill="#a49f2a" fill-opacity=".22" stroke="#a49f2a" stroke-width="2.5" vector-effect="non-scaling-stroke"/>':'')+
+planDevs().forEach(d=>{const x=d.x*W/100,y=d.y*H/100,lf=d.x>82;h+='<g data-id="'+esc(d.id)+'" style="cursor:pointer">'+(sel===d.id?'<circle cx="'+x+'" cy="'+y+'" r="'+(s*.78)+'" fill="var(--accent)" fill-opacity=".22" stroke="#a49f2a" stroke-width="2.5" vector-effect="non-scaling-stroke"/>':'')+
 '<circle cx="'+x+'" cy="'+y+'" r="'+Math.max(s*.75,24*K)+'" fill="transparent"/>'+symG(d.type,x,y,s)+'<text x="'+(lf?x-s*.62:x+s*.62)+'" y="'+y+'" font-size="'+fz+'" font-weight="800" fill="#111" stroke="#fff" stroke-width="'+(4.5*K)+'" stroke-linejoin="round" paint-order="stroke" dominant-baseline="middle" text-anchor="'+(lf?'end':'start')+'" pointer-events="none">'+esc(d.label||pre(d.type))+'</text></g>'});
 if(window.PD_HANDLES)h+=PD_HANDLES(W,H,K);
 scalePts.forEach((q,i)=>{const x=q.x*W/100,y=q.y*H/100;h+='<circle cx="'+x+'" cy="'+y+'" r="'+(7*K)+'" fill="#d32f2f" stroke="#fff" stroke-width="'+(2*K)+'"/>'});
@@ -6727,7 +6776,7 @@ def design_data_extra(conn, row): return {}
 DESIGN_CSS_EDIT = r'''<style>
 .pd-tray{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px;touch-action:pan-x;scrollbar-width:thin}
 .pd-tool{flex:none;width:80px;min-height:74px;border:1.5px solid #e3e2d8;border-radius:12px;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11.5px;font-weight:600;cursor:grab;padding:6px 4px;font-family:inherit;color:#111;text-align:center;line-height:1.15;touch-action:pan-x;user-select:none;-webkit-user-select:none}
-.pd-tool.on{border-color:#a49f2a;background:#f8f7ea;box-shadow:0 0 0 3px rgba(164,159,42,.28)}
+.pd-tool.on{border-color:var(--accent);background:var(--soft);box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent)}
 @media(min-width:768px){.pd-tray{display:grid;grid-template-columns:repeat(3,1fr);overflow:visible;touch-action:pan-y}.pd-tool{width:auto;touch-action:pan-y}}@media(min-width:1024px){.pd-tray{grid-template-columns:repeat(4,1fr)}}
 body.pd-full .pd-tray{display:flex;overflow-x:auto;overflow-y:hidden}body.pd-full .pd-tool{width:76px;min-height:68px}
 @media(min-width:768px){body.pd-full .pd-tray{display:grid;grid-template-columns:repeat(3,1fr);overflow:auto;max-height:100%;touch-action:pan-y}body.pd-full .pd-tool{width:auto;touch-action:pan-y}}
@@ -6738,7 +6787,7 @@ body.pd-full .pd-tray{display:flex;overflow-x:auto;overflow-y:hidden}body.pd-ful
 .pd-save.bad{color:#b00020}
 .pd-hint{top:64px}
 .pd-cam{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:6px 0 8px}.pd-cam .pd-btn{font-size:13px;padding:0 6px}
-.pd-sel{border:2px solid #a49f2a}
+.pd-sel{border:2px solid var(--accent)}
 @media(max-width:767px){.pd-view{height:60vh}}
 </style>'''
 DESIGN_BODY_EDIT = r'''<div id="pd-editx"></div>'''
@@ -7189,7 +7238,7 @@ def asbuilt_pdf(job_id):
     finally: conn.close()
     return pdf_response(data,'%s-asbuilt%s.pdf'%(secure_filename(row['id']) or 'job','-office' if prices else ''))
 
-AB_CSS='''<style>.sigbox{border:2px dashed var(--accent,#a49f2a);border-radius:12px;background:#fff;touch-action:none;width:100%;height:200px;display:block}.abst{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
+AB_CSS='''<style>.sigbox{border:2px dashed var(--accent);border-radius:12px;background:#fff;touch-action:none;width:100%;height:200px;display:block}.abst{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
 .abst div{border:2px solid #e5e5e5;border-radius:12px;padding:10px 4px;text-align:center;font-weight:600;font-size:.9rem}.abst b{display:block;font-size:1.4rem}.sigimg{max-width:100%;border:1px solid #ddd;border-radius:10px;background:#fff}</style>'''
 @app.route('/job/<job_id>/asbuilt', methods=['GET','POST'])
 def asbuilt_page(job_id):
@@ -7300,9 +7349,9 @@ def share_page(job_id):
             conn.commit(); msg='Link turned off. It no longer opens.' if n else ''
     links=conn.execute('SELECT * FROM share_links WHERE job_id=? ORDER BY created_at DESC',(job_id,)).fetchall(); conn.close()
     base=request.host_url.rstrip('/')
-    body='''<style>.sl{border:2px solid #e5e5e5;border-radius:12px;padding:12px;margin:10px 0}.sl.on{border-color:#a49f2a}.sl.new{box-shadow:0 0 0 3px #e9e7c4}.sl .u{font-family:monospace;font-size:.85rem;background:#f6f6f2;border-radius:8px;padding:10px;margin:8px 0;word-break:break-all}
+    body='''<style>.sl{border:2px solid #e5e5e5;border-radius:12px;padding:12px;margin:10px 0}.sl.on{border-color:var(--accent)}.sl.new{box-shadow:0 0 0 3px var(--chip)}.sl .u{font-family:monospace;font-size:.85rem;background:#f6f6f2;border-radius:8px;padding:10px;margin:8px 0;word-break:break-all}
 .pill{display:inline-block;border-radius:999px;padding:3px 10px;font-weight:700;font-size:.85rem}.pill.active{background:#e8f5e9;color:#2e7d32}.pill.expired,.pill.revoked{background:#eee;color:#666}
-.seg2{display:flex;gap:8px}.seg2 label{flex:1;margin:0}.seg2 input{display:none}.seg2 span{display:block;text-align:center;border:2px solid #ccc;border-radius:10px;padding:13px 4px;font-weight:700;min-height:48px}.seg2 input:checked+span{border-color:#a49f2a;background:#f7f6e6}</style>'''
+.seg2{display:flex;gap:8px}.seg2 label{flex:1;margin:0}.seg2 input{display:none}.seg2 span{display:block;text-align:center;border:2px solid #ccc;border-radius:10px;padding:13px 4px;font-weight:700;min-height:48px}.seg2 input:checked+span{border-color:var(--accent);background:var(--soft)}</style>'''
     body+='<div class="muted">%s &middot; %s</div><div class="card">Anyone with the link can view it without logging in. It shows the plan and devices only. No prices, no rates, no IP or MAC. The app does not send it. You copy it and send it yourself.</div>'%(h(row['customer']),h(row['title']))
     body+='''<h2>Make a link</h2><form method="post"><input type="hidden" name="action" value="create"><label>What to share</label><div class="seg2"><label><input type="radio" name="kind" value="plan" checked><span>Floor plan</span></label><label><input type="radio" name="kind" value="asbuilt"><span>As-built</span></label></div>
 <label>Link stops working after</label><div class="seg2">'''+''.join('<label><input type="radio" name="days" value="%d"%s><span>%d days</span></label>'%(d,' checked' if d==30 else '',d) for d in SHARE_DAYS)+'''</div><button class="big-btn">Make view-only link</button></form>'''
@@ -7322,10 +7371,10 @@ if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(u).
 
 SHARE_HTML='''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{{ brand.name }}: {{ kind }}</title>
 {{ theme_css|safe }}
-<style>*{box-sizing:border-box}body{font-family:-apple-system,Arial,sans-serif;background:var(--soft,#fff);color:var(--ink,#111);max-width:900px;margin:auto;padding:14px;overflow-wrap:anywhere}
-.top{display:flex;align-items:center;gap:12px;border-bottom:3px solid var(--accent,#a49f2a);padding-bottom:10px}.top img{height:42px}.top .t{font-weight:800;font-size:1.3rem}
-h2{font-size:1.15rem;color:var(--heading,#a49f2a);border-bottom:2px solid var(--accent,#a49f2a);margin:22px 0 8px}.muted{color:var(--muted,#666);font-size:.92rem}.plan{position:relative;margin:8px 0;border:1px solid var(--line,#ddd)}.plan img{width:100%;height:auto;display:block}
-.big-btn{display:block;width:100%;text-align:center;padding:16px;border:0;border-radius:10px;background:linear-gradient(145deg,var(--gold,#a49f2a),var(--brand,#7a7a12));color:var(--on-brand,#fff);font-size:1.1rem;font-weight:700;text-decoration:none;margin:12px 0}
+<style>*{box-sizing:border-box}body{font-family:-apple-system,Arial,sans-serif;background:var(--soft);color:var(--ink);max-width:900px;margin:auto;padding:14px;overflow-wrap:anywhere}
+.top{display:flex;align-items:center;gap:12px;border-bottom:3px solid var(--accent);padding-bottom:10px}.top img{height:42px}.top .t{font-weight:800;font-size:1.3rem}
+h2{font-size:1.15rem;color:var(--heading);border-bottom:2px solid var(--accent);margin:22px 0 8px}.muted{color:var(--muted);font-size:.92rem}.plan{position:relative;margin:8px 0;border:1px solid var(--line)}.plan img{width:100%;height:auto;display:block}
+.big-btn{display:block;width:100%;text-align:center;padding:16px;border:0;border-radius:10px;background:linear-gradient(145deg,var(--gold),var(--brand));color:var(--on-brand);font-size:1.1rem;font-weight:700;text-decoration:none;margin:12px 0}
 .leg{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}.leg div{display:flex;align-items:center;gap:8px;border:1px solid #eee;border-radius:10px;padding:6px 8px}.leg b{margin-left:auto}
 .info{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:10px 0}.info span:nth-child(odd){color:#666}.sig{max-width:320px;width:100%;border:1px solid #ddd;border-radius:10px}</style></head><body>
 <div class="top"><img src="{{ brand.logo_url }}" alt="{{ brand.name }}"><div><div class="t">{{ kind }}</div><div class="muted">{{ j.customer }}{% if j.title %} &middot; {{ j.title }}{% endif %}</div></div></div>
