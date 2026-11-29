@@ -45,7 +45,8 @@ def init_schema(conn):
 
 def rmr_monthly(conn):
     total = 0.0
-    for p in conn.execute('SELECT price, every_months FROM service_plans WHERE active=1'):
+    oid = __import__('fieldops_orgs').current_org_id()
+    for p in conn.execute('SELECT price, every_months FROM service_plans WHERE active=1 AND org_id=?', (oid,)):
         price = p['price'] or 0
         months = p['every_months'] or 0
         if price > 0 and months > 0:
@@ -75,9 +76,10 @@ def run_plans(fo, conn):
     lead = int(getattr(fo, 'PLAN_LEAD_DAYS', 14))
     horizon = (fo.today_local() + timedelta(days=lead)).isoformat()
     made = 0
+    oid = __import__('fieldops_orgs').current_org_id()
     for p in conn.execute(
-            "SELECT * FROM service_plans WHERE active=1 AND IFNULL(next_date,'')!='' AND next_date<=?",
-            (horizon,)):
+            "SELECT * FROM service_plans WHERE org_id=? AND active=1 AND IFNULL(next_date,'')!='' AND next_date<=?",
+            (oid, horizon)):
         try:
             nd = datetime.strptime(p['next_date'], '%Y-%m-%d').date()
         except ValueError:

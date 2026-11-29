@@ -71,9 +71,10 @@ def jobs_with_plans(conn, fo, q=''):
         favs.init_schema(conn)
     except Exception:
         init_ok = False
+    oid = __import__('fieldops_orgs').current_org_id()
     rows = conn.execute(
-        "SELECT * FROM jobs WHERE EXISTS (SELECT 1 FROM photos p WHERE p.job_id=jobs.id AND p.photo_type='plan') "
-        "ORDER BY created_at DESC").fetchall()
+        "SELECT * FROM jobs WHERE org_id=? AND EXISTS (SELECT 1 FROM photos p WHERE p.job_id=jobs.id AND p.photo_type='plan') "
+        "ORDER BY created_at DESC", (oid,)).fetchall()
     key = favs.user_key(fo)
     starred = set(favs.list_for(conn, key, 'job')) if init_ok and key else set()
     q = (q or '').strip().lower()
@@ -336,7 +337,7 @@ def register(fo):
                     nxt = next_job_id(conn, fo)
                     jobs = [{'id': r['id'], 'title': r['title'] or '', 'customer': r['customer'] or '',
                              'address': r['address'] or ''} for r in conn.execute(
-                                 "SELECT id,title,customer,address FROM jobs WHERE status!='completed' ORDER BY created_at DESC LIMIT 40")]
+                                 "SELECT id,title,customer,address FROM jobs WHERE org_id=? AND status!='completed' ORDER BY created_at DESC LIMIT 40", (__import__('fieldops_orgs').current_org_id(),))]
                     conn.close()
                     return fo.ops_page('New plan', new_form_html(fo, msg, vals, jobs, nxt), back='/floor-plans')
                 conn.commit(); conn.close()
@@ -344,6 +345,6 @@ def register(fo):
         nxt = next_job_id(conn, fo)
         jobs = [{'id': r['id'], 'title': r['title'] or '', 'customer': r['customer'] or '',
                  'address': r['address'] or ''} for r in conn.execute(
-                     "SELECT id,title,customer,address FROM jobs WHERE status!='completed' ORDER BY created_at DESC LIMIT 40")]
+                     "SELECT id,title,customer,address FROM jobs WHERE org_id=? AND status!='completed' ORDER BY created_at DESC LIMIT 40", (__import__('fieldops_orgs').current_org_id(),))]
         conn.close()
         return fo.ops_page('New plan', new_form_html(fo, msg, {}, jobs, nxt), back='/floor-plans')

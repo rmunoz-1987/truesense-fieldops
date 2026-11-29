@@ -1222,7 +1222,7 @@ def help_home():
     if not me(): return redirect('/login')
     conn=get_db()
     if is_office():
-        rows=conn.execute("SELECT * FROM jobs WHERE help_flag='open' ORDER BY IFNULL(help_at,'') DESC").fetchall()
+        rows=conn.execute("SELECT * FROM jobs WHERE help_flag='open' AND org_id=? ORDER BY IFNULL(help_at,'') DESC",(current_org_id(),)).fetchall()
     else:
         rows=[]
         for r in conn.execute("SELECT * FROM jobs WHERE status!='completed' ORDER BY IFNULL(help_at,'') DESC"):
@@ -1304,8 +1304,8 @@ def estimator_today_payload():
     for r in conn.execute(
         """SELECT q.id,q.title,q.status,q.total,q.updated_at,c.name AS company
            FROM quotes q LEFT JOIN companies c ON c.id=q.company_id
-           WHERE IFNULL(q.status,'draft') IN ('draft','')
-           ORDER BY q.updated_at DESC LIMIT 40"""):
+           WHERE q.org_id=? AND IFNULL(q.status,'draft') IN ('draft','')
+           ORDER BY q.updated_at DESC LIMIT 40""", (current_org_id(),)):
         quotes.append({
             'id': r['id'], 'title': r['title'] or 'Quote', 'status': r['status'] or 'draft',
             'total': r['total'] or 0, 'company': r['company'] or '',
@@ -1313,7 +1313,7 @@ def estimator_today_payload():
             'detail': (r['company'] or '') + ((' · '+money(r['total'])) if r['total'] else ''),
         })
     surveys=[]
-    for r in conn.execute("SELECT id,title,customer,address,status FROM jobs WHERE job_type='Survey' AND status!='completed' ORDER BY created_at DESC LIMIT 40"):
+    for r in conn.execute("SELECT id,title,customer,address,status FROM jobs WHERE org_id=? AND job_type='Survey' AND status!='completed' ORDER BY created_at DESC LIMIT 40",(current_org_id(),)):
         surveys.append({
             'id': r['id'], 'title': r['title'] or r['id'], 'customer': r['customer'] or '',
             'address': r['address'] or '', 'status': r['status'],
@@ -1344,8 +1344,9 @@ def api_today():
     conn=get_db(); t=today_local(); ti=t.isoformat(); mo=ti[:7]
     try: make_reminders(conn)
     except Exception: pass
-    open_rows=conn.execute("SELECT * FROM jobs WHERE status!='completed'").fetchall()
-    done_rows=conn.execute("SELECT id,job_type,sale_amount,completed_at,scheduled_date FROM jobs WHERE status='completed'").fetchall()
+    oid=current_org_id()
+    open_rows=conn.execute("SELECT * FROM jobs WHERE status!='completed' AND org_id=?",(oid,)).fetchall()
+    done_rows=conn.execute("SELECT id,job_type,sale_amount,completed_at,scheduled_date FROM jobs WHERE status='completed' AND org_id=?",(oid,)).fetchall()
     today=[job_dict(r) for r in open_rows if r['scheduled_date']==ti]
     today.sort(key=lambda j:(j['status']!='in_progress', (j.get('tech') or '').lower()))
     done_today=sum(1 for r in done_rows if r['scheduled_date']==ti or utc_day(r['completed_at'])==ti)
@@ -1354,8 +1355,8 @@ def api_today():
     review=[r for r in open_rows if r['status']=='review']
     help_=[r for r in open_rows if r['help_flag']=='open']
     sign=pending_countersign(conn)
-    queued={r['job_id']:r['status'] for r in conn.execute('SELECT job_id,status FROM qbo_queue')}
-    ready=[r for r in conn.execute("SELECT d.job_id,j.customer FROM invoice_drafts d JOIN jobs j ON j.id=d.job_id WHERE d.status='ready_for_review'") if r['job_id'] not in queued]
+    queued={r['job_id']:r['status'] for r in conn.execute('SELECT job_id,status FROM qbo_queue WHERE org_id=?',(oid,))}
+    ready=[r for r in conn.execute("SELECT d.job_id,j.customer FROM invoice_drafts d JOIN jobs j ON j.id=d.job_id WHERE d.status='ready_for_review' AND IFNULL(d.org_id,j.org_id)=?",(oid,)) if r['job_id'] not in queued]
     follow=conn.execute("SELECT COUNT(*) FROM followups WHERE done=0 AND due<=?",(ti,)).fetchone()[0]
     texts=conn.execute("SELECT COUNT(*) FROM msg_drafts WHERE status='pending'").fetchone()[0]
     alerts_fn=globals().get('compliance_alerts')
@@ -1367,7 +1368,7 @@ def api_today():
     def add(n,title,detail,icon,href,btn,tone=''):
         if n: acts.append({'n':n,'title':title,'detail':detail,'icon':ICONS[icon],'href':href,'btn':btn,'tone':tone})
     if help_: add(len(help_),'Sub needs help',', '.join((r['customer'] or r['id']) for r in help_[:3]),'alert',one(help_,'help')['href'],'Help','red')
-    ready_est=list(conn.execute("SELECT q.id,q.title,c.name AS company FROM quotes q LEFT JOIN companies c ON c.id=q.company_id WHERE q.status='ready' ORDER BY q.updated_at DESC"))
+    ready_est=list(conn.execute("SELECT q.id,q.title,c.name AS company FROM quotes q LEFT JOIN companies c ON c.id=q.company_id WHERE q.status='ready' AND q.org_id=? ORDER BY q.updated_at DESC",(oid,)))
     if ready_est:
         href=('/quotes/%d'%ready_est[0]['id']) if len(ready_est)==1 else '/quote'
         add(len(ready_est),'Ready for Roland',', '.join((r['title'] or r['company'] or 'Quote') for r in ready_est[:3]),'note',href,'Open','red')
@@ -1377,7 +1378,7 @@ def api_today():
     add(follow,'Follow-ups due','Calls to make today','bell','/jobs?f=follow','Call list')
     add(texts,'Texts to review','Drafts waiting for your OK. Nothing sends on its own.','note','/jobs?f=texts','Review')
     add(len(docs),'Sub compliance',', '.join('%s %s %s'%(d['sub'],d.get('kind') or 'doc','missing' if d.get('missing') else ('expired' if d.get('expired') else ('expires '+(d.get('expires') or '')))) for d in docs[:3]),'doc','/compliance' if callable(alerts_fn) else '/techs','Check','red' if any(d.get('expired') or d.get('missing') for d in docs) else '')
-    mrn={r['status']:r['n'] for r in conn.execute("SELECT status,COUNT(*) n FROM material_requests WHERE status IN ('submitted','waiting_roland') GROUP BY status")}
+    mrn={r['status']:r['n'] for r in conn.execute("SELECT status,COUNT(*) n FROM material_requests WHERE org_id=? AND status IN ('submitted','waiting_roland') GROUP BY status",(oid,))}
     add(sum(mrn.values()),'Materials to order',', '.join(x for x in ('%d new'%mrn['submitted'] if mrn.get('submitted') else '','%d waiting on you'%mrn['waiting_roland'] if mrn.get('waiting_roland') else '') if x),'cart','/orders','Order')
     add(len(low),'Low stock',', '.join(r['name'] for r in low[:3]),'box','/stock','Restock')
     add(qq+qerr,'QuickBooks queue','%d waiting%s'%(qq,', %d failed'%qerr if qerr else ''),'qbo','/qbo','Open','red' if qerr else '')
@@ -1392,10 +1393,10 @@ def api_today():
         except ValueError: continue
         if w in weeks: i=weeks.index(w); sj[i]+=1; sm[i]+=fnum(r['sale_amount'])
     live=[]
-    for p in conn.execute("SELECT p.*,j.customer,j.title,j.address FROM time_punches p LEFT JOIN jobs j ON j.id=p.job_id WHERE p.out_at IS NULL ORDER BY p.in_at DESC").fetchall():
+    for p in conn.execute("SELECT p.*,j.customer,j.title,j.address FROM time_punches p LEFT JOIN jobs j ON j.id=p.job_id WHERE p.out_at IS NULL AND (j.org_id=? OR p.job_id IS NULL OR j.id IS NULL) ORDER BY p.in_at DESC",(oid,)).fetchall():
         live.append({'sub':nice_name(p['sub']),'job':p['job_id'],'customer':p['customer'] or '','title':p['title'] or '','address':p['address'] or '','lat':p['in_lat'],'lng':p['in_lng'],'since':p['in_at'],'flag':p['in_flag'] or ''})
     feed=[{'job':r['job_id'],'author':r['author'] or '','note':(r['note'] or '')[:140],'at':r['created_at'] or '','customer':r['customer'] or ''} for r in
-          conn.execute('SELECT u.*,j.customer FROM job_updates u LEFT JOIN jobs j ON j.id=u.job_id ORDER BY u.id DESC LIMIT 8')]
+          conn.execute('SELECT u.*,j.customer FROM job_updates u LEFT JOIN jobs j ON j.id=u.job_id WHERE j.org_id=? ORDER BY u.id DESC LIMIT 8',(oid,))]
     qm=conn.execute('SELECT invoiced FROM qbo_monthly WHERE month=? AND org_id=?',(mo,current_org_id())).fetchone()
     msrc='Field Ops sales'
     if qm and qm['invoiced'] is not None and fnum(qm['invoiced'])>=month: month=fnum(qm['invoiced']); msrc='QuickBooks invoiced'
@@ -1427,7 +1428,7 @@ def api_today():
     for r in open_rows:
         if r['job_type']=='Survey' and r['id'] not in seen:
             surveys.append(job_dict(r)); seen.add(r['id'])
-    for r in conn.execute("SELECT * FROM jobs WHERE job_type='Survey' AND status='completed' AND IFNULL(hub_approved_at,'')='' ORDER BY completed_at DESC LIMIT 20"):
+    for r in conn.execute("SELECT * FROM jobs WHERE org_id=? AND job_type='Survey' AND status='completed' AND IFNULL(hub_approved_at,'')='' ORDER BY completed_at DESC LIMIT 20",(oid,)):
         if r['id'] not in seen:
             surveys.append(job_dict(r)); seen.add(r['id'])
     conn.close()
@@ -3713,7 +3714,7 @@ def search_page():
     for f in SEARCH_HOOKS: f(conn, like, hit, out, office)
     cl=[]
     if office:
-        cl=conn.execute("SELECT name,address,phone FROM clients WHERE LOWER(name||' '||IFNULL(address,'')||' '||IFNULL(phone,'')) LIKE ? ORDER BY name LIMIT 30",(like,)).fetchall()
+        cl=conn.execute("SELECT name,address,phone FROM clients WHERE org_id=? AND LOWER(name||' '||IFNULL(address,'')||' '||IFNULL(phone,'')) LIKE ? ORDER BY name LIMIT 30",(current_org_id(), like)).fetchall()
     conn.close()
     body=form
     if cl: body+='<h2>Clients</h2>'+''.join('<a class="card" href="/clients?name=%s"><b>%s</b><div class="muted">%s %s</div></a>'%(urllib.parse.quote(c['name']),h(c['name']),h(c['address'] or ''),h(c['phone'] or '')) for c in cl)
@@ -3844,7 +3845,7 @@ def add_months(d, m):
     return d.replace(year=y, month=mo, day=min(d.day, _c.monthrange(y, mo)[1]))
 def run_plans(conn):
     made=[]; horizon=(today_local()+timedelta(days=PLAN_LEAD_DAYS)).isoformat()
-    for p in conn.execute("SELECT * FROM service_plans WHERE active=1 AND IFNULL(next_date,'')!='' AND next_date<=?",(horizon,)).fetchall():
+    for p in conn.execute("SELECT * FROM service_plans WHERE org_id=? AND active=1 AND IFNULL(next_date,'')!='' AND next_date<=?",(current_org_id(), horizon)).fetchall():
         try: nd=datetime.strptime(p['next_date'],'%Y-%m-%d').date()
         except ValueError: continue
         jid='SP%d-%s'%(p['id'],nd.strftime('%Y%m%d'))
@@ -3856,9 +3857,9 @@ def run_plans(conn):
                 try: lines=[x for x in json.loads(t['items']) if str(x).strip()] if t else []
                 except Exception: lines=[]
             tech=nice_name(p['tech']) or default_sub()
-            conn.execute('INSERT INTO jobs (id,title,customer,address,scope,status,tech,created_at,phone,checklist,scheduled_date,created_by,job_type,sale_amount,plan_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            conn.execute('INSERT INTO jobs (id,title,customer,address,scope,status,tech,created_at,phone,checklist,scheduled_date,created_by,job_type,sale_amount,plan_id,org_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                          (jid,(p['title'] or 'Service visit'),p['client'] or '',p['site'] or '','Service plan visit (every %d months)'%(p['every_months'] or 12),'assigned',tech,datetime.utcnow().isoformat(),p['phone'] or '',
-                          json.dumps([{'text':x,'done':False} for x in (lines or DEFAULT_CHECKLIST)]),nd.isoformat(),'Service Plan','Service',p['price'] or None,p['id']))
+                          json.dumps([{'text':x,'done':False} for x in (lines or DEFAULT_CHECKLIST)]),nd.isoformat(),'Service Plan','Service',p['price'] or None,p['id'], current_org_id()))
             made.append((tech,p['title'] or 'Service visit',p['client'] or '',nd.isoformat(),jid))
         conn.execute('UPDATE service_plans SET next_date=?,last_job_id=? WHERE id=?',(add_months(nd,max(1,p['every_months'] or 12)).isoformat(),jid,p['id']))
     conn.commit()
@@ -3901,12 +3902,12 @@ def plans_page():
             except Exception:
                 pass
             vals=(client,site,(f.get('phone') or '').strip()[:40],(f.get('title') or 'Service visit').strip()[:120],em,nd,nice_name(f.get('tech') or '')[:60],max(0,fnum(f.get('price'))),chk,1 if f.get('active','1')=='1' else 0,kind,cid,sid)
-            if a=='add': conn.execute('INSERT INTO service_plans (client,site,phone,title,every_months,next_date,tech,price,checklist,active,created_at,kind,company_id,site_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',vals[:10]+(now_local_str(),)+vals[10:]); msg='Plan added'
-            else: conn.execute('UPDATE service_plans SET client=?,site=?,phone=?,title=?,every_months=?,next_date=?,tech=?,price=?,checklist=?,active=?,kind=?,company_id=?,site_id=? WHERE id=?',vals+(f.get('plan_id'),)); msg='Plan saved'
+            if a=='add': conn.execute('INSERT INTO service_plans (client,site,phone,title,every_months,next_date,tech,price,checklist,active,created_at,kind,company_id,site_id,org_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',vals[:10]+(now_local_str(),)+vals[10:]+(current_org_id(),)); msg='Plan added'
+            else: conn.execute('UPDATE service_plans SET client=?,site=?,phone=?,title=?,every_months=?,next_date=?,tech=?,price=?,checklist=?,active=?,kind=?,company_id=?,site_id=? WHERE id=? AND org_id=?',vals+(f.get('plan_id'), current_org_id())); msg='Plan saved'
             conn.commit()
         elif a=='run': msg='Made %d visits'%run_plans(conn)
-    plans=conn.execute('SELECT * FROM service_plans ORDER BY active DESC, next_date').fetchall()
-    eid=request.args.get('edit'); ed=conn.execute('SELECT * FROM service_plans WHERE id=?',(eid,)).fetchone() if eid else None
+    plans=conn.execute('SELECT * FROM service_plans WHERE org_id=? ORDER BY active DESC, next_date',(current_org_id(),)).fetchall()
+    eid=request.args.get('edit'); ed=conn.execute('SELECT * FROM service_plans WHERE id=? AND org_id=?',(eid,current_org_id())).fetchone() if eid else None
     rmr_fn=globals().get('plans_rmr'); rmr=rmr_fn(conn) if callable(rmr_fn) else 0
     conn.close()
     subs=sub_logins()
@@ -4049,7 +4050,7 @@ def reports_page():
     if not is_office(): return redirect('/')
     t=today_local(); fr=(request.args.get('from') or '%d-01-01'%t.year)[:10]; to=(request.args.get('to') or '%d-12-31'%t.year)[:10]
     conn=get_db(); jobs=[]; jrows=[]
-    for r in conn.execute('SELECT * FROM jobs').fetchall():
+    for r in conn.execute('SELECT * FROM jobs WHERE org_id=?',(current_org_id(),)).fetchall():
         day=(r['scheduled_date'] or (r['created_at'] or '')[:10])
         if not (fr<=day<=to) or r['job_type']=='Office Task': continue
         jrows.append(r)
@@ -4367,21 +4368,21 @@ def clients_page():
             pass
     if name is None:
         groups={}
-        for c in conn.execute('SELECT name,address FROM clients').fetchall():
+        for c in conn.execute('SELECT name,address FROM clients WHERE org_id=?',(current_org_id(),)).fetchall():
             if ckey(c['name']): groups.setdefault(ckey(c['name']),{'customer':c['name'].strip(),'address':c['address'] or '','jobs':0,'active':0})
-        for r in conn.execute("SELECT customer,address,status FROM jobs WHERE IFNULL(TRIM(customer),'')!=''").fetchall():
+        for r in conn.execute("SELECT customer,address,status FROM jobs WHERE org_id=? AND IFNULL(TRIM(customer),'')!=''",(current_org_id(),)).fetchall():
             g=groups.setdefault(ckey(r['customer']),{'customer':r['customer'].strip(),'address':'','jobs':0,'active':0})
             g['jobs']+=1; g['active']+=r['status']!='completed'; g['address']=g['address'] or r['address'] or ''
         conn.close(); return render_template_string(CLIENTS_HTML, client=None, clients=sorted(groups.values(),key=lambda g:g['customer'].lower()), office=True)
     jobs=client_jobs(conn, name)
-    c=conn.execute('SELECT * FROM clients WHERE LOWER(TRIM(name))=?',(ckey(name),)).fetchone()
+    c=conn.execute('SELECT * FROM clients WHERE org_id=? AND LOWER(TRIM(name))=?',(current_org_id(), ckey(name))).fetchone()
     conn.close()
     info={'address':(c['address'] if c and c['address'] else next((j['address'] for j in jobs if j['address']),'')),
           'phone':(c['phone'] if c and c['phone'] else next((j['phone'] for j in jobs if j['phone']),''))}
     return render_template_string(CLIENTS_HTML, client=(c['name'] if c else name).strip(), jobs=jobs, info=info, office=is_office())
 
 def client_jobs(conn, name):
-    rows=conn.execute("SELECT * FROM jobs WHERE LOWER(TRIM(customer))=? ORDER BY (status='completed'), COALESCE(scheduled_date, created_at) DESC",(ckey(name),)).fetchall()
+    rows=conn.execute("SELECT * FROM jobs WHERE org_id=? AND LOWER(TRIM(customer))=? ORDER BY (status='completed'), COALESCE(scheduled_date, created_at) DESC",(current_org_id(), ckey(name))).fetchall()
     return [job_full(conn, r) for r in rows if can_see(r)]
 
 def job_full(conn, r):
@@ -4415,7 +4416,7 @@ def calendar_page():
     except ValueError: start=t
     start=start-timedelta(days=start.weekday())
     end=start+timedelta(days=6)
-    conn=get_db(); rows=conn.execute('SELECT * FROM jobs WHERE scheduled_date BETWEEN ? AND ? ORDER BY scheduled_date, created_at',(start.isoformat(),end.isoformat())).fetchall(); conn.close()
+    conn=get_db(); rows=conn.execute('SELECT * FROM jobs WHERE org_id=? AND scheduled_date BETWEEN ? AND ? ORDER BY scheduled_date, created_at',(current_org_id(), start.isoformat(),end.isoformat())).fetchall(); conn.close()
     days=[]
     for i in range(7):
         d=start+timedelta(days=i)
@@ -4476,7 +4477,7 @@ def print_client():
     conn=get_db()
     if not ckey(name) or not (is_office() or tech_has_client(conn, name)): conn.close(); return ('Not allowed',403)
     jobs=client_jobs(conn, name)
-    c=conn.execute('SELECT * FROM clients WHERE LOWER(TRIM(name))=?',(ckey(name),)).fetchone(); conn.close()
+    c=conn.execute('SELECT * FROM clients WHERE org_id=? AND LOWER(TRIM(name))=?',(current_org_id(), ckey(name))).fetchone(); conn.close()
     info={'address':(c['address'] if c and c['address'] else next((j['address'] for j in jobs if j['address']),'')),
           'phone':(c['phone'] if c and c['phone'] else next((j['phone'] for j in jobs if j['phone']),''))}
     return render_template_string(PRINT_HTML, heading='Client Summary: '+((c['name'] if c else name).strip()), jobs=jobs, info=info, office=is_office(), printed=now_local_str())
@@ -4589,7 +4590,7 @@ def schedule_page():
     try: start=datetime.strptime(request.args.get('start',''),'%Y-%m-%d').date()
     except ValueError: start=t
     start=start-timedelta(days=start.weekday()); end=start+timedelta(days=6)
-    conn=get_db(); rows=conn.execute("SELECT * FROM jobs WHERE status!='completed' AND (scheduled_date IS NULL OR scheduled_date='' OR scheduled_date BETWEEN ? AND ?) ORDER BY created_at",(start.isoformat(),end.isoformat())).fetchall(); co=sub_companies(conn); conn.close()
+    conn=get_db(); rows=conn.execute("SELECT * FROM jobs WHERE org_id=? AND status!='completed' AND (scheduled_date IS NULL OR scheduled_date='' OR scheduled_date BETWEEN ? AND ?) ORDER BY created_at",(current_org_id(), start.isoformat(),end.isoformat())).fetchall(); co=sub_companies(conn); conn.close()
     jobs=[job_dict(r) for r in rows]
     techs=sub_logins()+[nice_name(k) for k in sorted(USERS) if k in OFFICE_NAMES]
     techs+=sorted({j['tech'] for j in jobs if j['tech'] and j['tech'].lower() not in [x.lower() for x in techs]})
@@ -5811,7 +5812,7 @@ def delete_client():
             _plat.archive_company(conn, co['id'])
     except Exception as e:
         app.logger.warning('archive company failed: %s', e)
-    conn.execute('DELETE FROM clients WHERE LOWER(TRIM(name))=?',(k,))
+    conn.execute('DELETE FROM clients WHERE org_id=? AND LOWER(TRIM(name))=?',(current_org_id(), k))
     conn.commit(); conn.close()
     return redirect('/customers')
 
@@ -5822,8 +5823,8 @@ def add_client():
     if n:
         addr=(request.form.get('address') or '').strip(); phone=(request.form.get('phone') or '').strip()
         conn=get_db()
-        if not conn.execute('SELECT 1 FROM clients WHERE LOWER(TRIM(name))=?',(ckey(n),)).fetchone():
-            conn.execute('INSERT INTO clients (name,address,phone,created_at) VALUES (?,?,?,?)',(n,addr,phone,datetime.utcnow().isoformat()))
+        if not conn.execute('SELECT 1 FROM clients WHERE org_id=? AND LOWER(TRIM(name))=?',(current_org_id(), ckey(n))).fetchone():
+            conn.execute('INSERT INTO clients (name,address,phone,created_at,org_id) VALUES (?,?,?,?,?)',(n,addr,phone,datetime.utcnow().isoformat(),current_org_id()))
         try:
             import fieldops_platform as _plat
             co=_plat.upsert_company(conn, n, phone=phone, billing_address=addr)
@@ -5908,9 +5909,15 @@ def mr_init():
     conn.execute('''CREATE TABLE IF NOT EXISTS material_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, customer TEXT, account_no TEXT, sub TEXT, requested_by TEXT,
         ship_to TEXT, needed_by TEXT, urgency TEXT, note TEXT, photo TEXT, items TEXT, status TEXT DEFAULT 'submitted', status_at TEXT, status_by TEXT, history TEXT,
         bill INTEGER DEFAULT 1, office_note TEXT, pickup_photo TEXT, summary_text TEXT, email_draft TEXT, summary_at TEXT, webhook TEXT, webhook_tries INTEGER DEFAULT 0,
-        created_at TEXT, updated_at TEXT)''')
+        created_at TEXT, updated_at TEXT, org_id INTEGER NOT NULL DEFAULT 1)''')
     conn.execute('CREATE INDEX IF NOT EXISTS ix_material_requests_job ON material_requests(job_id)')
     conn.execute('CREATE INDEX IF NOT EXISTS ix_material_requests_status ON material_requests(status)')
+    try:
+        cols={r[1] for r in conn.execute('PRAGMA table_info(material_requests)')}
+        if 'org_id' not in cols:
+            conn.execute('ALTER TABLE material_requests ADD COLUMN org_id INTEGER NOT NULL DEFAULT 1')
+    except Exception:
+        pass
     conn.commit(); conn.close()
 mr_init()
 
@@ -5982,7 +5989,7 @@ def mr_save_photo(conn, job_id, f, ptype):
     return fn
 
 def mr_payload(conn, rid):
-    r=conn.execute('SELECT * FROM material_requests WHERE id=?',(rid,)).fetchone()
+    r=conn.execute('SELECT * FROM material_requests WHERE id=? AND org_id=?',(rid,current_org_id())).fetchone()
     if not r: return None
     d=mr_dict(r, False); j=conn.execute('SELECT title,address FROM jobs WHERE id=?',(r['job_id'],)).fetchone()
     base=(os.environ.get('RENDER_EXTERNAL_URL') or '').rstrip('/')
@@ -6053,9 +6060,9 @@ def mr_new(job_id):
         if not err:
             now=datetime.utcnow().isoformat(timespec='seconds'); urg='Urgent' if f.get('urgency')=='Urgent' else 'Normal'
             photo=mr_save_photo(conn, job_id, request.files.get('photo'), 'matreq')
-            cur=conn.execute('INSERT INTO material_requests (job_id,customer,account_no,sub,requested_by,ship_to,needed_by,urgency,note,photo,items,status,status_at,status_by,history,bill,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            cur=conn.execute('INSERT INTO material_requests (job_id,customer,account_no,sub,requested_by,ship_to,needed_by,urgency,note,photo,items,status,status_at,status_by,history,bill,created_at,updated_at,org_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 (job_id,row['customer'] or '',acct,sub,me(),MR_SHIP_TO,nb,urg,(f.get('note') or '').strip()[:2000],photo,json.dumps(items),'submitted',now,me(),
-                 json.dumps([{'status':'submitted','label':'Submitted','at':now_local_str(),'by':me(),'note':''}]),1,now,now))
+                 json.dumps([{'status':'submitted','label':'Submitted','at':now_local_str(),'by':me(),'note':''}]),1,now,now,current_org_id()))
             rid=cur.lastrowid
             conn.execute('INSERT INTO job_updates (job_id,author,note,created_at) VALUES (?,?,?,?)',(job_id,me(),'Requested materials MR-%d: %s'%(rid,', '.join('%s x %s'%(mr_qty(i['qty']),i['desc'] or i['part']) for i in items))[:1000],now_local_str()))
             conn.commit(); conn.close(); mr_webhook(rid)
@@ -6089,7 +6096,7 @@ def mr_for_job(job_id):
 
 @app.route('/materials/<int:rid>/pickup', methods=['GET','POST'])
 def mr_pickup(rid):
-    conn=get_db(); r=conn.execute('SELECT * FROM material_requests WHERE id=?',(rid,)).fetchone()
+    conn=get_db(); r=conn.execute('SELECT * FROM material_requests WHERE id=? AND org_id=?',(rid,current_org_id())).fetchone()
     row=page_job(conn, r['job_id']) if r else None
     if not row: conn.close(); return redirect('/')
     back='/?job='+urllib.parse.quote(r['job_id']); err=''
@@ -6131,7 +6138,7 @@ def mr_orders():
         except Exception:
             conn.execute("INSERT OR REPLACE INTO settings (key,value) VALUES ('adi_account',?)",(acct,))
         conn.commit(); msg='ADI account # saved.'
-    acct=mr_account(conn); rows=[mr_dict(r, True) for r in conn.execute('SELECT * FROM material_requests ORDER BY id DESC LIMIT 300')]; conn.close()
+    acct=mr_account(conn); rows=[mr_dict(r, True) for r in conn.execute('SELECT * FROM material_requests WHERE org_id=? ORDER BY id DESC LIMIT 300',(current_org_id(),))]; conn.close()
     show_all=request.args.get('all')=='1'; body='<div class="card"><b>Ship to:</b> %s<form method="post" class="row" style="margin-top:6px"><div><label>ADI account #</label><input name="adi_account" value="%s" placeholder="463208 (default)"></div><button class="big-btn gray" style="flex:0 0 120px;align-self:end">Save</button></form></div>'%(h(MR_SHIP_TO),h(acct))
     if not rows: body+='<div class="card muted" style="text-align:center">No material requests yet. Subs send them from the job screen with Request materials.</div>'
     for k,l in MR_STATUS:
@@ -6145,7 +6152,7 @@ def mr_orders():
 @app.route('/orders/<int:rid>', methods=['GET','POST'])
 def mr_order(rid):
     if not is_office(): return redirect('/')
-    conn=get_db(); r=conn.execute('SELECT * FROM material_requests WHERE id=?',(rid,)).fetchone()
+    conn=get_db(); r=conn.execute('SELECT * FROM material_requests WHERE id=? AND org_id=?',(rid,current_org_id())).fetchone()
     if not r: conn.close(); return redirect('/orders')
     msg=''
     if request.method=='POST':
@@ -6159,7 +6166,7 @@ def mr_order(rid):
         conn.execute('UPDATE material_requests SET items=?,bill=?,office_note=?,updated_at=? WHERE id=?',(json.dumps(items),1 if f.get('bill') else 0,(f.get('office_note') or '').strip()[:2000],now,rid))
         st=mr_status_key(f.get('status'))
         if st and st!=r['status']: mr_set(conn, rid, st, me(), (f.get('status_note') or '').strip())
-        conn.commit(); msg='Saved.'; r=conn.execute('SELECT * FROM material_requests WHERE id=?',(rid,)).fetchone()
+        conn.commit(); msg='Saved.'; r=conn.execute('SELECT * FROM material_requests WHERE id=? AND org_id=?',(rid,current_org_id())).fetchone()
     d=mr_dict(r, True); j=conn.execute('SELECT title,address FROM jobs WHERE id=?',(r['job_id'],)).fetchone(); conn.close()
     pic=lambda fn,lbl: '<div><b>%s</b><br><a href="/uploads/%s" target="_blank"><img src="/uploads/%s" style="width:140px;height:140px;object-fit:cover;border-radius:8px"></a></div>'%(lbl,urllib.parse.quote(fn),urllib.parse.quote(fn)) if fn else ''
     body='<div class="card"><b>%s</b> &middot; <span class="okf">%s</span>%s<div>Job <a href="/?job=%s">%s</a> %s</div><div class="muted">%s</div><div><b>Customer:</b> %s &middot; <b>ADI account #:</b> %s</div><div><b>Sub:</b> %s &middot; <b>Sent:</b> %s</div><div><b>Ship to:</b> %s</div><div><b>Needed by:</b> %s &middot; <b>Urgency:</b> %s</div>%s</div>'%(
@@ -6189,7 +6196,7 @@ def mr_summary_old(rid): return redirect('/print/order/%d'%rid)
 @app.route('/print/order/<int:rid>')
 def mr_summary(rid):
     if not is_office(): return redirect('/')
-    conn=get_db(); r=conn.execute('SELECT * FROM material_requests WHERE id=?',(rid,)).fetchone()
+    conn=get_db(); r=conn.execute('SELECT * FROM material_requests WHERE id=? AND org_id=?',(rid,current_org_id())).fetchone()
     if not r: conn.close(); return redirect('/orders')
     d=mr_dict(r, True); j=conn.execute('SELECT title,address FROM jobs WHERE id=?',(r['job_id'],)).fetchone(); conn.close()
     pr=request.args.get('prices')=='1'
@@ -6214,7 +6221,7 @@ def mr_api_pending():
     if bad: return bad
     want=[mr_status_key(s) for s in (request.args.get('status') or ','.join(MR_PENDING)).split(',')]
     want=[s for s in want if s] or list(MR_PENDING)
-    conn=get_db(); rows=conn.execute('SELECT m.*,j.title AS job_title,j.address AS site_address FROM material_requests m LEFT JOIN jobs j ON j.id=m.job_id WHERE m.status IN (%s) ORDER BY m.id'%','.join('?'*len(want)),want).fetchall()
+    conn=get_db(); rows=conn.execute('SELECT m.*,j.title AS job_title,j.address AS site_address FROM material_requests m LEFT JOIN jobs j ON j.id=m.job_id WHERE m.org_id=? AND m.status IN (%s) ORDER BY m.id'%(','.join('?'*len(want))),[current_org_id()]+list(want)).fetchall()
     out=[]
     for r in rows:
         d=mr_dict(r, True); d['job_title']=r['job_title'] or ''; d['site_address']=r['site_address'] or ''; out.append(d)
@@ -6228,9 +6235,9 @@ def mr_api_status(rid):
     d=request.get_json(silent=True) or {}; st=mr_status_key(d.get('status'))
     if not st: return jsonify({'error':'status must be one of: '+', '.join(l for k,l in MR_STATUS)}),400
     conn=get_db()
-    if not conn.execute('SELECT 1 FROM material_requests WHERE id=?',(rid,)).fetchone(): conn.close(); return ('',404)
+    if not conn.execute('SELECT 1 FROM material_requests WHERE id=? AND org_id=?',(rid,current_org_id())).fetchone(): conn.close(); return ('',404)
     mr_set(conn, rid, st, (str(d.get('by') or 'Bot'))[:40], str(d.get('note') or '')); conn.commit()
-    out=mr_dict(conn.execute('SELECT * FROM material_requests WHERE id=?',(rid,)).fetchone(), True); conn.close()
+    out=mr_dict(conn.execute('SELECT * FROM material_requests WHERE id=? AND org_id=?',(rid,current_org_id())).fetchone(), True); conn.close()
     return jsonify({'ok':True,'request':out})
 
 @app.route('/api/material-requests/<int:rid>/summary', methods=['POST'])
@@ -6241,7 +6248,7 @@ def mr_api_summary(rid):
     s=str(d.get('summary') or d.get('summary_text') or '')[:20000]; e=str(d.get('email_draft') or '')[:20000]
     if not (s or e): return jsonify({'error':'send summary and/or email_draft'}),400
     conn=get_db()
-    if not conn.execute('SELECT 1 FROM material_requests WHERE id=?',(rid,)).fetchone(): conn.close(); return ('',404)
+    if not conn.execute('SELECT 1 FROM material_requests WHERE id=? AND org_id=?',(rid,current_org_id())).fetchone(): conn.close(); return ('',404)
     now=datetime.utcnow().isoformat(timespec='seconds')
     if s: conn.execute('UPDATE material_requests SET summary_text=? WHERE id=?',(s,rid))
     if e: conn.execute('UPDATE material_requests SET email_draft=? WHERE id=?',(e,rid))

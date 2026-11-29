@@ -955,7 +955,9 @@ def register(fo):
         rows = conn.execute(
             '''SELECT q.*, c.name AS company FROM quotes q
                LEFT JOIN companies c ON c.id=q.company_id
-               ORDER BY q.updated_at DESC LIMIT 80'''
+               WHERE q.org_id=?
+               ORDER BY q.updated_at DESC LIMIT 80''',
+            (_quote_org(),)
         ).fetchall()
         body = '<div class="plat-panel-h" style="margin:0 0 10px"><h2 style="margin:0">Quotes</h2></div>'
         if not rows:

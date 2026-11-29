@@ -24,6 +24,15 @@ def now_iso():
     return datetime.utcnow().isoformat()
 
 
+
+def _oid():
+    try:
+        import fieldops_orgs as _orgs
+        return _orgs.current_org_id()
+    except Exception:
+        return 1
+
+
 def ckey(name):
     return ' '.join((name or '').split()).lower()
 
@@ -170,8 +179,8 @@ def slots_in_range(conn, start, end, sub=None):
     rows = list(conn.execute(q + ' ORDER BY day, start_time, id', args))
     have = {(r['job_id'], r['day']) for r in rows}
     # Synthetic slots for jobs that have a date and sub but no slot rows yet.
-    jq = "SELECT * FROM jobs WHERE status!='completed' AND scheduled_date>=? AND scheduled_date<=? AND IFNULL(scheduled_date,'')!=''"
-    jargs = [start, end]
+    jq = "SELECT * FROM jobs WHERE org_id=? AND status!='completed' AND scheduled_date>=? AND scheduled_date<=? AND IFNULL(scheduled_date,'')!=''"
+    jargs = [_oid(), start, end]
     if sub:
         jq += ' AND lower(trim(tech))=?'
         jargs.append(ckey(sub))
@@ -467,7 +476,7 @@ def register(fo):
             techs = [x for x in techs if ckey(x) == ckey(sub_f)] or techs
         slot_rows = slots_in_range(conn, period_start.isoformat(), period_end.isoformat(), sub_f or None)
         job_ids = {s['job_id'] if not isinstance(s, dict) else s['job_id'] for s in slot_rows}
-        jobs = {r['id']: r for r in conn.execute('SELECT * FROM jobs') if r['id'] in job_ids or (r['status'] != 'completed')}
+        jobs = {r['id']: r for r in conn.execute('SELECT * FROM jobs WHERE org_id=?', (_oid(),)) if r['id'] in job_ids or (r['status'] != 'completed')}
         unsched = [r for r in jobs.values()
                    if r['status'] != 'completed'
                    and not r['scheduled_date']
@@ -1042,7 +1051,8 @@ function foSubmit(){if(!drawn){alert("Please sign in the box");return false}docu
             return gate
         conn = fo.get_db()
         rows = list(conn.execute(
-            "SELECT * FROM jobs WHERE status!='completed' OR date(completed_at)>=date('now','-45 days') ORDER BY (status='completed'), COALESCE(scheduled_date, created_at) DESC"))
+            "SELECT * FROM jobs WHERE org_id=? AND (status!='completed' OR date(completed_at)>=date('now','-45 days')) ORDER BY (status='completed'), COALESCE(scheduled_date, created_at) DESC",
+            (_oid(),)))
         body = '<p class="muted">Live job costing for the office. Sale includes accepted change orders already added to the job. Subs never see this page.</p>'
         body += '<div class="plat-panel" style="overflow:auto"><table class="plat-table cost-table"><thead><tr>'
         body += ''.join('<th>%s</th>' % x for x in ('Job', 'Customer', 'Sale', 'Labor', 'Materials', 'Change orders', 'Cost', 'Profit'))

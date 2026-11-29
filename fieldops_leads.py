@@ -53,6 +53,17 @@ FORBIDDEN_HTML = (
 )
 
 
+
+def _oid():
+    import fieldops_orgs as _orgs
+    return _orgs.current_org_id()
+
+
+def _get_opp(conn, oid):
+    import fieldops_orgs as _orgs
+    return _orgs.get_opportunity(conn, oid)
+
+
 def now_iso():
     return datetime.utcnow().isoformat()
 
@@ -119,17 +130,17 @@ def touch_opportunity(conn, opportunity_id, contacted=False, when=None):
     if not opportunity_id:
         return
     when = when or now_iso()
-    row = conn.execute('SELECT contacted_at FROM opportunities WHERE id=?', (opportunity_id,)).fetchone()
+    row = _get_opp(conn, opportunity_id)
     if not row:
         return
     if contacted and not (row['contacted_at'] if 'contacted_at' in row.keys() else None):
         conn.execute(
-            'UPDATE opportunities SET last_activity_at=?, contacted_at=?, updated_at=? WHERE id=?',
-            (when, when, when, opportunity_id))
+            'UPDATE opportunities SET last_activity_at=?, contacted_at=?, updated_at=? WHERE id=? AND org_id=?',
+            (when, when, when, opportunity_id, _oid()))
     else:
         conn.execute(
-            'UPDATE opportunities SET last_activity_at=?, updated_at=? WHERE id=?',
-            (when, when, opportunity_id))
+            'UPDATE opportunities SET last_activity_at=?, updated_at=? WHERE id=? AND org_id=?',
+            (when, when, opportunity_id, _oid()))
 
 
 def phones_in(text):
@@ -307,7 +318,7 @@ def parse_leads_payload(text, filename=''):
 def _find_duplicate(conn, rec):
     if rec.get('import_key'):
         row = conn.execute(
-            'SELECT id FROM opportunities WHERE import_key=?', (rec['import_key'],)).fetchone()
+            'SELECT id FROM opportunities WHERE import_key=? AND org_id=?', (rec['import_key'], _oid())).fetchone()
         if row:
             return row['id'], 'import_key'
     company = plat.get_company_by_key(conn, nkey(rec['company']))
@@ -317,8 +328,8 @@ def _find_duplicate(conn, rec):
             (company['id'], nkey(rec['address']))).fetchone()
         if site:
             opp = conn.execute(
-                'SELECT id FROM opportunities WHERE company_id=? AND site_id=?',
-                (company['id'], site['id'])).fetchone()
+                'SELECT id FROM opportunities WHERE company_id=? AND site_id=? AND org_id=?',
+                (company['id'], site['id'], _oid())).fetchone()
             if opp:
                 return opp['id'], 'company_address'
     pkey = rec.get('phone_key') or ''
@@ -330,10 +341,11 @@ def _find_duplicate(conn, rec):
                JOIN companies c ON c.id=o.company_id
                LEFT JOIN contacts t ON t.company_id=c.id
                LEFT JOIN sites s ON s.company_id=c.id
-               WHERE REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(c.phone,''),'-',''),' ',''),'(',''),')','') LIKE ?
+               WHERE o.org_id=?
+                 AND (REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(c.phone,''),'-',''),' ',''),'(',''),')','') LIKE ?
                   OR REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(t.phone,''),'-',''),' ',''),'(',''),')','') LIKE ?
-                  OR REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(s.phone,''),'-',''),' ',''),'(',''),')','') LIKE ?''',
-            ('%' + pkey, '%' + pkey, '%' + pkey)))
+                  OR REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(s.phone,''),'-',''),' ',''),'(',''),')','') LIKE ?)''',
+            (_oid(), '%' + pkey, '%' + pkey, '%' + pkey)))
         if hits:
             return hits[0]['id'], 'phone'
     return None, None
@@ -380,12 +392,12 @@ def import_leads(conn, records, created_by='', when=None, created_at=None):
         cur = conn.execute(
             '''INSERT INTO opportunities (
                 company_id,contact_id,site_id,title,stage,amount,notes,created_by,
-                created_at,updated_at,lead_source,fit_grade,import_key)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                created_at,updated_at,lead_source,fit_grade,import_key,org_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (co['id'], contact['id'] if contact else None, site['id'] if site else None,
              rec['title'][:200], 'lead', 0, notes, (created_by or '')[:80],
              created_at, when, rec.get('lead_source') or 'zack', rec.get('fit') or None,
-             rec.get('import_key') or None))
+             rec.get('import_key') or None, _oid()))
         oid = cur.lastrowid
         if rec.get('draft'):
             crm.add_activity(
@@ -418,9 +430,9 @@ def followup_leads(conn, today=None):
            JOIN companies c ON c.id=o.company_id
            LEFT JOIN sites s ON s.id=o.site_id
            LEFT JOIN contacts t ON t.id=o.contact_id
-           WHERE o.stage IN (%s)'''
+           WHERE o.org_id=? AND o.stage IN (%s)'''
         % ','.join('?' * len(OPEN_STAGES)),
-        OPEN_STAGES))
+        (_oid(),) + tuple(OPEN_STAGES)))
     uncontacted = []
     stale = []
     seen = set()
@@ -508,15 +520,15 @@ def next_job_id(conn, fo):
 
 def start_survey(conn, oid, fo):
     """Create a Survey job from a lead, carrying customer and site. Link it on the opportunity."""
-    row = conn.execute('SELECT * FROM opportunities WHERE id=?', (oid,)).fetchone()
+    row = _get_opp(conn, oid)
     if not row:
         return None, 'Lead not found.'
     existing = row['survey_job_id'] if 'survey_job_id' in row.keys() else None
     if existing:
-        job = conn.execute('SELECT id FROM jobs WHERE id=?', (existing,)).fetchone()
+        job = __import__('fieldops_orgs').get_job(conn, existing)
         if job:
             return existing, None
-    co = conn.execute('SELECT * FROM companies WHERE id=?', (row['company_id'],)).fetchone()
+    co = __import__('fieldops_orgs').get_company(conn, row['company_id'])
     site = conn.execute('SELECT * FROM sites WHERE id=?', (row['site_id'],)).fetchone() if row['site_id'] else None
     contact = conn.execute('SELECT * FROM contacts WHERE id=?', (row['contact_id'],)).fetchone() if row['contact_id'] else None
     customer = (co['name'] if co else '') or 'Customer'
@@ -559,8 +571,8 @@ def start_survey(conn, oid, fo):
     except Exception:
         pass
     conn.execute(
-        'UPDATE opportunities SET survey_job_id=?, updated_at=? WHERE id=?',
-        (jid, when, oid))
+        'UPDATE opportunities SET survey_job_id=?, updated_at=? WHERE id=? AND org_id=?',
+        (jid, when, oid, _oid()))
     touch_opportunity(conn, oid, contacted=False, when=when)
     return jid, None
 
@@ -572,11 +584,13 @@ def apply_lost(conn, oid, reason, note, when=None):
         return 'Pick a lost reason.'
     if reason == 'other' and not note:
         return 'Add a short note for Other.'
+    if not _get_opp(conn, oid):
+        return 'Lead not found.'
     when = when or now_iso()
     conn.execute(
         '''UPDATE opportunities SET stage=?, lost_reason=?, lost_note=?, lost_at=?,
-           won_at=NULL, updated_at=? WHERE id=?''',
-        ('lost', reason, note, when, when, oid))
+           won_at=NULL, updated_at=? WHERE id=? AND org_id=?''',
+        ('lost', reason, note, when, when, oid, _oid()))
     return None
 
 
@@ -635,16 +649,15 @@ def register(fo):
                  JOIN companies c ON c.id=o.company_id
                  LEFT JOIN sites s ON s.id=o.site_id
                  LEFT JOIN contacts t ON t.id=o.contact_id'''
-        args = []
-        where = []
+        args = [_oid()]
+        where = ['o.org_id=?']
         if source and source in SOURCE_SET:
             where.append('o.lead_source=?')
             args.append(source)
         if fit and fit in FIT_GRADES:
             where.append('o.fit_grade=?')
             args.append(fit)
-        if where:
-            sql += ' WHERE ' + ' AND '.join(where)
+        sql += ' WHERE ' + ' AND '.join(where)
         rows = [dict(r) for r in conn.execute(sql, args).fetchall()]
         today = today_local(fo)
         uncontacted, stale = followup_leads(conn, today)
@@ -838,6 +851,9 @@ def register(fo):
         jid, err = start_survey(conn, oid, fo)
         if err:
             conn.close()
+            if err == 'Lead not found.':
+                import fieldops_orgs as _orgs
+                return _orgs.not_found()
             return page('Start survey', '<p>%s</p><p><a href="/opportunities/%d">Back</a></p>' % (h(err), oid),
                         back='/opportunities/%d' % oid, msg=err)
         conn.commit()

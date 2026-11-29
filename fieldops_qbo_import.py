@@ -656,10 +656,10 @@ def _insert_new(conn, est, lines, header, status, qbo_id, txn):
     stage = 'won' if status == 'accepted' else 'proposal'
     won_at = when if stage == 'won' else None
     cur = conn.execute(
-        '''INSERT INTO opportunities (company_id,contact_id,site_id,title,stage,amount,notes,created_by,created_at,updated_at,won_at,lost_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
+        '''INSERT INTO opportunities (company_id,contact_id,site_id,title,stage,amount,notes,created_by,created_at,updated_at,won_at,lost_at,org_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (company['id'], None, site['id'] if site else None, title, stage, header['total'], office_note,
-         CREATED_BY, when, when, won_at, None))
+         CREATED_BY, when, when, won_at, None, __import__("fieldops_orgs").current_org_id()))
     opp_id = cur.lastrowid
     row, err = quote.save_quote(conn, {
         'title': title,

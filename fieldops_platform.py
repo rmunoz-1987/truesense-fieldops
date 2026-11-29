@@ -701,7 +701,7 @@ def register(fo):
             cid = int(cid)
         except (TypeError, ValueError):
             return None
-        return conn.execute('SELECT * FROM companies WHERE id=?', (cid,)).fetchone()
+        return company_by_id(conn, cid)
 
     def sel(options, current, blank=''):
         if blank is None:
@@ -828,7 +828,8 @@ def register(fo):
         co = company_or_404(conn, cid)
         if not co:
             conn.close()
-            return redirect('/customers')
+            import fieldops_orgs as _orgs
+            return _orgs.not_found()
         msg = ''
         if request.method == 'POST':
             action = request.form.get('action') or 'save'
@@ -1082,7 +1083,8 @@ def register(fo):
         co = company_or_404(conn, cid)
         if not co:
             conn.close()
-            return redirect('/customers')
+            import fieldops_orgs as _orgs
+            return _orgs.not_found()
         msg = ''
         if request.method == 'POST':
             new_id, err = _save_contact(conn)
@@ -1108,9 +1110,10 @@ def register(fo):
             return gate
         conn = fo.get_db()
         row = conn.execute('SELECT * FROM contacts WHERE id=?', (tid,)).fetchone()
-        if not row:
+        if not row or not company_by_id(conn, row['company_id']):
             conn.close()
-            return redirect('/customers')
+            import fieldops_orgs as _orgs
+            return _orgs.not_found()
         msg = ''
         if request.method == 'POST':
             _, err = _save_contact(conn, tid)
@@ -1186,7 +1189,8 @@ def register(fo):
         co = company_or_404(conn, cid)
         if not co:
             conn.close()
-            return redirect('/customers')
+            import fieldops_orgs as _orgs
+            return _orgs.not_found()
         msg = ''
         if request.method == 'POST':
             _, err = _save_site(conn, cid)
@@ -1209,9 +1213,10 @@ def register(fo):
             return gate
         conn = fo.get_db()
         row = conn.execute('SELECT * FROM sites WHERE id=?', (sid,)).fetchone()
-        if not row:
+        if not row or not company_by_id(conn, row['company_id']):
             conn.close()
-            return redirect('/customers')
+            import fieldops_orgs as _orgs
+            return _orgs.not_found()
         msg = ''
         if request.method == 'POST':
             _, err = _save_site(conn, row['company_id'], sid)
@@ -1496,7 +1501,8 @@ def register(fo):
         row = opp_by_id(conn, oid)
         if not row:
             conn.close()
-            return redirect('/opportunities')
+            import fieldops_orgs as _orgs
+            return _orgs.not_found()
         msg = ''
         if request.method == 'POST' and request.form.get('action') != 'start_job':
             _, err = _save_opp(conn, oid)

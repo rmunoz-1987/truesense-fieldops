@@ -27,6 +27,17 @@ OPEN_STATUSES = ('new', 'scheduled', 'in_progress', 'waiting_parts')
 BACKUP_NAME = 'fieldops-pre-service-ops.db'
 
 
+
+def _oid():
+    import fieldops_orgs as _orgs
+    return _orgs.current_org_id()
+
+
+def get_ticket(conn, tid):
+    import fieldops_orgs as _orgs
+    return _orgs.get_by_id(conn, 'service_tickets', 'id', tid)
+
+
 def now_iso():
     return datetime.utcnow().isoformat()
 
@@ -133,7 +144,7 @@ def create_ticket(conn, data, created_by='', source='office'):
     company_id = data.get('company_id') or None
     site_id = data.get('site_id') or None
     if company_id:
-        co = conn.execute('SELECT * FROM companies WHERE id=?', (company_id,)).fetchone()
+        co = __import__('fieldops_orgs').get_company(conn, company_id)
         if not co:
             return None, 'Company not found.'
         customer = customer or co['name']
@@ -153,22 +164,22 @@ def create_ticket(conn, data, created_by='', source='office'):
     cur = conn.execute(
         '''INSERT INTO service_tickets (
             number,company_id,site_id,customer,address,phone,priority,issue,equipment_id,device_label,
-            status,source,assigned_sub,created_by,created_at,updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?, 'new', ?,?,?,?,?)''',
+            status,source,assigned_sub,created_by,created_at,updated_at,org_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?, 'new', ?,?,?,?,?,?)''',
         (num, company_id, site_id, customer, address, (data.get('phone') or '')[:40], pri, issue,
          data.get('equipment_id') or None, (data.get('device_label') or '')[:120],
-         src, (data.get('assigned_sub') or '')[:60] or None, (created_by or '')[:80], when, when))
+         src, (data.get('assigned_sub') or '')[:60] or None, (created_by or '')[:80], when, when, _oid()))
     tid = cur.lastrowid
     add_event(conn, tid, 'created', 'Ticket opened from %s.' % dict(SOURCES).get(src, src), created_by)
     if data.get('assigned_sub'):
         add_event(conn, tid, 'assigned', 'Assigned to %s.' % data.get('assigned_sub'), created_by)
-    return conn.execute('SELECT * FROM service_tickets WHERE id=?', (tid,)).fetchone(), None
+    return get_ticket(conn, tid), None
 
 
 def set_status(conn, ticket_id, status, who='', note=''):
     if status not in STATUS_SET:
         return 'Unknown status.'
-    row = conn.execute('SELECT * FROM service_tickets WHERE id=?', (ticket_id,)).fetchone()
+    row = get_ticket(conn, ticket_id)
     if not row:
         return 'Ticket not found.'
     when = now_iso()
@@ -188,7 +199,7 @@ def set_status(conn, ticket_id, status, who='', note=''):
 
 
 def assign_and_schedule(conn, ticket_id, sub, day=None, start=None, end=None, who=''):
-    row = conn.execute('SELECT * FROM service_tickets WHERE id=?', (ticket_id,)).fetchone()
+    row = get_ticket(conn, ticket_id)
     if not row:
         return None, 'Ticket not found.'
     sub = ' '.join((sub or '').split()).title()[:60]
@@ -204,11 +215,11 @@ def assign_and_schedule(conn, ticket_id, sub, day=None, start=None, end=None, wh
         add_event(conn, ticket_id, 'scheduled', 'Scheduled for %s with %s.' % (day, sub), who)
     else:
         add_event(conn, ticket_id, 'assigned', 'Assigned to %s.' % sub, who)
-    return conn.execute('SELECT * FROM service_tickets WHERE id=?', (ticket_id,)).fetchone(), None
+    return get_ticket(conn, ticket_id), None
 
 
 def convert_to_job(fo, conn, ticket_id, who=''):
-    row = conn.execute('SELECT * FROM service_tickets WHERE id=?', (ticket_id,)).fetchone()
+    row = get_ticket(conn, ticket_id)
     if not row:
         return None, 'Ticket not found.'
     if row['job_id'] and conn.execute('SELECT id FROM jobs WHERE id=?', (row['job_id'],)).fetchone():
@@ -263,7 +274,7 @@ def convert_to_job(fo, conn, ticket_id, who=''):
 
 
 def queue_invoice_draft(fo, conn, ticket_id, amount, memo='', who=''):
-    row = conn.execute('SELECT * FROM service_tickets WHERE id=?', (ticket_id,)).fetchone()
+    row = get_ticket(conn, ticket_id)
     if not row:
         return None, 'Ticket not found.'
     try:
@@ -276,7 +287,7 @@ def queue_invoice_draft(fo, conn, ticket_id, amount, memo='', who=''):
     if err:
         return None, err
     # refresh ticket
-    row = conn.execute('SELECT * FROM service_tickets WHERE id=?', (ticket_id,)).fetchone()
+    row = get_ticket(conn, ticket_id)
     job = conn.execute('SELECT * FROM jobs WHERE id=?', (row['job_id'],)).fetchone()
     if job and (job['sale_amount'] or 0) == 0:
         conn.execute('UPDATE jobs SET sale_amount=? WHERE id=?', (amt, job['id']))
@@ -299,8 +310,8 @@ def queue_invoice_draft(fo, conn, ticket_id, amount, memo='', who=''):
 
 
 def tickets_for_site(conn, company_id=None, site_id=None, customer=None, address=None):
-    q = 'SELECT * FROM service_tickets WHERE 1=1'
-    args = []
+    q = 'SELECT * FROM service_tickets WHERE org_id=?'
+    args = [_oid()]
     if site_id:
         q += ' AND site_id=?'; args.append(site_id)
     elif company_id:
@@ -322,12 +333,13 @@ def tickets_for_site(conn, company_id=None, site_id=None, customer=None, address
 
 def open_tickets(conn):
     return list(conn.execute(
-        "SELECT * FROM service_tickets WHERE status IN ('new','scheduled','in_progress','waiting_parts') ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, id DESC"))
+        "SELECT * FROM service_tickets WHERE org_id=? AND status IN ('new','scheduled','in_progress','waiting_parts') ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, id DESC",
+        (_oid(),)))
 
 
 def unscheduled_tickets(conn, sub=None):
-    q = "SELECT * FROM service_tickets WHERE status IN ('new','in_progress','waiting_parts') AND IFNULL(scheduled_date,'')='' AND IFNULL(job_id,'')=''"
-    args = []
+    q = "SELECT * FROM service_tickets WHERE org_id=? AND status IN ('new','in_progress','waiting_parts') AND IFNULL(scheduled_date,'')='' AND IFNULL(job_id,'')=''"
+    args = [_oid()]
     if sub:
         q += ' AND (IFNULL(assigned_sub,\'\')=\'\' OR lower(trim(assigned_sub))=?)'
         args.append(ckey(sub))
@@ -432,9 +444,9 @@ def register(fo):
         show = request.args.get('status') or 'open'
         conn = fo.get_db()
         if show == 'all':
-            rows = list(conn.execute('SELECT * FROM service_tickets ORDER BY id DESC'))
+            rows = list(conn.execute('SELECT * FROM service_tickets WHERE org_id=? ORDER BY id DESC', (_oid(),)))
         elif show in STATUS_SET:
-            rows = list(conn.execute('SELECT * FROM service_tickets WHERE status=? ORDER BY id DESC', (show,)))
+            rows = list(conn.execute('SELECT * FROM service_tickets WHERE org_id=? AND status=? ORDER BY id DESC', (_oid(), show)))
         else:
             rows = open_tickets(conn)
         conn.close()
@@ -519,9 +531,9 @@ def register(fo):
             else:
                 conn.commit(); conn.close()
                 return redirect('/tickets/%d' % row['id'])
-        companies = list(conn.execute('SELECT id,name FROM companies WHERE IFNULL(archived,0)=0 ORDER BY name'))
-        sites = list(conn.execute('SELECT id,company_id,name,address FROM sites ORDER BY name'))
-        equipment = [dict(r) for r in conn.execute('SELECT id,client,site,device,model FROM equipment ORDER BY id DESC LIMIT 200')]
+        companies = list(conn.execute('SELECT id,name FROM companies WHERE org_id=? AND IFNULL(archived,0)=0 ORDER BY name', (_oid(),)))
+        sites = list(conn.execute('SELECT s.id,s.company_id,s.name,s.address FROM sites s JOIN companies c ON c.id=s.company_id WHERE c.org_id=? ORDER BY s.name', (_oid(),)))
+        equipment = [dict(r) for r in conn.execute('SELECT id,client,site,device,model FROM equipment WHERE org_id=? ORDER BY id DESC LIMIT 200', (_oid(),))]
         pre = {'company_id': request.args.get('company_id'), 'site_id': request.args.get('site_id'),
                'customer': request.args.get('customer'), 'address': request.args.get('address'),
                'source': request.args.get('source') or 'office'}
@@ -535,9 +547,11 @@ def register(fo):
         if gate:
             return gate
         conn = fo.get_db()
-        row = conn.execute('SELECT * FROM service_tickets WHERE id=?', (tid,)).fetchone()
+        row = get_ticket(conn, tid)
         if not row:
-            conn.close(); return redirect('/tickets')
+            conn.close()
+            import fieldops_orgs as _orgs
+            return _orgs.not_found()
         msg = ''
         if request.method == 'POST':
             a = request.form.get('action')
@@ -574,7 +588,7 @@ def register(fo):
                 # commit successful mutations; validation errors still commit nothing new
                 if msg in ('Status updated.', 'Saved.', 'Note added.') or (msg or '').startswith('Job ') or 'queued' in (msg or ''):
                     conn.commit()
-            row = conn.execute('SELECT * FROM service_tickets WHERE id=?', (tid,)).fetchone()
+            row = get_ticket(conn, tid)
         events = list(conn.execute('SELECT * FROM ticket_events WHERE ticket_id=? ORDER BY id DESC', (tid,)))
         testers = []
         try:

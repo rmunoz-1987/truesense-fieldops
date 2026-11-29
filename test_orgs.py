@@ -219,6 +219,102 @@ class OrgTests(unittest.TestCase):
         self.assertNotIn('DC-2026-9001', ids)
         self.c.get('/logout')
 
+
+    def seed_leads(self):
+        conn = fo.get_db()
+        have = conn.execute(
+            "SELECT title, org_id FROM opportunities WHERE title IN ('All Star Security','Datacom Demo Lead')"
+        ).fetchall()
+        conn.close()
+        if len(have) >= 2:
+            return
+        login(self.c)
+        self.switch(1)
+        r = self.c.post('/leads/import', data={'payload': json.dumps([
+            {'company': 'All Star Security', 'address': '1 True Sense Rd',
+             'phone': '713-555-0100', 'fit': 'A'}
+        ])}, follow_redirects=True)
+        self.assertIn(r.status_code, (200, 302, 303), r.get_data(as_text=True)[:400])
+        self.switch(2)
+        r = self.c.post('/leads/import', data={'payload': json.dumps([
+            {'company': 'Datacom Demo Lead', 'address': '2 Datacom Ave',
+             'phone': '832-555-0200', 'fit': 'B'}
+        ])}, follow_redirects=True)
+        self.assertIn(r.status_code, (200, 302, 303), r.get_data(as_text=True)[:400])
+        conn = fo.get_db()
+        conn.execute(
+            "UPDATE opportunities SET created_at='2026-11-01T12:00:00' WHERE title IN ('All Star Security','Datacom Demo Lead')"
+        )
+        conn.commit(); conn.close()
+        self.switch(1)
+        self.c.get('/logout')
+
+    def test_leads_leakage(self):
+        self.seed_leads()
+        conn = fo.get_db()
+        ts = conn.execute("SELECT id, org_id FROM opportunities WHERE title=?", ('All Star Security',)).fetchone()
+        dc = conn.execute("SELECT id, org_id FROM opportunities WHERE title=?", ('Datacom Demo Lead',)).fetchone()
+        conn.close()
+        self.assertIsNotNone(ts)
+        self.assertIsNotNone(dc)
+        self.assertEqual(int(ts['org_id']), orgs.ORG_TRUE_SENSE)
+        self.assertEqual(int(dc['org_id']), orgs.ORG_DATACOM)
+        self.add_db_user('Lucy Leadcheck', 'office', [orgs.ORG_DATACOM])
+        self.add_db_user('Tess Leadcheck', 'office', [orgs.ORG_TRUE_SENSE])
+        # Datacom-only: no True Sense leads on list, search, sales, today, or raw URLs
+        login(self.c, 'Lucy Leadcheck', 'OrgUser9!xx')
+        html = self.c.get('/leads').get_data(as_text=True)
+        self.assertNotIn('All Star Security', html)
+        self.assertIn('Datacom Demo Lead', html)
+        contact = self.c.get('/leads?need=contact').get_data(as_text=True)
+        self.assertNotIn('All Star Security', contact)
+        self.assertIn('Datacom Demo Lead', contact)
+        r = self.c.get('/opportunities/%d' % ts['id'])
+        self.assertEqual(r.status_code, 404, r.get_data(as_text=True)[:300])
+        r = self.c.post('/opportunities/%d/survey' % ts['id'], follow_redirects=False)
+        self.assertEqual(r.status_code, 404)
+        search = self.c.get('/search?q=All+Star').get_data(as_text=True)
+        self.assertNotIn('All Star Security', search)
+        sales = self.c.get('/sales').get_data(as_text=True)
+        self.assertNotIn('All Star Security', sales)
+        customers = self.c.get('/customers').get_data(as_text=True)
+        self.assertNotIn('All Star Security', customers)
+        tr = self.c.get('/api/today')
+        self.assertEqual(tr.status_code, 200, tr.get_data(as_text=True)[:400])
+        blob = json.dumps(tr.get_json())
+        self.assertNotIn('All Star Security', blob)
+        # Same company name in Datacom is a new lead, not a True Sense duplicate
+        r = self.c.post('/leads/import', data={'payload': json.dumps([
+            {'company': 'All Star Security', 'address': '9 Datacom Copy St',
+             'phone': '832-555-0999', 'fit': 'C'}
+        ])}, follow_redirects=True)
+        html = r.get_data(as_text=True)
+        self.assertIn('Imported 1', html)
+        self.assertIn('All Star Security', html)
+        self.c.get('/logout')
+        # True Sense-only cannot see Datacom leads
+        login(self.c, 'Tess Leadcheck', 'OrgUser9!xx')
+        html = self.c.get('/leads').get_data(as_text=True)
+        self.assertIn('All Star Security', html)
+        self.assertNotIn('Datacom Demo Lead', html)
+        r = self.c.get('/opportunities/%d' % dc['id'])
+        self.assertEqual(r.status_code, 404)
+        search = self.c.get('/search?q=Datacom+Demo').get_data(as_text=True)
+        self.assertNotIn('Datacom Demo Lead', search)
+        self.c.get('/logout')
+        # Both-org switch sees one org at a time
+        login(self.c)
+        self.switch(1)
+        html = self.c.get('/leads').get_data(as_text=True)
+        self.assertIn('All Star Security', html)
+        self.assertNotIn('Datacom Demo Lead', html)
+        self.switch(2)
+        html = self.c.get('/leads').get_data(as_text=True)
+        self.assertIn('Datacom Demo Lead', html)
+        # the copy imported under Datacom is ok; the TS-only original must stay hidden
+        self.assertNotIn('1 True Sense Rd', html)
+        self.c.get('/logout')
+
     def test_datacom_quote_branding_and_terms(self):
         login(self.c)
         self.switch(2)
