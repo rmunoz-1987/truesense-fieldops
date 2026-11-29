@@ -495,5 +495,114 @@ class OrgTests(unittest.TestCase):
         self.c.get('/logout')
 
 
+
+
+    def test_org_theme_colors_and_contrast(self):
+        ts = orgs.theme_of(orgs.TRUE_SENSE)
+        dc = orgs.theme_of(orgs.DATACOM)
+        self.assertEqual(ts['primary'], '#7a7a12')
+        self.assertEqual(ts['accent'], '#a49f2a')
+        self.assertEqual(ts['gold'], '#baa205')
+        self.assertEqual(dc['primary'], '#008080')
+        self.assertEqual(dc['accent'], '#008080')
+        self.assertEqual(dc['gold2'], '#48c0c8')
+        self.assertEqual(dc['gold'], '#33a3ab')
+        self.assertEqual(dc['ink'], '#313133')
+        # Primary and text meet WCAG AA against their usual backgrounds.
+        self.assertGreaterEqual(orgs.contrast_ratio(ts['primary'], ts['on_primary']), 4.5)
+        self.assertGreaterEqual(orgs.contrast_ratio(dc['primary'], dc['on_primary']), 4.5)
+        self.assertGreaterEqual(orgs.contrast_ratio(dc['ink'], dc['soft']), 4.5)
+        self.assertGreaterEqual(orgs.contrast_ratio(dc['muted'], '#ffffff'), 4.5)
+        self.assertGreaterEqual(orgs.contrast_ratio(dc['gold'], '#ffffff'), 3.0)
+        self.assertGreaterEqual(orgs.contrast_ratio(dc['heading'], '#ffffff'), 4.5)
+        self.assertGreaterEqual(orgs.contrast_ratio(dc['switch_on'], dc['on_primary']), 4.5)
+        # CSS variable mapping
+        css = orgs.theme_css_vars(orgs.DATACOM)
+        self.assertIn('--brand:#008080', css)
+        self.assertIn('--gold2:#48c0c8', css)
+        self.assertIn('--accent:#008080', css)
+        ts_css = orgs.theme_css_vars(orgs.TRUE_SENSE)
+        self.assertIn('--brand:#7a7a12', ts_css)
+        self.assertIn('--accent:#a49f2a', ts_css)
+
+    def test_shell_and_settings_use_current_org_theme(self):
+        login(self.c)
+        # True Sense keeps the current olive/gold theme
+        def org_theme(html):
+            self.assertIn('id="org-theme"', html)
+            return html.split('id="org-theme"', 1)[1].split('</style>', 1)[0]
+        r = self.c.get('/')
+        html = r.get_data(as_text=True)
+        theme = org_theme(html)
+        self.assertIn('--brand:#7a7a12', theme)
+        self.assertIn('data-org="true-sense"', html)
+        self.assertIn('content="#a49f2a"', html)  # theme-color
+        settings = self.c.get('/settings').get_data(as_text=True)
+        self.assertIn('Company colors', settings)
+        self.assertIn('style="background:#7a7a12"', settings)
+        self.assertIn('style="background:#a49f2a"', settings)
+        self.assertNotIn('style="background:#008080"', settings)
+        # Datacom uses teal from the site/logo
+        self.switch(2)
+        html = self.c.get('/').get_data(as_text=True)
+        theme = org_theme(html)
+        self.assertIn('data-org="datacom"', html)
+        self.assertIn('--brand:#008080', theme)
+        self.assertIn('--gold2:#48c0c8', theme)
+        self.assertNotIn('#7a7a12', theme)
+        self.assertIn('content="#008080"', html)
+        self.assertIn('/static/datacom-logo.png', html)
+        self.assertIn('fo-page-logo', html)
+        # leftover hide rule is class-based so a Datacom alt still hides
+        self.assertIn('body>img.fo-page-logo', html)
+        settings = self.c.get('/settings').get_data(as_text=True)
+        self.assertIn('Company colors', settings)
+        self.assertIn('Datacom Security Solutions', settings)
+        self.assertIn('style="background:#008080"', settings)
+        self.assertIn('style="background:#48c0c8"', settings)
+        self.assertNotIn('style="background:#7a7a12"', settings)
+        self.assertNotIn('style="background:#a49f2a"', settings)
+        # switch back, True Sense colors return
+        self.switch(1)
+        html = self.c.get('/').get_data(as_text=True)
+        theme = org_theme(html)
+        self.assertIn('--brand:#7a7a12', theme)
+        self.assertIn('/static/logo.png', html)
+        self.c.get('/logout')
+
+    def test_datacom_client_and_share_pages_use_datacom_colors(self):
+        login(self.c)
+        self.switch(2)
+        conn = fo.get_db()
+        with fo.app.test_request_context('/quote'):
+            from flask import g, session
+            g.org_id = 2
+            session['org_id'] = 2
+            session['name'] = 'Roland'
+            co = plat.upsert_company(conn, 'Theme DC Client')
+            row, err = quote.save_quote(conn, {
+                'title': 'Datacom Theme Estimate',
+                'company_id': co['id'],
+                'lines': [{'name': 'Camera', 'qty': 1, 'sell': 100, 'cost': 40}],
+            }, created_by='Roland')
+            self.assertIsNone(err, err)
+            token_row = quote.ensure_token(conn, row['id'])
+            conn.commit()
+            tok = token_row['token'] if hasattr(token_row, 'keys') else token_row
+        conn.close()
+        html = self.c.get('/q/' + tok).get_data(as_text=True)
+        self.assertIn('--brand:#008080', html)
+        self.assertIn('id="org-theme"', html)
+        self.assertNotIn('--brand:#7a7a12', html)
+        # raw leftover gold should not be the live accent
+        self.assertIn('var(--accent', html)
+        pdf_rgb = orgs.pdf_accent_rgb(orgs.DATACOM)
+        self.assertAlmostEqual(pdf_rgb[0], 0.0, places=3)
+        self.assertAlmostEqual(pdf_rgb[1], 128/255.0, places=3)
+        self.assertAlmostEqual(pdf_rgb[2], 128/255.0, places=3)
+        self.switch(1)
+        self.c.get('/logout')
+
+
 if __name__ == '__main__':
     unittest.main()

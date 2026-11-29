@@ -1263,7 +1263,7 @@ def register(fo):
             '<style>.fav-catalog{margin:14px 0 8px}.fav-chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}'
             '.fav-chip-wrap{display:inline-flex;align-items:center;gap:0;border:1px solid #ecece6;border-radius:10px;overflow:hidden;background:#fff}'
             '.fav-chip-wrap .fav-chip{border:0;border-radius:0;margin:0}'
-            '.fav-chip-wrap .fav-btn{width:40px;height:40px;border:0;background:#f7f6ea;color:#a49f2a;cursor:pointer}'
+            '.fav-chip-wrap .fav-btn{width:40px;height:40px;border:0;background:var(--soft,#f7f6ea);color:var(--accent,#a49f2a);cursor:pointer}'
             '</style>'
             '<script>'
             'function foAddFav(btn){const box=document.getElementById("quote-lines");const n=box.querySelectorAll("[data-line]").length;const d=document.createElement("div");d.className="plat-panel";d.style.cssText="margin:8px 0;padding:12px";d.setAttribute("data-line","");const name=(btn.getAttribute("data-name")||"").replace(/"/g,"&quot;");'
@@ -1526,12 +1526,13 @@ def register(fo):
 
     # Client-facing one estimate
     CLIENT_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>{{ brand_name }}: {{ q.title }}</title>
+{{ theme_css|safe }}
 <style>
 *{box-sizing:border-box}
-body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;overflow-wrap:anywhere;background:#f7f6ef;color:#1d1f14;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;overflow-wrap:anywhere;background:var(--soft,#f7f6ef);color:var(--ink,#1d1f14);margin:0;padding:0}
 .wrap{max-width:880px;margin:0 auto;padding:24px 20px 48px}
 @media(min-width:800px){.wrap{padding:36px 28px 64px}}
-.hdr{display:grid;grid-template-columns:auto 1fr auto;gap:16px 20px;align-items:center;border-bottom:2px solid #a49f2a;padding-bottom:16px;margin-bottom:20px}
+.hdr{display:grid;grid-template-columns:auto 1fr auto;gap:16px 20px;align-items:center;border-bottom:2px solid var(--accent,#a49f2a);padding-bottom:16px;margin-bottom:20px}
 .hdr img{height:56px}
 @media(max-width:700px){
   .hdr{grid-template-columns:1fr;justify-items:center;text-align:center}
@@ -1542,10 +1543,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;overflow-w
 .muted{color:#6b6d60}
 .meta{text-align:right;font-size:.95rem;line-height:1.45}
 h1{font-size:1.7rem;margin:8px 0 4px;letter-spacing:-.03em}
-h2{font-size:1.05rem;color:#5f5b16;margin:22px 0 8px;border-bottom:2px solid #a49f2a;padding-bottom:4px}
+h2{font-size:1.05rem;color:var(--heading,#5f5b16);margin:22px 0 8px;border-bottom:2px solid var(--accent,#a49f2a);padding-bottom:4px}
 .card{background:#fff;border:1px solid #ecece6;border-radius:14px;padding:16px 18px;margin:10px 0}
 .pre{white-space:pre-wrap}
-.btn{width:100%;background:linear-gradient(145deg,#baa205,#7a7a12);color:#fff;border:0;padding:18px;border-radius:12px;font-size:1.15rem;font-weight:700;cursor:pointer}
+.btn{width:100%;background:linear-gradient(145deg,var(--gold,#baa205),var(--brand,#7a7a12));color:var(--on-brand,#fff);border:0;padding:18px;border-radius:12px;font-size:1.15rem;font-weight:700;cursor:pointer}
 .ok{background:#e8f5e9;border:2px solid #2e7d32;border-radius:12px;padding:14px;font-weight:700;font-size:1.1rem;color:#1b5e20}
 table{width:100%;border-collapse:collapse;table-layout:fixed}
 td,th{border-bottom:1px solid #eee;padding:10px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
@@ -1560,7 +1561,7 @@ tr.kind-tax td{background:#f3f0e0}
 input[type=text]{width:100%;padding:14px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:8px 0}
 .addon-lab{display:flex;align-items:flex-start;gap:8px;margin:0}
 .addon-lab input{width:22px;height:22px;margin:0;flex:0 0 22px}
-.addon-tag{flex:0 0 auto;white-space:nowrap;font-style:normal;font-size:.75rem;background:#f3f0e0;color:#6b6a16;border-radius:6px;padding:1px 6px}
+.addon-tag{flex:0 0 auto;white-space:nowrap;font-style:normal;font-size:.75rem;background:var(--chip,#f3f0e0);color:var(--heading,#6b6a16);border-radius:6px;padding:1px 6px}
 .totals{margin-top:12px}
 .total{font-size:1.7rem;font-weight:800}
 .deposit{font-size:1.05rem;margin-top:6px}
@@ -1613,7 +1614,7 @@ details.terms[open] summary:after{content:"Hide"}
   .totals{width:100%;padding-top:4px}
   .breakdown{width:100%;font-size:1.05rem;gap:8px 12px}
   .breakdown b{justify-self:end}
-  .total{display:flex;justify-content:space-between;align-items:baseline;width:100%;margin-top:8px;padding-top:10px;border-top:2px solid #a49f2a}
+  .total{display:flex;justify-content:space-between;align-items:baseline;width:100%;margin-top:8px;padding-top:10px;border-top:2px solid var(--accent,#a49f2a)}
   .total:before{content:"Total";font-size:1.15rem;font-weight:700}
   .deposit{display:flex;justify-content:space-between;align-items:baseline;width:100%;gap:12px;margin-top:10px}
   .deposit b{white-space:nowrap;margin-left:auto}
@@ -1759,14 +1760,16 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
         until = valid_until(row)
         dep_min = get_deposit_min()
         dep = deposit_of(totals['total'], min_amount=dep_min)
+        _qb = quote_brand(row)
         return render_template_string(
             CLIENT_HTML, q=row, company=company, lines=lines, money=money,
             totals=totals, accepted=row['status'] == 'accepted',
             selected=selected, has_addons=any(ln.get('optional') for ln in lines),
             terms=terms, clarifications=clar, est_date=est, valid_until=until,
             deposit=dep, deposit_min=dep_min, scope=client_scope_of(row),
-            number=quote_number(row), license=quote_brand(row)['license'],
-            brand_name=quote_brand(row)['name'], logo_url=quote_brand(row)['logo_url'],
+            number=quote_number(row), license=_qb['license'],
+            brand_name=_qb['name'], logo_url=_qb['logo_url'],
+            theme_css=fo.theme_style_tag(_qb) if hasattr(fo, 'theme_style_tag') else '',
             bill_to=bill_to_of(row), ship_to=ship_to_of(row),
             customer_memo=customer_memo_of(row), tax_rate=rate_label)
 
@@ -1806,6 +1809,7 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
         if not terms:
             conn = fo.get_db(); terms = get_default_terms(conn); conn.close()
         dep_min = get_deposit_min()
+        _qb = quote_brand(row)
         html = render_template_string(
             CLIENT_HTML, q=row, company=company, lines=lines, money=money,
             totals=totals, accepted=row['status'] == 'accepted',
@@ -1814,8 +1818,9 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
             est_date=estimate_date(row), valid_until=valid_until(row),
             deposit=deposit_of(totals['total'], min_amount=dep_min), deposit_min=dep_min,
             scope=client_scope_of(row), number=quote_number(row),
-            license=quote_brand(row)['license'],
-            brand_name=quote_brand(row)['name'], logo_url=quote_brand(row)['logo_url'],
+            license=_qb['license'],
+            brand_name=_qb['name'], logo_url=_qb['logo_url'],
+            theme_css=fo.theme_style_tag(_qb) if hasattr(fo, 'theme_style_tag') else '',
             bill_to=bill_to_of(row), ship_to=ship_to_of(row),
             customer_memo=customer_memo_of(row), tax_rate=rate_label)
         if print_mode:

@@ -800,9 +800,10 @@ const SKED = %(json)s;
 
     CO_HTML = '''<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Change order · {{ brand.name }}</title>
+{{ theme_css|safe }}
 <style>
-*{box-sizing:border-box}body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:#fcfcfc;color:#111;max-width:640px;margin:auto;padding:16px}
-h1{font-size:1.35rem;margin:10px 0 4px}h2{font-size:1.05rem;color:#6b6a16;margin:22px 0 8px;border-bottom:2px solid #a49f2a;padding-bottom:4px}
+*{box-sizing:border-box}body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:var(--soft,#fcfcfc);color:var(--ink,#111);max-width:640px;margin:auto;padding:16px}
+h1{font-size:1.35rem;margin:10px 0 4px}h2{font-size:1.05rem;color:var(--heading,#6b6a16);margin:22px 0 8px;border-bottom:2px solid var(--accent,#a49f2a);padding-bottom:4px}
 .muted{color:#666}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #eee;padding:8px;text-align:left;vertical-align:top}
 .card{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:14px;margin:10px 0}
 input[type=text]{width:100%;padding:14px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:8px 0}
@@ -873,11 +874,15 @@ function foSubmit(){if(!drawn){alert("Please sign in the box");return false}docu
             brand = _orgs.branding_for_row(job or row)
         except Exception:
             brand = {'name': 'True Sense Security', 'logo_url': '/static/logo.png', 'phone': '713-364-8409', 'license': 'B31163401'}
+        try:
+            theme_css = fo.theme_style_tag(brand)
+        except Exception:
+            theme_css = ''
         return render_template_string(
             CO_HTML, co=row, lines=lines, money=money,
             accepted=row['status'] == 'accepted',
             job_label=(job_label(job) if job else row['job_id']),
-            brand=brand)
+            brand=brand, theme_css=theme_css)
 
     @app.route('/co/<token>/accept', methods=['POST'])
     def change_order_accept(token):

@@ -33,6 +33,21 @@ TRUE_SENSE = {
     'logo_pdf': 'logo-pdf.png',
     'job_prefix': 'TS',
     'qbo_sync': True,
+    # Current Field Ops olive/gold palette (kept as-is).
+    'theme': {
+        'primary': '#7a7a12',
+        'accent': '#a49f2a',
+        'gold': '#baa205',
+        'gold2': '#dab703',
+        'ink': '#1d1f14',
+        'muted': '#6b6d60',
+        'line': '#ecece6',
+        'soft': '#f7f6ef',
+        'on_primary': '#ffffff',
+        'heading': '#5f5b16',
+        'chip': '#f3f0e0',
+        'switch_on': '#6b6a16',
+    },
 }
 
 # Pulled from https://www.datacomsecurity.com/ (footer legal line, license, contact).
@@ -52,6 +67,24 @@ DATACOM = {
     'logo_pdf': 'datacom-logo-pdf.png',
     'job_prefix': 'DC',
     'qbo_sync': False,
+    # Colors from https://www.datacomsecurity.com/ Squarespace palette and
+    # static/datacom-logo.png. Primary is the site accent (HSL 180,100%,25.1%
+    # = #008080, 4.77:1 vs white). gold2 is the logo's dominant teal; gold is
+    # that same hue darkened to 3.01:1 vs white for button gradients.
+    'theme': {
+        'primary': '#008080',
+        'accent': '#008080',
+        'gold': '#33a3ab',
+        'gold2': '#48c0c8',
+        'ink': '#313133',
+        'muted': '#5a6e6e',
+        'line': '#d5e4e4',
+        'soft': '#eef5f5',
+        'on_primary': '#ffffff',
+        'heading': '#006666',
+        'chip': '#e4f3f3',
+        'switch_on': '#007a7a',
+    },
 }
 
 ORG_SEED = (TRUE_SENSE, DATACOM)
@@ -118,6 +151,87 @@ def _indexes(conn):
     return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
 
 
+
+THEME_KEYS = (
+    'primary', 'accent', 'gold', 'gold2', 'ink', 'muted', 'line', 'soft',
+    'on_primary', 'heading', 'chip', 'switch_on',
+)
+
+# CSS custom properties used by the office shell, phone tab bar, buttons,
+# client pages, share pages, and PDFs.
+_THEME_CSS_MAP = (
+    ('primary', '--brand'),
+    ('gold', '--gold'),
+    ('gold2', '--gold2'),
+    ('accent', '--accent'),
+    ('ink', '--ink'),
+    ('muted', '--muted'),
+    ('line', '--line'),
+    ('soft', '--soft'),
+    ('on_primary', '--on-brand'),
+    ('heading', '--heading'),
+    ('chip', '--chip'),
+    ('switch_on', '--switch-on'),
+)
+
+
+def _hex_rgb(hx):
+    h = (hx or '').strip().lstrip('#')
+    if len(h) == 3:
+        h = ''.join(c * 2 for c in h)
+    if len(h) != 6 or any(c not in '0123456789abcdefABCDEF' for c in h):
+        return (0, 0, 0)
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def hex_to_pdf_rgb(hx):
+    r, g, b = _hex_rgb(hx)
+    return (r / 255.0, g / 255.0, b / 255.0)
+
+
+def _rel_lum(hx):
+    rgb = [c / 255.0 for c in _hex_rgb(hx)]
+    def f(c):
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (f(c) for c in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast_ratio(a, b):
+    """WCAG contrast ratio between two #hex colors."""
+    l1, l2 = _rel_lum(a), _rel_lum(b)
+    if l1 < l2:
+        l1, l2 = l2, l1
+    return (l1 + 0.05) / (l2 + 0.05)
+
+
+def theme_of(brand=None, org_id=None):
+    if brand is None:
+        brand = branding(org_id)
+    theme = dict((TRUE_SENSE.get('theme') or {}))
+    theme.update((brand or {}).get('theme') or {})
+    return theme
+
+
+def theme_css_vars(brand=None, org_id=None):
+    theme = theme_of(brand, org_id)
+    parts = ['--card:#fff']
+    for key, var in _THEME_CSS_MAP:
+        val = theme.get(key)
+        if val:
+            parts.append('%s:%s' % (var, val))
+    return ';'.join(parts) + ';'
+
+
+def theme_style_tag(brand=None, org_id=None, root=':root'):
+    return '<style id="org-theme">%s{%s}</style>' % (root, theme_css_vars(brand, org_id))
+
+
+def pdf_accent_rgb(brand=None, org_id=None):
+    theme = theme_of(brand, org_id)
+    return hex_to_pdf_rgb(theme.get('primary') or '#a49f2a')
+
+
 def branding(org_id=None):
     if org_id is None:
         org_id = current_org_id()
@@ -125,6 +239,7 @@ def branding(org_id=None):
     out = dict(data)
     root = os.path.dirname(os.path.abspath(__file__))
     out['logo_pdf_path'] = os.path.join(root, 'static', out['logo_pdf'])
+    out['theme'] = theme_of(out)
     return out
 
 
@@ -649,7 +764,25 @@ def not_found(as_json=None):
             pass
     if want_json:
         return jsonify({'error': 'Not found'}), 404
-    return NOT_FOUND_HTML, 404, {'Content-Type': 'text/html; charset=utf-8'}
+    try:
+        b = current_branding()
+        th = theme_of(b)
+        html = (
+            '<!DOCTYPE html><html><head><meta charset="UTF-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>Not found</title>'
+            '%s'
+            '<style>body{font-family:-apple-system,Arial,sans-serif;max-width:520px;'
+            'margin:48px auto;padding:20px;color:var(--ink,#111);background:var(--soft,#f7f6ef)}'
+            'h1{font-size:1.6rem;margin:0 0 12px}p{line-height:1.45}'
+            'a{color:var(--heading,#6b6a16);font-weight:700}</style></head>'
+            '<body><h1>Not found</h1>'
+            '<p>That record is not in this company.</p>'
+            '<p><a href="/">Back</a></p></body></html>'
+        ) % theme_style_tag(b)
+        return html, 404, {'Content-Type': 'text/html; charset=utf-8'}
+    except Exception:
+        return NOT_FOUND_HTML, 404, {'Content-Type': 'text/html; charset=utf-8'}
 
 
 def resolve_user_org(conn, name, requested=None):
@@ -756,6 +889,11 @@ def register(fo):
     fo.orgs = ORG_BY_ID
     fo.ORG_TRUE_SENSE = ORG_TRUE_SENSE
     fo.ORG_DATACOM = ORG_DATACOM
+    fo.theme_style_tag = theme_style_tag
+    fo.theme_css_vars = theme_css_vars
+    fo.theme_of_org = theme_of
+    fo.pdf_accent_rgb = pdf_accent_rgb
+    fo.contrast_ratio = contrast_ratio
     fo.current_org_id = current_org_id
     fo.current_branding = current_branding
     fo.org_branding = branding

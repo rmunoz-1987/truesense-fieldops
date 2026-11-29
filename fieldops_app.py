@@ -345,7 +345,7 @@ LOGIN_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="vie
 input{width:100%;padding:14px;border:1px solid #e5e5e5;border-radius:10px;margin:8px 0;font-size:1rem;box-sizing:border-box}
 button{width:100%;background:#a49f2a;color:#fff;border:none;padding:16px;border-radius:10px;font-size:1.05rem;font-weight:600}
 .err{color:#b00020}</style></head><body>
-<img src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
+<img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
 <div style="text-align:center;color:#a49f2a;font-weight:600;margin-bottom:16px">Field Ops</div>
 {% if setup %}<p>Add user passwords in Render, e.g. ROLAND_PASSWORD and WOODY_RODRIGUEZ_PASSWORD</p>{% else %}
 <form method="post" action="/login"><input name="name" placeholder="Your name" autocomplete="username" required>
@@ -472,10 +472,10 @@ L.map(i=>'<div class="fo-i"><div><b>'+esc(i.label)+'</b><br><span>'+new Date(i.a
 pn.querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{if(confirm('Discard this item? It will not upload.')){await del(+b.dataset.d);paint()}});
 pn.querySelector('#fo-retry').onclick=async()=>{for(const i of await all())if(i.state!=='failed'){i.state='wait';await put(i)}flush()};
 pn.querySelector('#fo-close').onclick=()=>pn.remove()}
-const css=document.createElement('style');css.textContent='#fo-pill{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));z-index:99999;background:#a49f2a;color:#fff;border:0;border-radius:999px;padding:12px 18px;min-height:44px;font:700 1rem system-ui,sans-serif;box-shadow:0 3px 12px rgba(0,0,0,.25);max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#fo-pill.bad{background:#b00020}'+
-'#fo-panel{position:fixed;left:8px;right:8px;bottom:calc(70px + env(safe-area-inset-bottom));z-index:99999;background:#fff;border:2px solid #a49f2a;border-radius:14px;padding:14px;box-shadow:0 6px 24px rgba(0,0,0,.25);max-width:520px;margin:0 auto;max-height:70vh;overflow:auto;font-family:system-ui,sans-serif}'+
+const css=document.createElement('style');css.textContent='#fo-pill{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));z-index:99999;background:var(--accent,#a49f2a);color:#fff;border:0;border-radius:999px;padding:12px 18px;min-height:44px;font:700 1rem system-ui,sans-serif;box-shadow:0 3px 12px rgba(0,0,0,.25);max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#fo-pill.bad{background:#b00020}'+
+'#fo-panel{position:fixed;left:8px;right:8px;bottom:calc(70px + env(safe-area-inset-bottom));z-index:99999;background:#fff;border:2px solid var(--accent,#a49f2a);border-radius:14px;padding:14px;box-shadow:0 6px 24px rgba(0,0,0,.25);max-width:520px;margin:0 auto;max-height:70vh;overflow:auto;font-family:system-ui,sans-serif}'+
 '#fo-panel .fo-h{font-weight:800;font-size:1.2rem}#fo-panel .fo-s{color:#555;margin:4px 0 8px}#fo-panel .fo-i{display:flex;gap:8px;align-items:center;justify-content:space-between;border-top:1px solid #eee;padding:8px 0}#fo-panel .fo-i span{color:#666;font-size:.9rem}'+
-'#fo-panel .fo-i button{min-height:44px;border:2px solid #b00020;color:#b00020;background:#fff;border-radius:10px;font-weight:700;padding:0 12px}#fo-panel .fo-b{display:block;width:100%;min-height:48px;margin-top:8px;border:0;border-radius:12px;background:#a49f2a;color:#fff;font-weight:800;font-size:1.05rem;text-align:center;line-height:48px;text-decoration:none;padding:0}#fo-panel .fo-g{background:#eee;color:#111}'+
+'#fo-panel .fo-i button{min-height:44px;border:2px solid #b00020;color:#b00020;background:#fff;border-radius:10px;font-weight:700;padding:0 12px}#fo-panel .fo-b{display:block;width:100%;min-height:48px;margin-top:8px;border:0;border-radius:12px;background:var(--accent,#a49f2a);color:#fff;font-weight:800;font-size:1.05rem;text-align:center;line-height:48px;text-decoration:none;padding:0}#fo-panel .fo-g{background:#eee;color:#111}'+
 '#fo-toast{position:fixed;left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom));z-index:99999;background:#222;color:#fff;border-radius:12px;padding:14px;font:600 1rem system-ui,sans-serif;text-align:center;opacity:0;pointer-events:none;transition:opacity .2s;max-width:520px;margin:0 auto}#fo-toast.show{opacity:1}';
 document.head.appendChild(css);
 document.addEventListener('submit',async e=>{const f=e.target;if(!f.hasAttribute('data-outbox'))return;if(f._go)return;e.preventDefault();
@@ -483,7 +483,7 @@ let up=navigator.onLine!==false;if(up){try{const c=new AbortController(),t=setTi
 if(up){f._go=1;f.submit();return}
 await enqueue(f.action||location.href,{method:'POST',body:new FormData(f)},f.getAttribute('data-outbox'),true);
 f.querySelectorAll('[type=submit]').forEach(b=>b.disabled=false);
-const m=document.createElement('div');m.className='card';m.id='fo-saved';m.style.cssText='border:2px solid #a49f2a;text-align:center;font-weight:700;font-size:1.1rem;padding:14px;margin:10px 0';m.textContent='Saved on this phone. It will send to the office when you have signal. You can go back to the job.';f.replaceWith(m)},true);
+const m=document.createElement('div');m.className='card';m.id='fo-saved';m.style.cssText='border:2px solid var(--accent,#a49f2a);text-align:center;font-weight:700;font-size:1.1rem;padding:14px;margin:10px 0';m.textContent='Saved on this phone. It will send to the office when you have signal. You can go back to the job.';f.replaceWith(m)},true);
 const go=()=>{paint();flush()};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();
 window.addEventListener('online',flush);document.addEventListener('visibilitychange',()=>{if(!document.hidden)flush()});setInterval(()=>{all().then(L=>{if(L.some(i=>i.state!=='failed'))flush()}).catch(()=>{})},30000)})();
 '''
@@ -536,7 +536,17 @@ OFFLINE_HTML = """<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="v
 
 @app.route('/manifest.webmanifest')
 def manifest():
-    r=jsonify(MANIFEST); r.headers['Content-Type']='application/manifest+json'; return r
+    data=dict(MANIFEST)
+    try:
+        if me():
+            th=_shell_brand().get('theme') or {}
+            if th.get('accent') or th.get('primary'):
+                data['theme_color']=th.get('accent') or th.get('primary')
+            if th.get('soft'):
+                data['background_color']=th.get('soft')
+    except Exception:
+        pass
+    r=jsonify(data); r.headers['Content-Type']='application/manifest+json'; return r
 
 @app.route('/sw.js')
 def service_worker():
@@ -634,14 +644,14 @@ ICONS = {
 }
 
 SHELL_CSS = """<style id="shell-css">
-:root{--brand:#7a7a12;--gold:#baa205;--gold2:#dab703;--accent:#a49f2a;--ink:#1d1f14;--muted:#6b6d60;--line:#ecece6;--soft:#f7f6ef;--card:#fff;
+:root{--brand:#7a7a12;--gold:#baa205;--gold2:#dab703;--accent:#a49f2a;--ink:#1d1f14;--muted:#6b6d60;--line:#ecece6;--soft:#f7f6ef;--card:#fff;--on-brand:#fff;--heading:#5f5b16;--chip:#f3f0e0;--switch-on:#6b6a16;
 --shadow:0 1px 2px rgba(29,31,20,.06),0 8px 24px rgba(29,31,20,.06);--r:16px;
 --display:"Palatino Linotype",Palatino,"Book Antiqua",Georgia,"Times New Roman",serif;
 --text:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
 html.fo-shell{--fo-head:172px;background:var(--soft);padding:calc(var(--fo-head) + env(safe-area-inset-top)) 0 32px;scroll-padding-top:calc(var(--fo-head) + 12px)}
 html.fo-shell body{font-family:var(--text)!important;color:var(--ink);background:var(--soft)!important;-webkit-font-smoothing:antialiased;overflow-x:hidden;max-width:1280px!important;margin:0 auto!important;padding-left:16px!important;padding-right:16px!important}
 html.fo-shell .header{display:none}
-html.fo-shell body>img[alt="True Sense Security"],html.fo-shell body>a>img[alt="True Sense Security"]{display:none!important}
+html.fo-shell body>img.fo-page-logo,html.fo-shell body>a>img.fo-page-logo,html.fo-shell body>img[alt="True Sense Security"],html.fo-shell body>a>img[alt="True Sense Security"]{display:none!important}
 html.fo-shell .fo-back{display:inline-flex;align-items:center;width:auto;min-height:44px;padding:10px 18px;font-size:1rem;margin:0 0 4px}
 html.fo-shell #search-box{display:none!important}
 html.fo-shell h1,html.fo-shell h2,html.fo-shell .plat-title,html.fo-shell .fo-hello h1{font-family:var(--display)}
@@ -653,7 +663,13 @@ display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"logo switc
 .fo-brand{grid-area:logo;display:flex;align-items:center;gap:8px;min-width:0}
 .fo-org-switch{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
 .fo-org-btn{appearance:none;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:5px 10px;font-weight:700;font-size:.78rem;cursor:pointer;line-height:1.2}
-.fo-org-btn.on{background:#6b6a16;color:#fff;border-color:#6b6a16}
+.fo-org-btn.on{background:var(--switch-on,var(--brand));color:var(--on-brand,#fff);border-color:var(--switch-on,var(--brand))}
+
+.fo-swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin:12px 0}
+.fo-swatch{display:flex;align-items:center;gap:10px;background:var(--card,#fff);border:1px solid var(--line);border-radius:12px;padding:10px}
+.fo-swatch-chip{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);flex:0 0 36px}
+.fo-swatch b{display:block;font-size:.9rem}
+.fo-swatch small{display:block;font-family:ui-monospace,Menlo,monospace;color:var(--muted);margin-top:1px}
 .fo-switch{grid-area:switch;display:inline-flex;background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px;justify-self:start;flex-shrink:0;white-space:nowrap}
 .fo-switch a{display:inline-flex;align-items:center;justify-content:center;min-height:32px;padding:0 9px;border-radius:999px;text-decoration:none;color:var(--muted);font-weight:700;font-size:.8rem;white-space:nowrap}
 .fo-switch a.on{background:var(--brand);color:#fff}
@@ -690,7 +706,7 @@ display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"logo switc
 .fo-seg a{flex:1;text-align:center;padding:10px 6px;border-radius:10px;color:var(--muted);text-decoration:none;font-weight:700}.fo-seg a.on{background:#fff;color:var(--ink);box-shadow:var(--shadow)}
 html.fo-shell .job,html.fo-shell .card{border:1px solid var(--line)!important;border-radius:var(--r)!important;box-shadow:var(--shadow);background:#fff}
 html.fo-shell .big-btn,html.fo-shell .btn,html.fo-shell .plat-btn{border-radius:14px!important;font-weight:700;letter-spacing:.1px;min-height:48px}
-html.fo-shell .big-btn:not(.gray):not(.green):not(.stop):not(.red){background:linear-gradient(145deg,var(--gold),var(--brand));color:#fff}
+html.fo-shell .big-btn:not(.gray):not(.green):not(.stop):not(.red){background:linear-gradient(145deg,var(--gold),var(--brand));color:var(--on-brand,#fff)}
 html.fo-shell input,html.fo-shell select,html.fo-shell textarea{border-radius:12px!important;font-family:inherit}
 html.fo-shell .tile{border-radius:16px;box-shadow:var(--shadow);border-color:var(--line)}
 .fo-page-h{display:flex;align-items:center;gap:10px;margin:4px 0 12px}.fo-page-h h1{margin:0}
@@ -728,7 +744,7 @@ html.fo-estimator .fo-switch,html.fo-estimator .fo-fab-btn{display:none!importan
 .plat-dot{color:var(--accent)}
 .plat-actions{display:flex;flex-wrap:wrap;gap:8px}
 .plat-btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 18px;border-radius:999px;font-weight:700;text-decoration:none;border:0;cursor:pointer;font-size:1rem;font-family:inherit}
-.plat-btn-gold{background:linear-gradient(145deg,var(--gold),var(--brand));color:#fff}
+.plat-btn-gold{background:linear-gradient(145deg,var(--gold),var(--brand));color:var(--on-brand,#fff)}
 .plat-btn-ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
 .plat-msg{background:#fff;border:1px solid var(--line);border-left:5px solid var(--accent);border-radius:12px;padding:12px 14px;margin:0 0 14px}
 .plat-cards{display:grid;grid-template-columns:1fr;gap:12px}
@@ -871,7 +887,7 @@ html[data-theme=dark] .leaflet-container img{filter:none}
   html.fo-shell .mgrid.main,html.fo-shell .mgrid.small{display:none!important}
   /* Sub phone shell: hide the old in-page header, keep desktop as it is via the 768px rule below. */
   html.fo-phone-shell{--fo-head:58px;--fo-tabs:62px;padding:calc(var(--fo-head) + env(safe-area-inset-top)) 0 calc(var(--fo-tabs) + 18px + env(safe-area-inset-bottom));background:var(--soft);scroll-padding-top:calc(var(--fo-head) + 12px)}
-  html.fo-phone-shell .header,html.fo-phone-shell #search-box,html.fo-phone-shell body>img[alt="True Sense Security"]{display:none!important}
+  html.fo-phone-shell .header,html.fo-phone-shell #search-box,html.fo-phone-shell body>img.fo-page-logo,html.fo-phone-shell body>img[alt="True Sense Security"]{display:none!important}
   html.fo-phone-shell .fo-tabs{display:flex}
   html.fo-phone-shell .fo-top{display:grid}
   html.fo-phone-shell .job{padding-right:16px}
@@ -1069,15 +1085,76 @@ def job_prefix(org_id=None):
     except Exception:
         return 'TS'
 
+SQUARESPACE_TS_LOGO='https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w'
+
 def _shell_brand():
     try:
         import fieldops_orgs as _orgs
         b=_orgs.current_branding()
         fn=globals().get('org_switcher_html')
         switcher=fn() if callable(fn) else ''
-        return {'logo_url':b['logo_url'],'alt':b['name'],'switcher':switcher,'name':b['name']}
+        return {'logo_url':b['logo_url'],'alt':b['name'],'switcher':switcher,'name':b['name'],
+                'slug':b.get('slug') or 'true-sense','theme':b.get('theme') or {}}
     except Exception:
-        return {'logo_url':'/static/logo.png','alt':'True Sense Security','switcher':'','name':'True Sense Security'}
+        return {'logo_url':'/static/logo.png','alt':'True Sense Security','switcher':'','name':'True Sense Security',
+                'slug':'true-sense','theme':{}}
+
+def rewrite_page_logos(html, brand=None):
+    """Swap leftover page-header logos to the current org and keep them hidden in the shell."""
+    if not html:
+        return html
+    brand = brand or _shell_brand()
+    src = brand.get('logo_url') or '/static/logo.png'
+    alt = brand.get('name') or 'True Sense Security'
+    if SQUARESPACE_TS_LOGO in html:
+        html = html.replace(SQUARESPACE_TS_LOGO, src)
+    def _alt(m):
+        tag = m.group(0)
+        if 'alt="' in tag:
+            return re.sub(r'alt="[^"]*"', 'alt="%s"' % h(alt), tag, count=1)
+        return tag[:-1] + ' alt="%s">' % h(alt)
+    html = re.sub(r'<img\b[^>]*class="[^"]*fo-page-logo[^"]*"[^>]*>', _alt, html)
+    html = re.sub(r'<img\b[^>]*class="[^"]*fo-page-logo[^"]*"[^>]*>', _alt, html)
+    return html
+
+def org_theme_style(brand=None):
+    try:
+        import fieldops_orgs as _orgs
+        return _orgs.theme_style_tag(brand)
+    except Exception:
+        return ''
+
+def org_theme_settings_html():
+    try:
+        import fieldops_orgs as _orgs
+        b = _orgs.current_branding()
+        th = _orgs.theme_of(b)
+    except Exception:
+        return ''
+    labels = (
+        ('primary', 'Primary (nav, buttons)'),
+        ('accent', 'Accent'),
+        ('gold', 'Highlight'),
+        ('gold2', 'Highlight 2'),
+        ('ink', 'Text'),
+        ('muted', 'Muted text'),
+        ('line', 'Lines'),
+        ('soft', 'Background'),
+    )
+    chips = []
+    for key, lab in labels:
+        hx = th.get(key)
+        if not hx:
+            continue
+        chips.append(
+            '<div class="fo-swatch"><span class="fo-swatch-chip" style="background:%s"></span>'
+            '<span><b>%s</b><small>%s</small></span></div>' % (h(hx), h(lab), h(hx)))
+    if not chips:
+        return ''
+    return (
+        '<div class="plat-panel" style="margin:18px 0"><div class="plat-panel-h"><h2>Company colors</h2></div>'
+        '<p class="muted">These colors are used in the app, client pages, share pages, and PDFs for %s.</p>'
+        '<div class="fo-swatches">%s</div></div>' % (h(b.get('name') or 'this company'), ''.join(chips)))
 
 def shell_html(path, office, q='', estimator=False):
     who=me() or ''
@@ -1149,8 +1226,13 @@ def apply_shell(html, path):
         cls='fo-shell fo-estimator'
     else:
         cls='fo-phone-shell'
-    html=html.replace('<html','<html class="%s" data-theme="%s"'%(cls, theme_of(me())),1)
-    html=html.replace('</head>',SHELL_CSS+'</head>',1)
+    brand=_shell_brand()
+    html=html.replace('<html','<html class="%s" data-theme="%s" data-org="%s"'%(cls, theme_of(me()), h(brand.get('slug') or 'true-sense')),1)
+    theme_css=org_theme_style({'theme': brand.get('theme'), 'name': brand.get('name')})
+    html=html.replace('</head>',SHELL_CSS+theme_css+'</head>',1)
+    accent=(brand.get('theme') or {}).get('accent') or (brand.get('theme') or {}).get('primary') or '#a49f2a'
+    html=re.sub(r'(<meta name="theme-color" content=")[^"]*"', r'\1%s"'%accent, html, count=1)
+    html=rewrite_page_logos(html, brand)
     i=html.find('>',html.find('<body'))+1
     html=html[:i]+top+html[i:]
     j=html.rfind('</body>')
@@ -1215,7 +1297,7 @@ def settings_page():
             extra=html_fn() or ''
         except Exception:
             app.logger.exception('quote settings html failed')
-    return ops_page('Settings', me_settings_body()+extra+'<button class="big-btn gray" onclick="foLogout()">Log out</button>', back='/more', msg=msg)
+    return ops_page('Settings', me_settings_body()+org_theme_settings_html()+extra+'<button class="big-btn gray" onclick="foLogout()">Log out</button>', back='/more', msg=msg)
 
 @app.route('/help')
 def help_home():
@@ -1956,7 +2038,7 @@ body.office #home .job{border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.04),0
 canvas{touch-action:none;-webkit-user-select:none;user-select:none;border:2px dashed var(--border);border-radius:10px;background:#fafafa;width:100%;height:160px}
 </style></head><body class="{% if office %}office {% endif %}view-{{ view }}">
 <div class="header">
-  <img src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px; margin:0 auto 4px; display:block;">
+  <img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px; margin:0 auto 4px; display:block;">
   <div class="sub">Field Ops</div>{% if office %}<div id="today-date" class="muted" style="font-size:.9rem;margin-top:2px"></div>{% endif %}
   <div style="font-size:.85rem;color:#666;margin-top:4px">{{ name }} &middot; <a href="/logout" style="color:#666" onclick="if(!confirm('Log out?'))return false;try{navigator.serviceWorker.controller&&navigator.serviceWorker.controller.postMessage('logout');localStorage.removeItem('fo-q')}catch(e){}">Log out</a></div>
 </div>
@@ -3519,7 +3601,7 @@ CLIENTS_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="v
 .client{display:block;text-decoration:none}h2{color:#a49f2a;margin:8px 0 12px}img{width:80px;height:80px;object-fit:cover;border-radius:8px;margin:4px 4px 0 0}
 input{width:100%;padding:12px;border:1px solid #e5e5e5;border-radius:10px;margin:6px 0;font-size:1rem;box-sizing:border-box}
 .sec{font-weight:600;margin-top:10px;font-size:.9rem}.badge{font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:10px;background:#f0f0f0;color:#333}.folder{font-weight:700;color:#a49f2a;margin:16px 0 6px}summary{cursor:pointer}</style></head><body>
-<img src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;width:auto;object-fit:contain;margin:0 auto 4px;display:block;border-radius:0">
+<img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;width:auto;object-fit:contain;margin:0 auto 4px;display:block;border-radius:0">
 {% macro bplist(j) %}{% if j.job_type != 'Office Task' and j.blueprints %}<div class="sec">Blueprints ({{ j.blueprints|length }})</div>{% for b in j.blueprints %}<div style="margin:4px 0"><a href="/uploads/{{ b.filename|urlencode }}" target="_blank">{% if b.image %}<img src="/uploads/{{ b.filename|urlencode }}" alt="blueprint" style="width:56px;height:56px;vertical-align:middle">{% else %}&#128196;{% endif %} {{ b.name }}</a></div>{% endfor %}{% endif %}{% endmacro %}
 {% macro photogroups(j) %}{% if j.job_type == 'Survey' %}{% for p in j.photos %}<a href="/uploads/{{ p.filename|urlencode }}" target="_blank"><img src="/uploads/{{ p.filename|urlencode }}" alt="photo"></a>{% else %}<div class="muted">None</div>{% endfor %}{% else %}{% for t,lbl in [('before','Before'),('during','During'),('after','After'),('doors','Doors'),('power','Power'),('network','Network'),('proposed','Proposed locations')] %}{% set g = j.photos|selectattr('photo_type','equalto',t)|list %}{% if loop.index <= 3 or g %}<div class="muted" style="font-size:.85rem;margin-top:4px">{{ lbl }} ({{ g|length }})</div>{% endif %}{% for p in g %}<a href="/uploads/{{ p.filename|urlencode }}" target="_blank"><img src="/uploads/{{ p.filename|urlencode }}" alt="{{ t }}"></a>{% endfor %}{% endfor %}{% endif %}{% endmacro %}
 {% macro jobcard(j, open) %}<details class="job"{% if open %} open{% endif %}><summary><span class="job-id">{{ j.id }}</span> {% if office and j.help_open %}<span class="badge" style="background:#b00020;color:#fff;font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:10px;margin-left:6px">Needs Help</span> {% endif %}<span class="badge">{{ j.status_label }}</span>{% if j.job_type %} <span class="badge">{{ j.job_type }}</span>{% endif %} <b>{{ j.title }}</b><div class="muted" style="font-size:.85rem">Sub: {{ j.tech or '-' }}{% if j.job_type not in ('Survey','Office Task') %} &middot; {{ j.hours }} hrs{% endif %}{% if j.scheduled_date %} &middot; {{ j.scheduled_date }}{% endif %}{% if j.completed_at %} &middot; Done {{ j.completed_at[:10] }}{% endif %}{% if j.created_by %} &middot; Created by {{ j.created_by }}{% endif %}</div></summary>
@@ -4398,7 +4480,7 @@ CAL_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewp
 .job-id{color:#a49f2a;font-weight:700;font-size:.8rem}.muted{color:#666}.day{font-weight:700;color:#a49f2a;margin:16px 0 6px}.today{background:#a49f2a;color:#fff;padding:2px 8px;border-radius:8px}
 .btn{display:block;flex:1;background:#f0f0f0;color:#111;padding:14px;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;margin:8px 0}
 .badge{font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:10px;background:#f0f0f0;color:#333}h2{color:#a49f2a;margin:8px 0}</style></head><body>
-<img src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
+<img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
 <h2>Calendar</h2><a class="btn" href="/">Back to Jobs</a>
 <div style="display:flex;gap:8px"><a class="btn" href="/calendar?start={{ prev }}">&larr; Prev</a><a class="btn" href="/calendar">This Week</a><a class="btn" href="/calendar?start={{ next }}">Next &rarr;</a></div>
 {% for d in days %}<div class="day">{% if d.today %}<span class="today">{{ d.label }}</span>{% else %}{{ d.label }}{% endif %}</div>
@@ -4423,12 +4505,20 @@ def calendar_page():
         days.append({'label':d.strftime('%a, %b ')+str(d.day),'today':d==t,'jobs':[job_dict(r) for r in rows if r['scheduled_date']==d.isoformat()]})
     return render_template_string(CAL_HTML, days=days, prev=(start-timedelta(days=7)).isoformat(), next=(start+timedelta(days=7)).isoformat())
 
+def _render_print(tmpl, **kw):
+    b=_shell_brand()
+    kw.setdefault('logo_url', b.get('logo_url') or '/static/logo.png')
+    kw.setdefault('brand_name', b.get('name') or 'True Sense Security')
+    kw.setdefault('theme_css', org_theme_style({'theme': b.get('theme')}))
+    return render_template_string(tmpl, **kw)
+
 PRINT_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ heading }}</title>
-<style>body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;color:#111;max-width:760px;margin:auto;padding:16px}h1{font-size:1.3rem;margin:8px 0}h2{font-size:1.1rem;color:#a49f2a;margin:20px 0 4px;border-bottom:2px solid #a49f2a}
-.sec{font-weight:700;margin-top:10px}.muted{color:#666}img{width:120px;height:120px;object-fit:cover;margin:4px 4px 0 0;border-radius:6px}
-.btn{display:block;width:100%;background:#a49f2a;color:#fff;border:none;padding:16px;border-radius:10px;font-size:1.05rem;font-weight:600;margin:8px 0}
+{{ theme_css|safe }}
+<style>body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;color:var(--ink,#111);max-width:760px;margin:auto;padding:16px;background:var(--soft,#fff)}h1{font-size:1.3rem;margin:8px 0}h2{font-size:1.1rem;color:var(--heading,#a49f2a);margin:20px 0 4px;border-bottom:2px solid var(--accent,#a49f2a)}
+.sec{font-weight:700;margin-top:10px}.muted{color:var(--muted,#666)}img{width:120px;height:120px;object-fit:cover;margin:4px 4px 0 0;border-radius:6px}
+.btn{display:block;width:100%;background:linear-gradient(145deg,var(--gold,#a49f2a),var(--brand,#7a7a12));color:var(--on-brand,#fff);border:none;padding:16px;border-radius:10px;font-size:1.05rem;font-weight:600;margin:8px 0}
 .job{page-break-inside:avoid;margin-bottom:16px}@media print{.noprint{display:none}}</style></head><body>
-<img src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;display:block">
+<img class="fo-print-logo" src="{{ logo_url }}" alt="{{ brand_name }}" style="height:48px;display:block;width:auto;object-fit:contain">
 <button class="btn noprint" onclick="window.print()">Print</button>
 <h1>{{ heading }}</h1>{% if info %}<div>{{ info.address }}</div><div>{{ info.phone }}</div>{% endif %}
 <div class="muted">{{ jobs|length }} job{{ '' if jobs|length == 1 else 's' }} &middot; Total {{ (jobs|sum(attribute='hours'))|round(2) }} hrs &middot; Printed {{ printed }}</div>
@@ -4469,7 +4559,7 @@ def print_job(job_id):
     if not row: conn.close(); return ('Not found',404)
     if not can_see(row): conn.close(); return ('Not your job',403)
     j=job_full(conn,row); conn.close()
-    return render_template_string(PRINT_HTML, heading='Job Summary: '+job_id, jobs=[j], info=None, office=is_office(), printed=now_local_str())
+    return _render_print(PRINT_HTML, heading='Job Summary: '+job_id, jobs=[j], info=None, office=is_office(), printed=now_local_str())
 
 @app.route('/print/client')
 def print_client():
@@ -4480,13 +4570,13 @@ def print_client():
     c=conn.execute('SELECT * FROM clients WHERE org_id=? AND LOWER(TRIM(name))=?',(current_org_id(), ckey(name))).fetchone(); conn.close()
     info={'address':(c['address'] if c and c['address'] else next((j['address'] for j in jobs if j['address']),'')),
           'phone':(c['phone'] if c and c['phone'] else next((j['phone'] for j in jobs if j['phone']),''))}
-    return render_template_string(PRINT_HTML, heading='Client Summary: '+((c['name'] if c else name).strip()), jobs=jobs, info=info, office=is_office(), printed=now_local_str())
+    return _render_print(PRINT_HTML, heading='Client Summary: '+((c['name'] if c else name).strip()), jobs=jobs, info=info, office=is_office(), printed=now_local_str())
 
 ORDER_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>To Order</title>
 <style>body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:#fcfcfc;color:#111;max-width:480px;margin:auto;padding:12px}
 .job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin-bottom:10px}.job-id{color:#a49f2a;font-weight:700;font-size:.8rem}.muted{color:#666}
 .btn{display:block;background:#f0f0f0;color:#111;padding:14px;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;margin:8px 0}h2{color:#a49f2a;margin:8px 0}a{color:#111}</style></head><body>
-<img src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
+<img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
 <h2>To Order</h2><a class="btn" href="/">Back to Jobs</a><div class="muted" style="margin-bottom:8px">Unchecked materials on open jobs ({{ total }} item{{ '' if total == 1 else 's' }})</div>
 {% for j in jobs %}<div class="job"><a href="/?job={{ j.id|urlencode }}"><span class="job-id">{{ j.id }}</span> <b>{{ j.title }}</b></a>{% if j.help_open %} <span class="badge" style="background:#b00020;color:#fff;font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:10px;margin-left:6px">Needs Help</span>{% endif %}<div class="muted">{{ j.customer }} &middot; {{ j.tech or '-' }} &middot; {{ j.status_label }}</div>
 <ul style="margin:6px 0 0;padding-left:20px">{% for m in j.need %}<li>{{ m.text }}</li>{% endfor %}</ul></div>{% else %}<div class="job">Nothing to order</div>{% endfor %}
@@ -4496,7 +4586,7 @@ TECHS_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="vie
 <style>body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:#fcfcfc;color:#111;max-width:480px;margin:auto;padding:12px}
 .job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin-bottom:10px}.job-id{color:#a49f2a;font-weight:700;font-size:.8rem}.muted{color:#666}
 .btn{display:block;background:#f0f0f0;color:#111;padding:14px;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;margin:8px 0}h2{color:#a49f2a;margin:8px 0}h3{margin:18px 0 6px;border-bottom:2px solid #a49f2a;padding-bottom:4px}a{color:#111}</style></head><body>
-<img src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
+<img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
 <h2>Subs</h2><a class="btn" href="/">Back to Jobs</a>
 {% for t, jobs in techs %}<h3>{{ t }}{% if co.get(t.lower()) %} ({{ co.get(t.lower()) }}){% endif %} &middot; {{ jobs|length }} open job{{ '' if jobs|length == 1 else 's' }}</h3>
 <form method="post" action="/subs/save" class="job"><input type="hidden" name="name" value="{{ t }}"><label style="font-weight:600">Company name<input name="company" value="{{ co.get(t.lower(), '') }}" maxlength="100" placeholder="Company name" style="width:100%;box-sizing:border-box;padding:14px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:6px 0"></label>
@@ -4518,7 +4608,7 @@ CHK_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewp
 .job{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin-bottom:10px}.muted{color:#666}h2{color:#a49f2a;margin:8px 0}
 .btn{display:block;width:100%;background:#f0f0f0;color:#111;padding:14px;border:0;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;font-size:1rem;margin:8px 0}
 .go{background:#a49f2a;color:#fff}.red{background:#b00020;color:#fff}input,select,textarea{width:100%;padding:12px;border:1px solid #e5e5e5;border-radius:10px;margin:6px 0;font-size:1rem;background:#fff}summary{font-weight:700;font-size:1.1rem;padding:4px 0}</style></head><body>
-<img src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
+<img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
 <h2>Checklists</h2><a class="btn" href="/">Back to Jobs</a><div class="muted">Pick one of these when you add a job to fill its checklist.</div>
 {% macro tform(t) %}<form method="post" action="/checklists/save"><input type="hidden" name="id" value="{{ t.id if t else '' }}"><input name="name" placeholder="Name (e.g. Camera install)" value="{{ t.name if t else '' }}" required>
 <select name="job_type"><option value="">Any job type</option>{% for jt in job_types %}<option value="{{ jt }}"{% if t and t.job_type == jt %} selected{% endif %}>{{ jt }}</option>{% endfor %}</select>
@@ -4562,7 +4652,7 @@ td.drop{cursor:pointer}td.drop.hot{background:#fbfaf0;outline:2px dashed #a49f2a
 .card{background:#fff;border:1px solid #ddd;border-left:5px solid #a49f2a;border-radius:8px;padding:8px;margin:3px 0;font-size:.85rem;cursor:grab;user-select:none}
 .card.sel{outline:3px solid #111}.card .id{color:#a49f2a;font-weight:700}.card a{color:#666;font-size:.8rem}
 #bar{position:sticky;top:0;z-index:5;background:#111;color:#fff;padding:12px;border-radius:10px;font-weight:700;text-align:center;margin:8px 0}#bar.hidden{display:none}</style></head><body>
-<img src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
+<img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
 <h2>Schedule</h2><a class="btn" href="/">Back to Jobs</a>
 <div style="display:flex;gap:8px"><a class="btn" href="/schedule?start={{ prev }}">&larr; Prev</a><a class="btn" href="/schedule">This Week</a><a class="btn" href="/schedule?start={{ next }}">Next &rarr;</a></div>
 <div style="color:#666">Drag a job to a day and sub. On a phone, tap the job, then tap the box where it goes.</div>
@@ -4628,8 +4718,9 @@ def schedule_job(job_id):
     return (jsonify({'ok':True}) if n else ('',404))
 
 HUB_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>{{ brand.name }}: {{ j.title }}</title>
-<style>*{box-sizing:border-box}body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:#fcfcfc;color:#111;max-width:640px;margin:auto;padding:14px}
-h1{font-size:1.3rem;margin:10px 0 4px}h2{font-size:1.1rem;color:#a49f2a;margin:20px 0 6px;border-bottom:2px solid #a49f2a}.muted{color:#666}.card{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin:10px 0}
+{{ theme_css|safe }}
+<style>*{box-sizing:border-box}body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:var(--soft,#fcfcfc);color:var(--ink,#111);max-width:640px;margin:auto;padding:14px}
+h1{font-size:1.3rem;margin:10px 0 4px}h2{font-size:1.1rem;color:var(--heading,#a49f2a);margin:20px 0 6px;border-bottom:2px solid var(--accent,#a49f2a)}.muted{color:var(--muted,#666)}.card{background:#fff;border:1px solid var(--line,#e5e5e5);border-radius:12px;padding:12px;margin:10px 0}
 .ph img{width:31%;aspect-ratio:1;object-fit:cover;border-radius:8px;margin:1%}.plan{position:relative;margin:8px 0;border:1px solid #ddd}.plan img{width:100%;display:block}
 .pin{position:absolute;transform:translate(-50%,-50%);color:#fff;border:2px solid #fff;border-radius:14px;min-width:26px;padding:0 3px;height:26px;line-height:22px;text-align:center;font-size:11px;font-weight:700}
 table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #eee;padding:6px;text-align:left}input{width:100%;padding:14px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:8px 0}
@@ -4706,7 +4797,7 @@ def hub_page(job_id):
     if not row: return (HUB_EXPIRED_HTML,410)
     j=job_full(conn,row); conn.close(); est=load_estimate(row)
     pay=row['pay_link'] if (row['pay_link'] or '').startswith('https://') else ''
-    return render_template_string(HUB_HTML, j=j, est=est, money=money, pay=pay, paid=row['paid_at'], t=request.values.get('t',''), brand=record_brand(row), signed=lambda fn: '/hub/'+urllib.parse.quote(job_id)+'/f/'+urllib.parse.quote(fn)+'?t='+urllib.parse.quote(request.values.get('t','')))
+    _hb=record_brand(row); return render_template_string(HUB_HTML, j=j, est=est, money=money, pay=pay, paid=row['paid_at'], t=request.values.get('t',''), brand=_hb, theme_css=org_theme_style(_hb), signed=lambda fn: '/hub/'+urllib.parse.quote(job_id)+'/f/'+urllib.parse.quote(fn)+'?t='+urllib.parse.quote(request.values.get('t','')))
 
 @app.route('/hub/<job_id>/f/<path:fn>')
 def hub_file(job_id, fn):
@@ -4798,7 +4889,10 @@ def record_brand(row=None):
     except Exception:
         return {'name':'True Sense Security','short_name':'True Sense','logo_url':'/static/logo.png',
                 'logo_pdf_path':os.path.join(os.path.dirname(os.path.abspath(__file__)),'static','logo-pdf.png'),
-                'phone':'713-364-8409','email':'info@truesensesecurity.com','license':'B31163401'}
+                'phone':'713-364-8409','email':'info@truesensesecurity.com','license':'B31163401',
+                'theme':{'primary':'#7a7a12','accent':'#a49f2a','gold':'#baa205','gold2':'#dab703',
+                         'ink':'#1d1f14','muted':'#6b6d60','line':'#ecece6','soft':'#f7f6ef',
+                         'on_primary':'#ffffff','heading':'#5f5b16','chip':'#f3f0e0','switch_on':'#6b6a16'}}
 
 def reminder_text(r, when):
     b=record_brand(r)
@@ -5321,7 +5415,7 @@ REV_HTML = """<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewp
 .big{display:flex;gap:8px;flex-wrap:wrap}.big div{flex:1 1 140px;border:2px solid #e5e5e5;border-radius:12px;padding:12px;text-align:center}.big b{display:block;font-size:1.5rem}
 .key{display:flex;gap:14px;flex-wrap:wrap;font-weight:600;margin:6px 0}.key span:before{content:"";display:inline-block;width:14px;height:14px;border-radius:3px;margin-right:6px;vertical-align:-2px;background:var(--c)}
 textarea{width:100%;padding:12px;border:1px solid #ddd;border-radius:10px;font-size:1rem}</style></head><body>
-<img src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
+<img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;margin:0 auto 4px;display:block">
 <h2>Revenue (office only)</h2><a class="btn" href="/">Back to Jobs</a><a class="btn" href="/reports#charts">Charts: work type, status, profit by sub, jobs per month, estimates</a>
 <div class="big"><div>Field Ops sales {{ year }}<b>{{ money(ytd.fo) }}</b></div><div>QuickBooks invoiced {{ year }}<b>{{ money(ytd.qi) }}</b></div><div>QuickBooks paid {{ year }}<b>{{ money(ytd.qp) }}</b></div><div>Field Ops margin {{ year }}<b>{{ money(ytd.fo - ytd.lab) }}</b></div></div>
 <div class="job"><div style="font-weight:700;font-size:1.1rem">Last 12 months</div>
@@ -5526,7 +5620,7 @@ FIELD_HEAD = """<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="vie
 .btn{display:block;width:100%;background:#f0f0f0;color:#111;padding:16px;border:0;border-radius:10px;text-align:center;text-decoration:none;font-weight:600;font-size:1.1rem;margin:8px 0;font-family:inherit}.gold{background:#a49f2a;color:#fff}
 input,select,textarea{width:100%;padding:12px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:4px 0;font-family:inherit}label{font-weight:600;display:block;margin-top:10px}
 .pics img{width:31%;margin:1%;border-radius:8px;aspect-ratio:1;object-fit:cover}.pre{white-space:pre-wrap}</style></head><body>
-<img src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:44px;margin:0 auto 4px;display:block">"""
+<img class="fo-page-logo" src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:44px;margin:0 auto 4px;display:block">"""
 
 DAILY_HTML = FIELD_HEAD + """<h2>Daily Log</h2><div style="text-align:center;font-weight:600">Job {{ j.id }} &middot; {{ j.title }}</div><div class="muted" style="text-align:center">{{ j.customer or '' }}</div>
 <a class="btn" href="/?job={{ j.id }}">Back to Job</a>
@@ -6914,8 +7008,12 @@ class FoPdf:
         try:
             import fieldops_orgs as _orgs
             self.brand=_orgs.branding(row['org_id'] if 'org_id' in row.keys() else None)
+            self.accent=_orgs.pdf_accent_rgb(self.brand)
+            self.accent_hex=(_orgs.theme_of(self.brand).get('primary') or '#a49f2a')
         except Exception:
             self.brand={'name':'True Sense Security','logo_pdf_path':os.path.join(os.path.dirname(os.path.abspath(__file__)),'static','logo-pdf.png')}
+            self.accent=PDF_GOLD
+            self.accent_hex='#a49f2a'
         self.logo=self.brand.get('logo_pdf_path') or os.path.join(os.path.dirname(os.path.abspath(__file__)),'static','logo-pdf.png')
     def page(self, title):
         pg=self.doc.new_page(width=self.PW,height=self.PH); self.titles.append(title); return pg
@@ -6927,7 +7025,7 @@ class FoPdf:
     def finish(self, footnote):
         pm=self.pm; row=self.row; n=len(self.doc); PW,PH,M=self.PW,self.PH,self.M
         for i,pg in enumerate(self.doc):
-            pg.draw_rect(pm.Rect(0,0,PW,4), color=None, fill=PDF_GOLD)
+            pg.draw_rect(pm.Rect(0,0,PW,4), color=None, fill=self.accent)
             if os.path.exists(self.logo):
                 try: pg.insert_image(pm.Rect(M,12,M+110,44), filename=self.logo, keep_proportion=True)
                 except Exception: pass
@@ -6938,7 +7036,7 @@ class FoPdf:
         out=self.doc.tobytes(garbage=3, deflate=True); self.doc.close(); return out
     def title_block(self, pg, x0, y0, x1, rows):
         html='<table style="font-family:sans-serif;font-size:8.5px;width:100%;border-collapse:collapse">'+''.join('<tr><td style="color:#666;padding:2px 4px 2px 0;vertical-align:top;width:62px">%s</td><td style="font-weight:bold;padding:2px 0">%s</td></tr>'%(h(k),h(v)) for k,v in rows)+'</table>'
-        hgt=16.5*len(rows)+12; pg.draw_rect(self.pm.Rect(x0,y0,x1,y0+hgt), color=PDF_GOLD, width=1.2)
+        hgt=16.5*len(rows)+12; pg.draw_rect(self.pm.Rect(x0,y0,x1,y0+hgt), color=self.accent, width=1.2)
         self.html(pg,(x0+6,y0+5,x1-6,y0+hgt-2),html); return y0+hgt
     def base_rows(self, p, extra=()):
         r=self.row
@@ -6985,7 +7083,7 @@ class FoPdf:
         chunks=[rows[i:i+per] for i in range(0,len(rows),per)] or [[]]
         for ci,ch in enumerate(chunks):
             pg=self.page(title+(' (continued)' if ci else ''))
-            html='<table style="font-family:sans-serif;width:100%;border-collapse:collapse"><tr>'+''.join('<th style="text-align:%s;padding:4px 6px;border-bottom:1.5px solid #a49f2a;font-size:9px">%s</th>'%c for c in cols)+'</tr>'
+            html='<table style="font-family:sans-serif;width:100%;border-collapse:collapse"><tr>'+''.join('<th style="text-align:%s;padding:4px 6px;border-bottom:1.5px solid %s;font-size:9px">%s</th>'%(c[0],self.accent_hex,c[1]) for c in cols)+'</tr>'
             for rw in ch: html+='<tr>'+''.join('<td style="padding:3px 6px;border-bottom:0.5px solid #ddd;font-size:8.5px;text-align:%s">%s</td>'%(cols[i][0],v) for i,v in enumerate(rw))+'</tr>'
             if not ch: html+='<tr><td colspan="%d" style="padding:10px 6px;font-size:10px;color:#666">%s</td></tr>'%(len(cols),h(empty))
             if ci==len(chunks)-1 and tail: html+=tail
@@ -7047,7 +7145,7 @@ def asbuilt_pdf_bytes(conn, row, prices, who, cones=True):
     if not sig and str(row['signature'] or '').startswith('data:image/png;base64,'): sig=row['signature']; src='completion'
     txt='<div style="font-family:sans-serif;font-size:10.5px;line-height:1.5">By signing, the client confirms the work and devices shown in this as-built record were reviewed.</div>'
     b.html(pg,(M,66,PW-M,110),txt)
-    box=pm.Rect(M,120,M+360,260); pg.draw_rect(box, color=PDF_GOLD, width=1.2)
+    box=pm.Rect(M,120,M+360,260); pg.draw_rect(box, color=b.accent, width=1.2)
     if sig.startswith('data:image/png;base64,'):
         import base64
         try: pg.insert_image(pm.Rect(box.x0+8,box.y0+8,box.x1-8,box.y1-8), stream=base64.b64decode(sig.split(',',1)[1]), keep_proportion=True)
@@ -7091,7 +7189,7 @@ def asbuilt_pdf(job_id):
     finally: conn.close()
     return pdf_response(data,'%s-asbuilt%s.pdf'%(secure_filename(row['id']) or 'job','-office' if prices else ''))
 
-AB_CSS='''<style>.sigbox{border:2px dashed #a49f2a;border-radius:12px;background:#fff;touch-action:none;width:100%;height:200px;display:block}.abst{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
+AB_CSS='''<style>.sigbox{border:2px dashed var(--accent,#a49f2a);border-radius:12px;background:#fff;touch-action:none;width:100%;height:200px;display:block}.abst{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
 .abst div{border:2px solid #e5e5e5;border-radius:12px;padding:10px 4px;text-align:center;font-weight:600;font-size:.9rem}.abst b{display:block;font-size:1.4rem}.sigimg{max-width:100%;border:1px solid #ddd;border-radius:10px;background:#fff}</style>'''
 @app.route('/job/<job_id>/asbuilt', methods=['GET','POST'])
 def asbuilt_page(job_id):
@@ -7223,10 +7321,11 @@ if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(u).
     return ops_page('Share view-only link', body, back='/?job='+q, msg=msg)
 
 SHARE_HTML='''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{{ brand.name }}: {{ kind }}</title>
-<style>*{box-sizing:border-box}body{font-family:-apple-system,Arial,sans-serif;background:#fff;color:#111;max-width:900px;margin:auto;padding:14px;overflow-wrap:anywhere}
-.top{display:flex;align-items:center;gap:12px;border-bottom:3px solid #a49f2a;padding-bottom:10px}.top img{height:42px}.top .t{font-weight:800;font-size:1.3rem}
-h2{font-size:1.15rem;color:#a49f2a;border-bottom:2px solid #a49f2a;margin:22px 0 8px}.muted{color:#666;font-size:.92rem}.plan{position:relative;margin:8px 0;border:1px solid #ddd}.plan img{width:100%;height:auto;display:block}
-.big-btn{display:block;width:100%;text-align:center;padding:16px;border:0;border-radius:10px;background:#a49f2a;color:#fff;font-size:1.1rem;font-weight:700;text-decoration:none;margin:12px 0}
+{{ theme_css|safe }}
+<style>*{box-sizing:border-box}body{font-family:-apple-system,Arial,sans-serif;background:var(--soft,#fff);color:var(--ink,#111);max-width:900px;margin:auto;padding:14px;overflow-wrap:anywhere}
+.top{display:flex;align-items:center;gap:12px;border-bottom:3px solid var(--accent,#a49f2a);padding-bottom:10px}.top img{height:42px}.top .t{font-weight:800;font-size:1.3rem}
+h2{font-size:1.15rem;color:var(--heading,#a49f2a);border-bottom:2px solid var(--accent,#a49f2a);margin:22px 0 8px}.muted{color:var(--muted,#666);font-size:.92rem}.plan{position:relative;margin:8px 0;border:1px solid var(--line,#ddd)}.plan img{width:100%;height:auto;display:block}
+.big-btn{display:block;width:100%;text-align:center;padding:16px;border:0;border-radius:10px;background:linear-gradient(145deg,var(--gold,#a49f2a),var(--brand,#7a7a12));color:var(--on-brand,#fff);font-size:1.1rem;font-weight:700;text-decoration:none;margin:12px 0}
 .leg{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}.leg div{display:flex;align-items:center;gap:8px;border:1px solid #eee;border-radius:10px;padding:6px 8px}.leg b{margin-left:auto}
 .info{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:10px 0}.info span:nth-child(odd){color:#666}.sig{max-width:320px;width:100%;border:1px solid #ddd;border-radius:10px}</style></head><body>
 <div class="top"><img src="{{ brand.logo_url }}" alt="{{ brand.name }}"><div><div class="t">{{ kind }}</div><div class="muted">{{ j.customer }}{% if j.title %} &middot; {{ j.title }}{% endif %}</div></div></div>
@@ -7267,8 +7366,9 @@ def share_view(token):
         plans=[{'fn':p['fn'],'name':p['name'],'src':'/s/%s/f/%s'%(token,urllib.parse.quote(p['fn']))} for p in info]
         sig=ab_load(row) if ab else {}
         sl_bump(conn,r)
+        _sb=record_brand(row)
         html=render_template_string(SHARE_HTML, j=row, kind=SL_KIND.get(r['kind'],'Plan'), plans=plans, devs=mine, ab=ab, legend=legend, ndev=len(mine), ninst=sum(1 for d in mine if d.get('installed')),
-                                    exp=sl_when(r['expires_at']), pdf='/s/%s/pdf'%token, sig=sig if sig.get('sig') else None, brand=record_brand(row))
+                                    exp=sl_when(r['expires_at']), pdf='/s/%s/pdf'%token, sig=sig if sig.get('sig') else None, brand=_sb, theme_css=org_theme_style(_sb))
     finally: conn.close()
     return sl_headers(app.make_response(html))
 
