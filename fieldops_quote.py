@@ -1883,7 +1883,8 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
         extra = quote_home_extra(conn)
         # Keep the existing job estimates list by calling original logic inline
         rows = conn.execute(
-            "SELECT id,title,customer,address,estimate_json,sale_amount,status,job_type FROM jobs WHERE IFNULL(job_type,'')!='Office Task' ORDER BY created_at DESC"
+            "SELECT id,title,customer,address,estimate_json,sale_amount,status,job_type FROM jobs WHERE org_id=? AND IFNULL(job_type,'')!='Office Task' ORDER BY created_at DESC",
+            (_quote_org(),)
         ).fetchall()
         items = []
         for r in rows:

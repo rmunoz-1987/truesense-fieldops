@@ -1175,7 +1175,7 @@ def jobs_view():
 def money_page():
     if not is_office(): return redirect('/')
     conn=get_db(); t=today_local(); mo=t.strftime('%Y-%m')
-    sales=sum((r['sale_amount'] or 0) for r in conn.execute("SELECT sale_amount,completed_at FROM jobs WHERE status='completed'") if utc_day(r['completed_at'])[:7]==mo)
+    sales=sum((r['sale_amount'] or 0) for r in conn.execute("SELECT sale_amount,completed_at FROM jobs WHERE org_id=? AND status='completed'",(current_org_id(),)) if utc_day(r['completed_at'])[:7]==mo)
     qp=conn.execute('SELECT paid FROM qbo_monthly WHERE month=? AND org_id=?',(mo,current_org_id())).fetchone()
     queued=conn.execute("SELECT COUNT(*) FROM qbo_queue WHERE status='queued' AND org_id=?",(current_org_id(),)).fetchone()[0]; conn.close()
     body='<div class="fo-cards" style="margin-bottom:14px"><div class="fo-card">%s<small>Field Ops sales, %s</small><b style="font-size:1.6rem">%s</b></div><div class="fo-card">%s<small>QuickBooks paid, %s</small><b style="font-size:1.6rem">%s</b></div></div>'%(
@@ -1225,7 +1225,7 @@ def help_home():
         rows=conn.execute("SELECT * FROM jobs WHERE help_flag='open' AND org_id=? ORDER BY IFNULL(help_at,'') DESC",(current_org_id(),)).fetchall()
     else:
         rows=[]
-        for r in conn.execute("SELECT * FROM jobs WHERE status!='completed' ORDER BY IFNULL(help_at,'') DESC"):
+        for r in conn.execute("SELECT * FROM jobs WHERE org_id=? AND status!='completed' ORDER BY IFNULL(help_at,'') DESC",(current_org_id(),)):
             if can_see(r) and r['help_flag']=='open':
                 rows.append(r)
     conn.close()
@@ -1260,7 +1260,7 @@ def me_page():
 def my_schedule():
     if not me(): return redirect('/login')
     if is_office(): return redirect('/schedule')
-    conn=get_db(); rows=[r for r in conn.execute("SELECT * FROM jobs WHERE status!='completed' ORDER BY COALESCE(scheduled_date,'9999')").fetchall() if can_see(r)]
+    conn=get_db(); rows=[r for r in conn.execute("SELECT * FROM jobs WHERE org_id=? AND status!='completed' ORDER BY COALESCE(scheduled_date,'9999')",(current_org_id(),)).fetchall() if can_see(r)]
     t=today_local(); days=[(t+timedelta(days=i)) for i in range(14)]; body=''
     by_day={}
     try:
@@ -2745,9 +2745,9 @@ def list_jobs():
             rows=_orgs.list_jobs(conn, where="status!='completed'", order='ORDER BY created_at DESC')
     except Exception:
         if q:
-            rows=conn.execute("SELECT * FROM jobs WHERE INSTR(LOWER(IFNULL(customer,'')),?)>0 OR INSTR(LOWER(IFNULL(address,'')),?)>0 OR INSTR(LOWER(id),?)>0 ORDER BY (status='completed'), COALESCE(scheduled_date, created_at) DESC",(q,q,q)).fetchall()
-        elif status=='completed': rows=conn.execute("SELECT * FROM jobs WHERE status='completed' ORDER BY completed_at DESC").fetchall()
-        else: rows=conn.execute("SELECT * FROM jobs WHERE status!='completed' ORDER BY created_at DESC").fetchall()
+            rows=conn.execute("SELECT * FROM jobs WHERE org_id=? AND (INSTR(LOWER(IFNULL(customer,'')),?)>0 OR INSTR(LOWER(IFNULL(address,'')),?)>0 OR INSTR(LOWER(id),?)>0) ORDER BY (status='completed'), COALESCE(scheduled_date, created_at) DESC",(current_org_id(),q,q,q)).fetchall()
+        elif status=='completed': rows=conn.execute("SELECT * FROM jobs WHERE org_id=? AND status='completed' ORDER BY completed_at DESC",(current_org_id(),)).fetchall()
+        else: rows=conn.execute("SELECT * FROM jobs WHERE org_id=? AND status!='completed' ORDER BY created_at DESC",(current_org_id(),)).fetchall()
     co=sub_companies(conn) if is_office() else {}; conn.close()
     out=[job_dict(r) for r in rows if can_see(r)]
     for j in out:
@@ -3565,7 +3565,7 @@ def ckey(name): return ' '.join((name or '').split()).lower()
 SUB_DOCS = [('insurance', 'Insurance')]  # license rows stay in the DB but are hidden
 def sub_names(conn):
     n=sub_logins()
-    for r in conn.execute("SELECT DISTINCT TRIM(tech) t FROM jobs WHERE status!='completed' AND IFNULL(TRIM(tech),'')!=''").fetchall():
+    for r in conn.execute("SELECT DISTINCT TRIM(tech) t FROM jobs WHERE org_id=? AND status!='completed' AND IFNULL(TRIM(tech),'')!=''",(current_org_id(),)).fetchall():
         if ckey(r['t']) not in [x.lower() for x in n] and ckey(r['t']) not in OFFICE_NAMES: n.append(nice_name(r['t']))
     return n
 def doc_alerts(conn):
@@ -3701,7 +3701,7 @@ def search_page():
         import fieldops_orgs as _orgs
         jobs={r['id']:r for r in _orgs.list_jobs(conn) if can_see(r)}
     except Exception:
-        jobs={r['id']:r for r in conn.execute('SELECT * FROM jobs').fetchall() if can_see(r)}
+        jobs={r['id']:r for r in conn.execute('SELECT * FROM jobs WHERE org_id=?',(current_org_id(),)).fetchall() if can_see(r)}
     hits={}
     def hit(jid, why):
         if jid in jobs and why not in hits.setdefault(jid,[]): hits[jid].append(why)
@@ -3993,7 +3993,7 @@ def ch_months(rows):
     return '<svg viewBox="0 0 %d %d" class="ch-svg" role="img" aria-label="Jobs done per month">%s</svg>'%(W,H,out)
 def ch_months_data(conn):
     keys=month_keys(12); rows={k:{'month':k,'n':0} for k in keys}
-    for j in conn.execute("SELECT completed_at FROM jobs WHERE status='completed' AND COALESCE(job_type,'')!='Office Task' AND completed_at IS NOT NULL").fetchall():
+    for j in conn.execute("SELECT completed_at FROM jobs WHERE org_id=? AND status='completed' AND COALESCE(job_type,'')!='Office Task' AND completed_at IS NOT NULL",(current_org_id(),)).fetchall():
         k=local_month(j['completed_at'])
         if k in rows: rows[k]['n']+=1
     out=[rows[k] for k in keys]
@@ -4809,7 +4809,7 @@ def make_reminders(conn):
     if time.time()-REMIND_LAST[0]<60: return
     REMIND_LAST[0]=time.time(); added=False
     tm=(today_local()+timedelta(days=1)).isoformat()
-    for r in conn.execute("SELECT * FROM jobs WHERE scheduled_date=? AND status!='completed' AND COALESCE(job_type,'')!='Office Task'",(tm,)).fetchall():
+    for r in conn.execute("SELECT * FROM jobs WHERE org_id=? AND scheduled_date=? AND status!='completed' AND COALESCE(job_type,'')!='Office Task'",(current_org_id(),tm)).fetchall():
         ph=draft_phone(r)
         if not ph or conn.execute("SELECT 1 FROM msg_drafts WHERE job_id=? AND kind='reminder' AND ref_date=?",(r['id'],tm)).fetchone(): continue
         when=datetime.strptime(tm,'%Y-%m-%d').strftime('%A, %b %d').replace(' 0',' ')
@@ -4821,7 +4821,7 @@ def make_reminders(conn):
 def list_drafts():
     if not is_office(): return jsonify({'error':'Office only'}),403
     conn=get_db(); make_reminders(conn)
-    rows=[dict(x) for x in conn.execute("SELECT d.*,j.customer,j.title FROM msg_drafts d LEFT JOIN jobs j ON j.id=d.job_id WHERE d.status IN ('pending','approved') ORDER BY d.status DESC, d.id DESC").fetchall()]
+    rows=[dict(x) for x in conn.execute("SELECT d.*,j.customer,j.title FROM msg_drafts d LEFT JOIN jobs j ON j.id=d.job_id WHERE (j.org_id=? OR j.id IS NULL) AND d.status IN ('pending','approved') ORDER BY d.status DESC, d.id DESC",(current_org_id(),)).fetchall()]
     conn.close(); return jsonify(rows)
 
 @app.route('/api/drafts/<int:did>', methods=['POST'])
@@ -4841,7 +4841,7 @@ def update_draft(did):
 @app.route('/techs')
 def techs_page():
     if not is_office(): return redirect('/')
-    conn=get_db(); rows=conn.execute("SELECT * FROM jobs WHERE status!='completed' ORDER BY COALESCE(scheduled_date, '9999')").fetchall(); co=sub_companies(conn)
+    conn=get_db(); rows=conn.execute("SELECT * FROM jobs WHERE org_id=? AND status!='completed' ORDER BY COALESCE(scheduled_date, '9999')",(current_org_id(),)).fetchall(); co=sub_companies(conn)
     rates={r['key']:{'h':('' if r['rate_hourly'] is None else r['rate_hourly']),'f':('' if r['rate_flat'] is None else r['rate_flat'])} for r in conn.execute('SELECT * FROM subs').fetchall()}; conn.close()
     conn=get_db(); docs={(r['sub'],r['kind']):r for r in conn.execute('SELECT * FROM sub_docs').fetchall()}; names=sub_names(conn); conn.close()
     jobs=[job_dict(r) for r in rows]
@@ -5657,7 +5657,7 @@ def safety_office(msg=None, ok=True):
     for p in conn.execute('SELECT job_id,in_at FROM time_punches WHERE in_at>=?',(start,)).fetchall():
         d=utc_to_local(p['in_at'],'%Y-%m-%d')
         if d>=start: keys.setdefault((d,p['job_id']),{'daily':[],'talk':[],'problem':False})
-    titles={r['id']:r['title'] for r in conn.execute('SELECT id,title FROM jobs').fetchall()}
+    titles={r['id']:r['title'] for r in conn.execute('SELECT id,title FROM jobs WHERE org_id=?',(current_org_id(),)).fetchall()}
     days=[dict(v,date=k[0],job_id=k[1],title=titles.get(k[1],'')) for k,v in sorted(keys.items(),key=lambda kv:(kv[0][0],kv[0][1]),reverse=True)]
     topics=[dict(t) for t in conn.execute('SELECT * FROM safety_topics ORDER BY id').fetchall()]; conn.close()
     return render_template_string(SAFETY_OFFICE_HTML, title='Safety', days=days, topics=topics, msg=msg, ok=ok)
@@ -5774,7 +5774,7 @@ def job_steps_api(job_id):
 @app.route('/to-order')
 def to_order():
     if not is_office(): return redirect('/')
-    conn=get_db(); rows=conn.execute("SELECT * FROM jobs WHERE status!='completed' ORDER BY COALESCE(scheduled_date, created_at)").fetchall(); conn.close()
+    conn=get_db(); rows=conn.execute("SELECT * FROM jobs WHERE org_id=? AND status!='completed' ORDER BY COALESCE(scheduled_date, created_at)",(current_org_id(),)).fetchall(); conn.close()
     jobs=[]
     for r in rows:
         d=job_dict(r); d['need']=[m for m in d['materials_list'] if not m['used']]
@@ -7237,8 +7237,8 @@ def sys_day(iso):
     try: return datetime.fromisoformat(d).strftime('%b %-d, %Y')
     except Exception: return d or '-'
 def sys_sites(conn, client):
-    jobs=[r for r in conn.execute("SELECT * FROM jobs WHERE LOWER(TRIM(customer))=? AND IFNULL(job_type,'')!='Office Task'",(ckey(client),)).fetchall()]
-    eq=conn.execute('SELECT * FROM equipment WHERE LOWER(TRIM(client))=? ORDER BY device',(ckey(client),)).fetchall()
+    jobs=[r for r in conn.execute("SELECT * FROM jobs WHERE org_id=? AND LOWER(TRIM(customer))=? AND IFNULL(job_type,'')!='Office Task'",(current_org_id(), ckey(client))).fetchall()]
+    eq=conn.execute('SELECT * FROM equipment WHERE org_id=? AND LOWER(TRIM(client))=? ORDER BY device',(current_org_id(), ckey(client))).fetchall()
     sites={}
     def site(addr):
         k=ckey(addr) or '-'

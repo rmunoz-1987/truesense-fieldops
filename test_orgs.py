@@ -148,6 +148,12 @@ class OrgTests(unittest.TestCase):
         self.assertNotIn('Alpha TS Co', search)
         search = self.c.get('/search?q=Beta').get_data(as_text=True)
         self.assertIn('DC-2026-9001', search)
+        qbo = self.c.get('/qbo').get_data(as_text=True)
+        self.assertNotIn('TS-2026-9001', qbo)
+        for path in ('/money', '/to-order', '/techs', '/quote', '/quotes', '/revenue', '/change-orders', '/safety'):
+            html = self.c.get(path).get_data(as_text=True)
+            self.assertNotIn('TS-2026-9001', html, path)
+            self.assertNotIn('Alpha TS Co', html, path)
         self.c.get('/logout')
         # True Sense-only: 404 on DC job
         login(self.c, 'Tess Truesense', 'OrgUser9!xx')

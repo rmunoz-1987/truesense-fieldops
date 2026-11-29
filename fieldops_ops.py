@@ -411,7 +411,7 @@ def register(fo):
             k = ckey(n)
             if n and k not in seen:
                 names.append(n); seen.add(k)
-        for r in conn.execute("SELECT DISTINCT TRIM(tech) t FROM jobs WHERE status!='completed' AND IFNULL(TRIM(tech),'')!=''"):
+        for r in conn.execute("SELECT DISTINCT TRIM(tech) t FROM jobs WHERE org_id=? AND status!='completed' AND IFNULL(TRIM(tech),'')!=''", (_oid(),)):
             add(r['t'])
         for r in conn.execute("SELECT DISTINCT TRIM(sub) t FROM job_slots WHERE IFNULL(TRIM(sub),'')!=''"):
             add(r['t'])
@@ -681,7 +681,7 @@ const SKED = %(json)s;
         conn = fo.get_db()
         rows = list(conn.execute(
             '''SELECT c.*, j.customer, j.title AS job_title FROM change_orders c
-               JOIN jobs j ON j.id=c.job_id ORDER BY c.id DESC'''))
+               JOIN jobs j ON j.id=c.job_id WHERE j.org_id=? ORDER BY c.id DESC''', (_oid(),)))
         conn.close()
         body = '<div class="plat-panel"><div class="plat-panel-h"><h2>Change orders</h2><a class="plat-btn plat-btn-gold" href="/change-orders/new">+ Change order</a></div>'
         if rows:
@@ -744,7 +744,7 @@ const SKED = %(json)s;
                 conn.commit(); conn.close()
                 return redirect('/change-orders/%d' % row['id'])
         pre = request.args.get('job_id') or ''
-        jobs = list(conn.execute("SELECT id,customer,title FROM jobs WHERE status!='completed' OR id=? ORDER BY created_at DESC LIMIT 200", (pre,)))
+        jobs = list(conn.execute("SELECT id,customer,title FROM jobs WHERE org_id=? AND (status!='completed' OR id=?) ORDER BY created_at DESC LIMIT 200", (_oid(), pre)))
         blank = {'job_id': pre, 'title': 'Change order', 'notes': '', 'lines_json': '[]', 'id': 0} if pre else None
         form = co_form(blank, jobs)
         conn.close()
@@ -777,7 +777,7 @@ const SKED = %(json)s;
                 conn.commit()
                 msg = 'Saved.'
                 row = conn.execute('SELECT * FROM change_orders WHERE id=?', (coid,)).fetchone()
-        jobs = list(conn.execute("SELECT id,customer,title FROM jobs WHERE status!='completed' OR id=? ORDER BY created_at DESC LIMIT 200", (row['job_id'],)))
+        jobs = list(conn.execute("SELECT id,customer,title FROM jobs WHERE org_id=? AND (status!='completed' OR id=?) ORDER BY created_at DESC LIMIT 200", (_oid(), row['job_id'])))
         job = conn.execute('SELECT * FROM jobs WHERE id=?', (row['job_id'],)).fetchone()
         conn.close()
         body = ''
@@ -911,8 +911,8 @@ function foSubmit(){if(!drawn){alert("Please sign in the box");return false}docu
     def qbo_extra(conn):
         drafts = list(conn.execute(
             '''SELECT d.*, j.customer, j.title AS job_title FROM qbo_drafts d
-               LEFT JOIN jobs j ON j.id=d.job_id ORDER BY d.id DESC LIMIT 80'''))
-        jobs = list(conn.execute("SELECT id,customer,title,sale_amount FROM jobs ORDER BY created_at DESC LIMIT 200"))
+               LEFT JOIN jobs j ON j.id=d.job_id WHERE IFNULL(d.org_id, j.org_id)=? ORDER BY d.id DESC LIMIT 80''', (_oid(),)))
+        jobs = list(conn.execute("SELECT id,customer,title,sale_amount FROM jobs WHERE org_id=? ORDER BY created_at DESC LIMIT 200", (_oid(),)))
         opts = ''.join('<option value="%s">%s · %s</option>' % (h(j['id']), h(j['id']), h(j['customer'] or j['title'] or '')) for j in jobs)
         html = '<div class="plat-panel" style="margin-top:18px"><h2>Deposit, progress and final drafts</h2>'
         html += '<p class="muted">These sit in the queue as drafts only. Your bot can pick them up with the kind on the pending list (final is the default, same as before). Nothing is sent to the client.</p>'

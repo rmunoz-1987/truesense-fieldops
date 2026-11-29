@@ -1696,7 +1696,8 @@ def register(fo):
         set_area('quote')
         conn = fo.get_db()
         rows = conn.execute(
-            "SELECT id,title,customer,address,estimate_json,sale_amount,status,job_type FROM jobs WHERE IFNULL(job_type,'')!='Office Task' ORDER BY created_at DESC"
+            "SELECT id,title,customer,address,estimate_json,sale_amount,status,job_type FROM jobs WHERE org_id=? AND IFNULL(job_type,'')!='Office Task' ORDER BY created_at DESC",
+            (_oid(),)
         ).fetchall()
         items = []
         for r in rows:
