@@ -46,11 +46,13 @@ class PhoneNavTests(unittest.TestCase):
         self.assertIn('fo-search-btn', html)
         # Schedule, Sales, Quote, Floor Plans, Service Plans and Revenue live in More
         more = self.c.get('/more').get_data(as_text=True)
-        for needle in ('Schedule', 'Sales', 'Quote', 'Floor Plans', 'Service Plans', 'Revenue', 'Reports', 'QuickBooks'):
+        for needle in ('Schedule', 'Sales', 'Quote', 'Floor Plans', 'Service Plans', 'Revenue', 'Reports', 'QuickBooks', 'Guide'):
             self.assertIn(needle, more)
+        self.assertIn('href="/help/guide"', more)
         self.assertIn('>Work</h2>', more)
         self.assertIn('>Sales</h2>', more)
         self.assertIn('>Office</h2>', more)
+        self.assertIn('>Help</h2>', more)
         self.assertIn('class="fo-more-row"', more)
         # More is a real page with the tab bar, not a sheet that covers it
         self.assertNotIn('id="fo-more-sheet"', html)

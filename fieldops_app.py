@@ -684,6 +684,9 @@ display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"logo switc
 .fo-icon-btn{width:42px;height:42px;border-radius:50%;border:0;background:var(--brand);color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none}
 .fo-icon-btn svg{width:22px;height:22px;stroke-width:2.4}
 .fo-icon-btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+a.fo-help-btn{width:auto;min-width:42px;padding:0 12px 0 10px;gap:6px;border-radius:999px;font-weight:700;font-size:.85rem;color:var(--ink);background:#fff}
+a.fo-help-btn.on,a.fo-help-btn[aria-current="page"]{border-color:var(--brand);color:var(--brand)}
+@media(max-width:767px){a.fo-help-btn{width:42px;padding:0;border-radius:50%}a.fo-help-btn span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}}
 .fo-avatar{width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:var(--soft);color:var(--brand);font-weight:800;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;cursor:pointer;font-size:.85rem}
 .fo-user{position:relative}
 .fo-user summary{list-style:none}.fo-user summary::-webkit-details-marker{display:none}
@@ -922,7 +925,10 @@ def initials_of(name):
 def more_tool_groups(office=True, estimator=False):
     """Grouped More links as icon + label rows. No money items for subs."""
     if estimator:
-        return [('Work', [('/floor-plans','Floor Plans','plan'),('/leads','Leads','pen'),('/sales','Sales pipeline','chart'),('/catalog','Catalog','box')])]
+        return [
+            ('Work', [('/floor-plans','Floor Plans','plan'),('/leads','Leads','pen'),('/sales','Sales pipeline','chart'),('/catalog','Catalog','box')]),
+            ('Help', [('/help/guide','Guide','help')]),
+        ]
     if not office:
         return [('For you', [('/floor-plans','Floor Plans','plan'),('/me','My settings','me'),('/agreement','Agreement','pen'),('/my-schedule','My schedule','cal')])]
     return [
@@ -940,6 +946,9 @@ def more_tool_groups(office=True, estimator=False):
             ('/timelog','Time Log','clock'),('/techs','Subs','users'),('/compliance','Compliance','doc'),
             ('/users','Users','users'),('/agreement','Agreements','pen'),('/costing','Job costing','money'),
             ('/timesheets','Timesheets','clock'),('/settings','Settings','gear'),
+        ]),
+        ('Help', [
+            ('/help/guide','Guide','help'),('/help','Sub help requests','alert'),
         ]),
     ]
 
@@ -1177,12 +1186,15 @@ def shell_html(path, office, q='', estimator=False):
     switch=''.join('<a href="%s" class="%s">%s</a>'%(u,'on' if area==k else '',lab) for k,u,lab in (('ops','/?area=ops','Ops'),('sales','/sales','Sales'),('quote','/quote','Quote')))
     links=shell_links(path, office, estimator=estimator)
     brand=_shell_brand()
+    help_on = path.startswith('/help/guide')
+    help_btn=('<a class="fo-icon-btn ghost fo-help-btn%s" href="/help/guide" aria-label="Guide"%s>%s<span>Help</span></a>'%(
+        ' on' if help_on else '', ' aria-current="page"' if help_on else '', ICONS['help']))
     top=('<header class="fo-top fo-sh"><div class="fo-brand"><a class="fo-logo" href="/" aria-label="Home"><img src="%s" alt="%s"><span class="fo-word">Field Ops</span></a>%s</div>'
          '<nav class="fo-switch" aria-label="Area">%s</nav>'
          '<nav class="fo-links" aria-label="Main">%s</nav>'
          '%s%s'
-         '<div class="fo-tools"><button class="fo-icon-btn fo-fab-btn" type="button" aria-label="Quick add" onclick="foSheet(true)">%s</button>%s</div></header>')%(
-             brand['logo_url'], brand['alt'], brand['switcher'], switch, links, search_btn, search_form, ICONS['plus'], user_menu)
+         '<div class="fo-tools">%s<button class="fo-icon-btn fo-fab-btn" type="button" aria-label="Quick add" onclick="foSheet(true)">%s</button>%s</div></header>')%(
+             brand['logo_url'], brand['alt'], brand['switcher'], switch, links, search_btn, search_form, help_btn, ICONS['plus'], user_menu)
     seg=''
     if office and path in ('/jobs','/schedule','/calendar'):
         seg='<div class="fo-seg fo-sh fo-desk-only">'+''.join('<a href="%s" class="%s">%s</a>'%(u,'on' if path==u else '',l) for u,l in (('/jobs','List'),('/schedule','Schedule'),('/calendar','Calendar')))+'</div>'
@@ -7557,6 +7569,8 @@ import fieldops_ops
 fieldops_ops.register(sys.modules[__name__])
 import fieldops_tickets
 fieldops_tickets.register(sys.modules[__name__])
+import fieldops_guide
+fieldops_guide.register(sys.modules[__name__])
 import fieldops_compliance
 fieldops_compliance.register(sys.modules[__name__])
 import fieldops_plans

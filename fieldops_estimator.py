@@ -12,6 +12,7 @@ from flask import request, jsonify, render_template_string
 ALLOW_EXACT = {
     '/', '/more', '/me', '/search', '/quote', '/catalog', '/customers',
     '/sales', '/clients', '/new-job', '/tasks', '/opportunities',
+    '/help', '/help/guide',
 }
 
 ALLOW_PREFIXES = (
