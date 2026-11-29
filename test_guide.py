@@ -56,11 +56,14 @@ class GuideTests(unittest.TestCase):
             self.assertIn('id="%s"' % sec['id'], html)
             self.assertIn(fo.h(sec['title']), html)
             self.assertTrue(3 <= len(sec['steps']) <= 6, sec['id'])
-            if guide.image_ready(sec['image']):
+            if guide.image_ready(sec.get('image') or ''):
                 self.assertIn('/static/guide/%s' % sec['image'], html)
-            else:
+            elif sec.get('image') or sec.get('shot'):
                 self.assertIn('Screenshot coming', html)
                 self.assertIn('static/guide/%s' % sec['image'], html)
+            else:
+                self.assertNotIn('/static/guide/quote-ready', html)
+        self.assertNotIn('Screenshot coming', html)
         # no real client names from leftover live shots
         for banned in ('Hartley Dental', 'Park Towers', 'Interra', 'All Star', 'Westchase'):
             self.assertNotIn(banned, html)
@@ -98,20 +101,23 @@ class GuideTests(unittest.TestCase):
 
     def test_twelve_sections_and_reused_shots_exist(self):
         self.assertEqual(len(guide.SECTIONS), 12)
-        ready = [s['image'] for s in guide.SECTIONS if guide.image_ready(s['image'])]
-        pending = [s['image'] for s in guide.SECTIONS if not guide.image_ready(s['image'])]
-        self.assertIn('today-desktop.png', ready)
-        self.assertIn('customers-sites-desktop.png', ready)
-        self.assertIn('sales-desktop.png', ready)
-        self.assertIn('schedule-desktop.png', ready)
-        self.assertIn('floor-plans-desktop.png', ready)
-        self.assertIn('tickets-desktop.png', ready)
-        self.assertEqual(set(pending), {
+        ready = [s['image'] for s in guide.SECTIONS if guide.image_ready(s.get('image') or '')]
+        pending = [s['image'] for s in guide.SECTIONS if (s.get('image') or s.get('shot')) and not guide.image_ready(s.get('image') or '')]
+        quote = next(s for s in guide.SECTIONS if s['id'] == 'quote-ready')
+        self.assertFalse(quote.get('image'))
+        self.assertFalse(quote.get('shot'))
+        self.assertEqual(pending, [])
+        self.assertEqual(set(ready), {
             'sign-in-desktop.png',
             'switch-companies-desktop.png',
+            'today-desktop.png',
+            'customers-sites-desktop.png',
             'leads-import-desktop.png',
-            'quote-ready-desktop.png',
+            'sales-desktop.png',
+            'schedule-desktop.png',
+            'floor-plans-desktop.png',
             'orders-desktop.png',
+            'tickets-desktop.png',
             'phone-tabs-office.png',
         })
 

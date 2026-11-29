@@ -25,14 +25,6 @@ SECTIONS = [
         'image': 'sign-in-desktop.png',
         'alt': 'The Field Ops sign-in page on a computer.',
         'caption': 'The sign-in page. Type your name and password, then log in.',
-        'shot': {
-            'url': '/login',
-            'login': 'logged out (no session)',
-            'org': 'n/a',
-            'viewport': '1280x800',
-            'file': 'static/guide/sign-in-desktop.png',
-            'notes': 'Capture the login form only. Do not type a password. No client data on this page.',
-        },
     },
     {
         'id': 'switch-companies',
@@ -45,15 +37,7 @@ SECTIONS = [
         ],
         'image': 'switch-companies-desktop.png',
         'alt': 'The top bar with True Sense and Datacom company buttons, Datacom selected.',
-        'caption': 'Company buttons next to the logo. Angy uses these to switch. Lucy will not see them.',
-        'shot': {
-            'url': '/',
-            'login': 'Angy (office, both companies)',
-            'org': 'Datacom (org 2)',
-            'viewport': '1280x800',
-            'file': 'static/guide/switch-companies-desktop.png',
-            'notes': 'Show the header clearly with Datacom selected. Today content may be empty or sample only. No real client names, phones, or addresses.',
-        },
+        'caption': 'Angy on Datacom, with the Datacom button selected next to the logo. Lucy will not see these buttons.',
     },
     {
         'id': 'today',
@@ -111,15 +95,7 @@ SECTIONS = [
         ],
         'image': 'leads-import-desktop.png',
         'alt': 'The Leads page with the Import leads panel open.',
-        'caption': 'Import leads on the Leads page. Imports go into the company you have selected.',
-        'shot': {
-            'url': '/leads#import-leads',
-            'login': 'Lucy or Angy (office)',
-            'org': 'Datacom (org 2)',
-            'viewport': '1280x800',
-            'file': 'static/guide/leads-import-desktop.png',
-            'notes': 'Open the Import leads panel. Do not import a file. Hide or avoid real lead names, phones, and addresses. An empty Datacom list plus the open panel is ideal.',
-        },
+        'caption': 'The Import leads panel on Datacom, with no leads in the list. Imports go into the company you have selected.',
     },
     {
         'id': 'sales-opportunities',
@@ -153,17 +129,8 @@ SECTIONS = [
             'When the quote is ready, tap Ready for Roland. It then shows up in office Needs you on Today.',
             'Nothing is sent to the client at this step. Roland reviews it and, when it is time, sends the client link.',
         ],
-        'image': 'quote-ready-desktop.png',
-        'alt': 'A quote page with items and a Ready for Roland button.',
-        'caption': 'A quote ready to mark for Roland. Nothing is sent to the client at this step.',
-        'shot': {
-            'url': '/quotes/<sample Datacom quote id>',
-            'login': 'Lucy or Angy (office), or an estimator if a sample quote exists',
-            'org': 'Datacom (org 2)',
-            'viewport': '1280x800',
-            'file': 'static/guide/quote-ready-desktop.png',
-            'notes': 'Show line items, the total, and the Ready for Roland button. Use a sample Datacom customer only. Prices are OK in this office guide. Never use this shot in sub help.',
-        },
+        'image': '',
+        'note': 'There is no Datacom sample quote yet, so this section has steps only. A picture can be added later.',
     },
     {
         'id': 'jobs-schedule',
@@ -220,15 +187,7 @@ SECTIONS = [
         ],
         'image': 'orders-desktop.png',
         'alt': 'The Orders page with the ADI account and a list of material requests.',
-        'caption': 'Orders, where ADI requests wait for the office to OK them. Capture this on Datacom so the account shows 44125.',
-        'shot': {
-            'url': '/orders',
-            'login': 'Lucy or Angy (office)',
-            'org': 'Datacom (org 2)',
-            'viewport': '1280x800',
-            'file': 'static/guide/orders-desktop.png',
-            'notes': 'Must show Datacom ADI account 44125 and the Pinemont ship-to. Empty queue is fine. If a request is visible, use a sample job only, never a real client name. No prices required.',
-        },
+        'caption': 'Datacom Orders, with ADI account 44125 and the Pinemont branch. The queue is empty until someone submits a request.',
     },
     {
         'id': 'service-tickets',
@@ -263,15 +222,7 @@ SECTIONS = [
         ],
         'image': 'phone-tabs-office.png',
         'alt': 'A phone view of Today with the bottom tab bar: Today, Jobs, Customers, and More.',
-        'caption': 'The office tab bar at the bottom of the phone. Estimators see Quotes in place of Jobs.',
-        'shot': {
-            'url': '/',
-            'login': 'Lucy or Angy (office)',
-            'org': 'Datacom (org 2)',
-            'viewport': '390x844',
-            'file': 'static/guide/phone-tabs-office.png',
-            'notes': 'Must show the bottom tab bar (Today, Jobs, Customers, More), not the desktop top nav squeezed onto a phone. Datacom theme. Today content may be empty or sample only. No real client details.',
-        },
+        'caption': 'The office tab bar at the bottom of the phone, on Datacom. Estimators see Quotes in place of Jobs.',
     },
 ]
 
@@ -298,7 +249,7 @@ def register(fo):
         return None
 
     def figure_html(sec):
-        fn = sec['image']
+        fn = sec.get('image') or ''
         alt = sec.get('alt') or sec['title']
         cap = sec.get('caption') or ''
         if image_ready(fn):
@@ -308,6 +259,10 @@ def register(fo):
                 '<figcaption>%s</figcaption></figure>'
                 % (h(fn), h(alt), h(cap))
             )
+        if sec.get('note'):
+            return '<p class="fo-guide-note">%s</p>' % h(sec['note'])
+        if not fn and not sec.get('shot'):
+            return ''
         shot = sec.get('shot') or {}
         return (
             '<figure class="fo-guide-fig fo-guide-ph" data-file="%s" data-url="%s" '
@@ -369,6 +324,7 @@ def register(fo):
             'text-align:center;padding:24px;color:var(--ink,#111);gap:8px}'
             '.fo-guide-ph-box b{font-size:1.05rem}'
             '.fo-guide-ph-box small{color:var(--muted,#555)}'
+            '.fo-guide-note{margin:0;color:var(--muted,#555);line-height:1.45}'
             '</style>'
             '<div class="fo-guide">'
             '<p class="fo-guide-intro">This guide is for office work in Field Ops. Lucy works in Datacom only. '
