@@ -1404,7 +1404,7 @@ def estimator_today_payload():
         })
     follow=[]
     try:
-        for r in conn.execute("SELECT id,note,due,job_id FROM followups WHERE done=0 AND due<=? ORDER BY due LIMIT 40",(ti,)):
+        for r in conn.execute("SELECT f.id,f.note,f.due,f.job_id FROM followups f JOIN jobs j ON j.id=f.job_id WHERE f.done=0 AND f.due<=? AND j.org_id=? ORDER BY f.due LIMIT 40",(ti, current_org_id())):
             href=('/?job='+urllib.parse.quote(r['job_id'])) if r['job_id'] else '/sales'
             follow.append({'id': r['id'], 'title': r['note'] or 'Follow-up', 'detail': 'Due '+str(r['due'] or ''), 'href': href})
     except Exception:
@@ -1439,8 +1439,8 @@ def api_today():
     sign=pending_countersign(conn)
     queued={r['job_id']:r['status'] for r in conn.execute('SELECT job_id,status FROM qbo_queue WHERE org_id=?',(oid,))}
     ready=[r for r in conn.execute("SELECT d.job_id,j.customer FROM invoice_drafts d JOIN jobs j ON j.id=d.job_id WHERE d.status='ready_for_review' AND IFNULL(d.org_id,j.org_id)=?",(oid,)) if r['job_id'] not in queued]
-    follow=conn.execute("SELECT COUNT(*) FROM followups WHERE done=0 AND due<=?",(ti,)).fetchone()[0]
-    texts=conn.execute("SELECT COUNT(*) FROM msg_drafts WHERE status='pending'").fetchone()[0]
+    follow=conn.execute("SELECT COUNT(*) FROM followups f JOIN jobs j ON j.id=f.job_id WHERE f.done=0 AND f.due<=? AND j.org_id=?",(ti,oid)).fetchone()[0]
+    texts=conn.execute("SELECT COUNT(*) FROM msg_drafts d JOIN jobs j ON j.id=d.job_id WHERE d.status='pending' AND j.org_id=?",(oid,)).fetchone()[0]
     alerts_fn=globals().get('compliance_alerts')
     docs=alerts_fn(conn) if callable(alerts_fn) else doc_alerts(conn); low=low_stock(conn)
     qq=sum(1 for v in queued.values() if v=='queued'); qerr=sum(1 for v in queued.values() if v=='error')
@@ -3358,14 +3358,14 @@ def fu_dict(r): return {'id':r['id'],'job_id':r['job_id'],'due':r['due'],'note':
 @app.route('/api/followups')
 def list_followups():
     if not is_office(): return jsonify({'error':'office only'}),403
-    conn=get_db(); rows=conn.execute("SELECT f.*,j.customer,j.title FROM followups f JOIN jobs j ON j.id=f.job_id WHERE f.done=0 ORDER BY f.due,f.id").fetchall(); conn.close()
+    conn=get_db(); rows=conn.execute("SELECT f.*,j.customer,j.title FROM followups f JOIN jobs j ON j.id=f.job_id WHERE f.done=0 AND j.org_id=? ORDER BY f.due,f.id",(current_org_id(),)).fetchall(); conn.close()
     return jsonify([dict(fu_dict(r),customer=r['customer'] or '',title=r['title'] or '') for r in rows])
 
 @app.route('/api/jobs/<job_id>/followups', methods=['GET','POST'])
 def job_followups(job_id):
     if not is_office(): return jsonify({'error':'office only'}),403
     conn=get_db()
-    if not conn.execute('SELECT 1 FROM jobs WHERE id=?',(job_id,)).fetchone(): conn.close(); return ('',404)
+    if not own_job(conn, job_id)[0]: conn.close(); return ('',404)
     if request.method=='POST':
         d=request.get_json(silent=True) or {}; note=str(d.get('note') or '').strip()[:1000]
         try: due=datetime.strptime(str(d.get('due') or ''),'%Y-%m-%d').date().isoformat()
@@ -3378,7 +3378,10 @@ def job_followups(job_id):
 @app.route('/api/followups/<int:fid>/done', methods=['POST'])
 def followup_done(fid):
     if not is_office(): return jsonify({'error':'office only'}),403
-    conn=get_db(); n=conn.execute('UPDATE followups SET done=1,done_by=?,done_at=? WHERE id=?',(me(),now_local_str(),fid)).rowcount; conn.commit(); conn.close()
+    conn=get_db()
+    row=conn.execute('SELECT f.id,f.job_id FROM followups f JOIN jobs j ON j.id=f.job_id WHERE f.id=? AND j.org_id=?',(fid,current_org_id())).fetchone()
+    if not row: conn.close(); return ('',404)
+    n=conn.execute('UPDATE followups SET done=1,done_by=?,done_at=? WHERE id=?',(me(),now_local_str(),fid)).rowcount; conn.commit(); conn.close()
     return (jsonify({'ok':True}) if n else ('',404))
 
 @app.route('/api/jobs/<job_id>/to-job', methods=['POST'])
@@ -3791,8 +3794,8 @@ def search_page():
         for col,lab in (('id','Job ID'),('title','Title'),('customer','Client'),('address','Address'),('scope','Scope'),('phone','Phone'),('survey_devices','Device')):
             if like[1:-1] in str(r[col] or '').lower(): hit(jid,lab)
         if office and like[1:-1] in str(r['private_notes'] or '').lower(): hit(jid,'Office note')
-    for r in conn.execute('SELECT job_id,note FROM job_updates WHERE LOWER(note) LIKE ?',(like,)).fetchall(): hit(r['job_id'],'Note: '+str(r['note'])[:80])
-    for r in conn.execute("SELECT job_id,log_date,work_done FROM daily_logs WHERE LOWER(IFNULL(work_done,'')||' '||IFNULL(materials,'')||' '||IFNULL(issues,'')) LIKE ?",(like,)).fetchall(): hit(r['job_id'],'Daily log '+(r['log_date'] or ''))
+    for r in conn.execute('SELECT u.job_id,u.note FROM job_updates u JOIN jobs j ON j.id=u.job_id WHERE j.org_id=? AND LOWER(u.note) LIKE ?',(current_org_id(), like)).fetchall(): hit(r['job_id'],'Note: '+str(r['note'])[:80])
+    for r in conn.execute("SELECT l.job_id,l.log_date,l.work_done FROM daily_logs l JOIN jobs j ON j.id=l.job_id WHERE j.org_id=? AND LOWER(IFNULL(l.work_done,'')||' '||IFNULL(l.materials,'')||' '||IFNULL(l.issues,'')) LIKE ?",(current_org_id(), like)).fetchall(): hit(r['job_id'],'Daily log '+(r['log_date'] or ''))
     for f in SEARCH_HOOKS: f(conn, like, hit, out, office)
     cl=[]
     if office:
@@ -4991,7 +4994,7 @@ def list_drafts():
 def update_draft(did):
     if not is_office(): return jsonify({'error':'Office only'}),403
     d=request.get_json(silent=True) or {}; a=d.get('action')
-    conn=get_db(); row=conn.execute('SELECT * FROM msg_drafts WHERE id=?',(did,)).fetchone()
+    conn=get_db(); row=conn.execute('SELECT d.* FROM msg_drafts d JOIN jobs j ON j.id=d.job_id WHERE d.id=? AND j.org_id=?',(did,current_org_id())).fetchone()
     if not row: conn.close(); return jsonify({'error':'Not found'}),404
     if a=='approve':
         body=(d.get('body') or '').strip()
@@ -5819,15 +5822,16 @@ def safety_form_view(fid):
 def safety_office(msg=None, ok=True):
     if not is_office(): return redirect('/')
     conn=get_db(); start=(today_local()-timedelta(days=13)).isoformat(); keys={}
-    for f in conn.execute('SELECT job_id,kind,form_date,signer,answers FROM safety_forms WHERE form_date>=?',(start,)).fetchall():
+    oid=current_org_id()
+    for f in conn.execute('SELECT s.job_id,s.kind,s.form_date,s.signer,s.answers FROM safety_forms s JOIN jobs j ON j.id=s.job_id WHERE s.form_date>=? AND j.org_id=?',(start,oid)).fetchall():
         r=keys.setdefault((f['form_date'],f['job_id']),{'daily':[],'talk':[],'problem':False})
         if f['signer'] not in r[f['kind']]: r[f['kind']].append(f['signer'])
         if 'Problem' in (f['answers'] or ''): r['problem']=True
-    for l in conn.execute('SELECT job_id,log_date FROM daily_logs WHERE log_date>=?',(start,)).fetchall(): keys.setdefault((l['log_date'],l['job_id']),{'daily':[],'talk':[],'problem':False})
-    for p in conn.execute('SELECT job_id,in_at FROM time_punches WHERE in_at>=?',(start,)).fetchall():
+    for l in conn.execute('SELECT l.job_id,l.log_date FROM daily_logs l JOIN jobs j ON j.id=l.job_id WHERE l.log_date>=? AND j.org_id=?',(start,oid)).fetchall(): keys.setdefault((l['log_date'],l['job_id']),{'daily':[],'talk':[],'problem':False})
+    for p in conn.execute('SELECT p.job_id,p.in_at FROM time_punches p JOIN jobs j ON j.id=p.job_id WHERE p.in_at>=? AND j.org_id=?',(start,oid)).fetchall():
         d=utc_to_local(p['in_at'],'%Y-%m-%d')
         if d>=start: keys.setdefault((d,p['job_id']),{'daily':[],'talk':[],'problem':False})
-    titles={r['id']:r['title'] for r in conn.execute('SELECT id,title FROM jobs WHERE org_id=?',(current_org_id(),)).fetchall()}
+    titles={r['id']:r['title'] for r in conn.execute('SELECT id,title FROM jobs WHERE org_id=?',(oid,)).fetchall()}
     days=[dict(v,date=k[0],job_id=k[1],title=titles.get(k[1],'')) for k,v in sorted(keys.items(),key=lambda kv:(kv[0][0],kv[0][1]),reverse=True)]
     topics=[dict(t) for t in conn.execute('SELECT * FROM safety_topics ORDER BY id').fetchall()]; conn.close()
     return render_template_string(SAFETY_OFFICE_HTML, title='Safety', days=days, topics=topics, msg=msg, ok=ok)

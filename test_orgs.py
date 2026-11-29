@@ -339,6 +339,112 @@ class OrgTests(unittest.TestCase):
         self.assertNotIn('1 True Sense Rd', html)
         self.c.get('/logout')
 
+    def test_activity_notes_leakage(self):
+        """Org 2 users must never see org 1 CRM notes, tasks, job updates, or follow-ups."""
+        import fieldops_crm as crm
+        self.seed_jobs()
+        login(self.c)
+        self.switch(1)
+        conn = fo.get_db()
+        now = '2026-11-29T12:00:00'
+        today = fo.today_local().isoformat()
+        conn.execute(
+            'INSERT INTO companies (name,name_key,archived,created_at,updated_at,org_id) VALUES (?,?,0,?,?,?)',
+            ('ORGWALL TS Co', 'orgwall ts co', now, now, 1))
+        ts_cid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        conn.execute(
+            'INSERT INTO opportunities (company_id,title,stage,amount,created_by,created_at,updated_at,org_id) VALUES (?,?,?,?,?,?,?,?)',
+            (ts_cid, 'ORGWALL TS Opp', 'lead', 0, 'Roland', now, now, 1))
+        ts_oid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        aid, err = crm.add_activity(
+            conn, 'note',
+            'ORGWALL-TS-NOTE-7f3a Park Towers Interra Zack draft email',
+            ts_cid, None, ts_oid, created_by='Roland')
+        self.assertIsNone(err, err)
+        self.assertTrue(aid)
+        tid, err = crm.add_task(
+            conn, 'ORGWALL-TS-TASK-7f3a Park Towers follow-up', today,
+            company_id=ts_cid, opportunity_id=ts_oid, created_by='Roland')
+        self.assertIsNone(err, err)
+        conn.execute(
+            'INSERT INTO job_updates (job_id,author,note,created_at) VALUES (?,?,?,?)',
+            ('TS-2026-9001', 'Roland', 'ORGWALL-TS-JOBNOTE-7f3a Interra', now))
+        conn.execute(
+            'INSERT INTO followups (job_id,due,note,done,created_by,created_at) VALUES (?,?,?,0,?,?)',
+            ('TS-2026-9001', today, 'ORGWALL-TS-FOLLOW-7f3a Park Towers', 'Roland', now))
+        conn.execute(
+            'INSERT INTO companies (name,name_key,archived,created_at,updated_at,org_id) VALUES (?,?,0,?,?,?)',
+            ('ORGWALL DC Co', 'orgwall dc co', now, now, 2))
+        dc_cid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        conn.execute(
+            'INSERT INTO opportunities (company_id,title,stage,amount,created_by,created_at,updated_at,org_id) VALUES (?,?,?,?,?,?,?,?)',
+            (dc_cid, 'ORGWALL DC Opp', 'lead', 0, 'Roland', now, now, 2))
+        dc_oid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        _, err = crm.add_activity(
+            conn, 'note', 'ORGWALL-DC-NOTE-7f3a Datacom only note',
+            dc_cid, None, dc_oid, created_by='Roland')
+        self.assertIsNone(err, err)
+        _, err = crm.add_task(
+            conn, 'ORGWALL-DC-TASK-7f3a', today,
+            company_id=dc_cid, opportunity_id=dc_oid, created_by='Roland')
+        self.assertIsNone(err, err)
+        conn.commit(); conn.close()
+        self.c.get('/logout')
+
+        self.add_db_user('Lucy Actcheck', 'office', [orgs.ORG_DATACOM])
+        login(self.c, 'Lucy Actcheck', 'OrgUser9!xx')
+        forbidden = [
+            'ORGWALL-TS-NOTE-7f3a', 'ORGWALL-TS-TASK-7f3a', 'ORGWALL-TS-JOBNOTE-7f3a',
+            'ORGWALL-TS-FOLLOW-7f3a', 'ORGWALL TS Co', 'ORGWALL TS Opp',
+            'Park Towers', 'Interra', 'Zack draft email',
+            'TS-2026-9001', 'TS-2026-0142', 'TS-2026-0143', 'Alpha TS Co',
+        ]
+        pages = [
+            '/', '/sales', '/tasks', '/leads', '/customers', '/jobs', '/schedule',
+            '/quote', '/orders', '/catalog', '/settings', '/more', '/help',
+            '/floor-plans', '/qbo', '/api/followups',
+        ]
+        for path in pages:
+            r = self.c.get(path)
+            html = r.get_data(as_text=True)
+            for term in forbidden:
+                self.assertNotIn(term, html, '%s leaked %r (status %s)' % (path, term, r.status_code))
+        sales = self.c.get('/sales').get_data(as_text=True)
+        self.assertIn('ORGWALL-DC-NOTE-7f3a', sales)
+        tasks = self.c.get('/tasks').get_data(as_text=True)
+        self.assertIn('ORGWALL-DC-TASK-7f3a', tasks)
+        tr = self.c.get('/api/today')
+        self.assertEqual(tr.status_code, 200, tr.get_data(as_text=True)[:400])
+        blob = json.dumps(tr.get_json())
+        for term in forbidden:
+            self.assertNotIn(term, blob, '/api/today leaked %r' % term)
+        search = self.c.get('/search?q=ORGWALL-TS-NOTE-7f3a').get_data(as_text=True)
+        self.assertNotIn('Found in', search)
+        self.assertNotIn('TS-2026-9001', search)
+        self.assertNotIn('Alpha TS Co', search)
+        self.assertNotIn('ORGWALL TS Co', search)
+        r = self.c.get('/opportunities/%d' % ts_oid)
+        self.assertEqual(r.status_code, 404)
+        r = self.c.get('/customers/%d' % ts_cid)
+        self.assertEqual(r.status_code, 404)
+        r = self.c.post('/activities', data={
+            'kind': 'note', 'body': 'should not land on TS',
+            'company_id': str(ts_cid), 'opportunity_id': str(ts_oid),
+        }, follow_redirects=False)
+        self.assertEqual(r.status_code, 404)
+        r = self.c.post('/tasks', data={
+            'title': 'should not land on TS', 'due': today,
+            'company_id': str(ts_cid), 'opportunity_id': str(ts_oid),
+        }, follow_redirects=False)
+        self.assertEqual(r.status_code, 404)
+        r = self.c.post('/tasks/%d/done' % tid, follow_redirects=False)
+        self.assertEqual(r.status_code, 404)
+        conn = fo.get_db()
+        row = conn.execute('SELECT done FROM crm_tasks WHERE id=?', (tid,)).fetchone()
+        self.assertEqual(int(row['done'] or 0), 0)
+        conn.close()
+        self.c.get('/logout')
+
     def test_datacom_quote_branding_and_terms(self):
         login(self.c)
         self.switch(2)

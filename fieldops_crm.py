@@ -19,6 +19,54 @@ def nkey(s):
     return ' '.join((s or '').split()).lower()
 
 
+def current_org_id():
+    try:
+        import fieldops_orgs as _orgs
+        return int(_orgs.current_org_id())
+    except Exception:
+        return 1
+
+
+def org_of_sql(alias):
+    """Org of a CRM row through its opportunity, company, or contact."""
+    a = alias
+    return (
+        'COALESCE('
+        '(SELECT o.org_id FROM opportunities o WHERE o.id={a}.opportunity_id),'
+        '(SELECT c.org_id FROM companies c WHERE c.id={a}.company_id),'
+        '(SELECT c.org_id FROM contacts ct JOIN companies c ON c.id=ct.company_id WHERE ct.id={a}.contact_id)'
+        ')'.format(a=a)
+    )
+
+
+def in_org_sql(alias):
+    return org_of_sql(alias) + ' = ?'
+
+
+def ids_in_org(conn, company_id=None, contact_id=None, opportunity_id=None, org_id=None):
+    oid = int(org_id if org_id is not None else current_org_id())
+    if opportunity_id:
+        if not conn.execute('SELECT 1 FROM opportunities WHERE id=? AND org_id=?', (opportunity_id, oid)).fetchone():
+            return False
+    if company_id:
+        if not conn.execute('SELECT 1 FROM companies WHERE id=? AND org_id=?', (company_id, oid)).fetchone():
+            return False
+    if contact_id:
+        if not conn.execute(
+            'SELECT 1 FROM contacts ct JOIN companies c ON c.id=ct.company_id WHERE ct.id=? AND c.org_id=?',
+            (contact_id, oid)
+        ).fetchone():
+            return False
+    return True
+
+
+def task_in_org(conn, task_id, org_id=None):
+    oid = int(org_id if org_id is not None else current_org_id())
+    return bool(conn.execute(
+        'SELECT 1 FROM crm_tasks t WHERE t.id=? AND ' + in_org_sql('t'),
+        (task_id, oid)).fetchone())
+
+
 def init_schema(conn):
     conn.execute('''CREATE TABLE IF NOT EXISTS crm_activities (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -90,7 +138,7 @@ def add_task(conn, title, due, notes='', company_id=None, contact_id=None, oppor
 
 def complete_task(conn, task_id, who):
     row = conn.execute('SELECT * FROM crm_tasks WHERE id=?', (task_id,)).fetchone()
-    if not row:
+    if not row or not task_in_org(conn, task_id):
         return 'Task not found.'
     conn.execute('UPDATE crm_tasks SET done=1, done_by=?, done_at=? WHERE id=?', (who, now_iso(), task_id))
     return None
@@ -101,7 +149,8 @@ def reopen_task(conn, task_id):
     return None if n else 'Task not found.'
 
 
-def due_tasks(conn, day):
+def due_tasks(conn, day, org_id=None):
+    oid = int(org_id if org_id is not None else current_org_id())
     return list(conn.execute(
         '''SELECT t.*, c.name AS company, ct.name AS contact, o.title AS opportunity
            FROM crm_tasks t
@@ -109,7 +158,8 @@ def due_tasks(conn, day):
            LEFT JOIN contacts ct ON ct.id=t.contact_id
            LEFT JOIN opportunities o ON o.id=t.opportunity_id
            WHERE t.done=0 AND t.due IS NOT NULL AND t.due<=?
-           ORDER BY t.due, t.id''', (day,)))
+             AND ''' + in_org_sql('t') + '''
+           ORDER BY t.due, t.id''', (day, oid)))
 
 
 def timeline(conn, company_id=None, contact_id=None, opportunity_id=None, limit=80):
@@ -127,6 +177,8 @@ def timeline(conn, company_id=None, contact_id=None, opportunity_id=None, limit=
         args.append(company_id)
     else:
         return []
+    where.append(in_org_sql('a'))
+    args.append(current_org_id())
     sql = (
         'SELECT a.id, a.kind, a.body, a.happened_at AS at, a.created_by, a.contact_id, a.opportunity_id, '
         '"activity" AS typ FROM crm_activities a WHERE ' + ' AND '.join(where) +
@@ -139,6 +191,8 @@ def timeline(conn, company_id=None, contact_id=None, opportunity_id=None, limit=
         tw.append('t.opportunity_id=?'); targs.append(opportunity_id)
     elif company_id:
         tw.append('t.company_id=?'); targs.append(company_id)
+    tw.append(in_org_sql('t'))
+    targs.append(current_org_id())
     tasks = list(conn.execute(
         "SELECT t.id, t.title AS body, COALESCE(t.done_at, t.created_at) AS at, t.created_by, t.done, t.due, "
         "'task' AS typ FROM crm_tasks t WHERE " + " AND ".join(tw) +
@@ -210,10 +264,11 @@ def register(fo):
         conn = fo.get_db()
         cid, tid, oid = company_id, contact_id, opportunity_id
         items = timeline(conn, company_id=cid, contact_id=tid, opportunity_id=oid, limit=30)
+        link = 'contact_id=?' if tid else ('opportunity_id=?' if oid else 'company_id=?')
         open_tasks = list(conn.execute(
-            '''SELECT * FROM crm_tasks WHERE done=0 AND %s ORDER BY IFNULL(due,'9999'), id'''
-            % ('contact_id=?' if tid else ('opportunity_id=?' if oid else 'company_id=?')),
-            (tid or oid or cid,)))
+            'SELECT * FROM crm_tasks t WHERE t.done=0 AND t.' + link + ' AND ' + in_org_sql('t') +
+            " ORDER BY IFNULL(t.due,'9999'), t.id",
+            (tid or oid or cid, current_org_id())))
         conn.close()
         hidden = ''.join(
             '<input type="hidden" name="%s" value="%s">' % (k, v)
@@ -297,14 +352,24 @@ def register(fo):
         ti = today.isoformat()
         week = (today - timedelta(days=today.weekday())).isoformat()
         month = ti[:7]
-        open_tasks = conn.execute('SELECT COUNT(*) FROM crm_tasks WHERE done=0').fetchone()[0]
-        due = conn.execute('SELECT COUNT(*) FROM crm_tasks WHERE done=0 AND due IS NOT NULL AND due<=?', (ti,)).fetchone()[0]
-        week_acts = conn.execute('SELECT COUNT(*) FROM crm_activities WHERE happened_at>=?', (week,)).fetchone()[0]
+        oid = current_org_id()
+        open_tasks = conn.execute(
+            'SELECT COUNT(*) FROM crm_tasks t WHERE t.done=0 AND ' + in_org_sql('t'), (oid,)).fetchone()[0]
+        due = conn.execute(
+            'SELECT COUNT(*) FROM crm_tasks t WHERE t.done=0 AND t.due IS NOT NULL AND t.due<=? AND ' + in_org_sql('t'),
+            (ti, oid)).fetchone()[0]
+        week_acts = conn.execute(
+            'SELECT COUNT(*) FROM crm_activities a WHERE a.happened_at>=? AND ' + in_org_sql('a'),
+            (week, oid)).fetchone()[0]
         quotes_sent = 0
         quotes_won = 0
         try:
-            quotes_sent = conn.execute("SELECT COUNT(*) FROM quotes WHERE status IN ('sent','accepted') AND IFNULL(updated_at,'')>=?", (month + '-01',)).fetchone()[0]
-            quotes_won = conn.execute("SELECT COUNT(*) FROM quotes WHERE status='accepted' AND IFNULL(accepted_at,'')>=?", (month + '-01',)).fetchone()[0]
+            quotes_sent = conn.execute(
+                "SELECT COUNT(*) FROM quotes WHERE org_id=? AND status IN ('sent','accepted') AND IFNULL(updated_at,'')>=?",
+                (oid, month + '-01')).fetchone()[0]
+            quotes_won = conn.execute(
+                "SELECT COUNT(*) FROM quotes WHERE org_id=? AND status='accepted' AND IFNULL(accepted_at,'')>=?",
+                (oid, month + '-01')).fetchone()[0]
         except Exception:
             pass
         body = '<div class="plat-stats" style="margin-top:8px">'
@@ -315,7 +380,8 @@ def register(fo):
         ) % (open_tasks, due, week_acts, quotes_sent, quotes_won)
         body += '</div>'
         recent = list(conn.execute(
-            'SELECT kind,body,happened_at,created_by FROM crm_activities ORDER BY happened_at DESC, id DESC LIMIT 5'))
+            'SELECT a.kind,a.body,a.happened_at,a.created_by FROM crm_activities a WHERE ' + in_org_sql('a') +
+            ' ORDER BY a.happened_at DESC, a.id DESC LIMIT 5', (oid,)))
         body += '<div class="plat-panel"><div class="plat-panel-h"><h2>Recent activity</h2><a class="plat-btn plat-btn-ghost" href="/tasks">Tasks</a></div>'
         if recent:
             body += '<ul class="plat-list">' + ''.join(
@@ -336,6 +402,10 @@ def register(fo):
             return gate
         company_id, contact_id, opportunity_id = ids_from()
         conn = fo.get_db()
+        if not (company_id or contact_id or opportunity_id) or not ids_in_org(conn, company_id, contact_id, opportunity_id):
+            conn.close()
+            import fieldops_orgs as _orgs
+            return _orgs.not_found()
         _, err = add_activity(
             conn, request.form.get('kind') or 'note', request.form.get('body'),
             company_id, contact_id, opportunity_id, created_by=fo.me())
@@ -356,6 +426,10 @@ def register(fo):
         msg = ''
         if request.method == 'POST':
             company_id, contact_id, opportunity_id = ids_from()
+            if (company_id or contact_id or opportunity_id) and not ids_in_org(conn, company_id, contact_id, opportunity_id):
+                conn.close()
+                import fieldops_orgs as _orgs
+                return _orgs.not_found()
             _, err = add_task(
                 conn, request.form.get('title'), request.form.get('due'),
                 request.form.get('notes') or '', company_id, contact_id, opportunity_id, fo.me())
@@ -374,12 +448,15 @@ def register(fo):
                  LEFT JOIN companies c ON c.id=t.company_id
                  LEFT JOIN contacts ct ON ct.id=t.contact_id
                  LEFT JOIN opportunities o ON o.id=t.opportunity_id'''
+        oid = current_org_id()
         if show == 'done':
-            sql += ' WHERE t.done=1 ORDER BY t.done_at DESC, t.id DESC'
+            sql += ' WHERE t.done=1 AND ' + in_org_sql('t') + ' ORDER BY t.done_at DESC, t.id DESC'
         else:
-            sql += ' WHERE t.done=0 ORDER BY IFNULL(t.due,\'9999\'), t.id'
-        rows = conn.execute(sql).fetchall()
-        companies = conn.execute('SELECT id,name FROM companies WHERE IFNULL(archived,0)=0 ORDER BY name').fetchall()
+            sql += " WHERE t.done=0 AND " + in_org_sql('t') + " ORDER BY IFNULL(t.due,'9999'), t.id"
+        rows = conn.execute(sql, (oid,)).fetchall()
+        companies = conn.execute(
+            'SELECT id,name FROM companies WHERE org_id=? AND IFNULL(archived,0)=0 ORDER BY name',
+            (oid,)).fetchall()
         today = fo.today_local().isoformat()
         conn.close()
         body = '<div class="plat-pills">'
@@ -427,7 +504,11 @@ def register(fo):
         if gate:
             return gate
         conn = fo.get_db()
-        complete_task(conn, tid, fo.me())
+        err = complete_task(conn, tid, fo.me())
+        if err:
+            conn.close()
+            import fieldops_orgs as _orgs
+            return _orgs.not_found()
         conn.commit(); conn.close()
         nxt = request.form.get('next') or '/tasks'
         if not nxt.startswith('/'):

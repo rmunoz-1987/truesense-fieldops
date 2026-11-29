@@ -412,8 +412,10 @@ def import_leads(conn, records, created_by='', when=None, created_at=None):
 
 def last_real_activity(conn, oid, created_at=None):
     rows = list(conn.execute(
-        'SELECT happened_at, body, kind FROM crm_activities WHERE opportunity_id=? ORDER BY happened_at DESC, id DESC',
-        (oid,)))
+        'SELECT a.happened_at, a.body, a.kind FROM crm_activities a '
+        'JOIN opportunities o ON o.id=a.opportunity_id '
+        'WHERE a.opportunity_id=? AND o.org_id=? ORDER BY a.happened_at DESC, a.id DESC',
+        (oid, _oid())))
     for r in rows:
         if is_draft_note(r['body']):
             continue
