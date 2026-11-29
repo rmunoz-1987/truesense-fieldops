@@ -1723,7 +1723,7 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
         try:
             import fieldops_security as _sec
             if _sec.token_block_reason(row):
-                return (_sec.LINK_GONE, 410)
+                return (_sec.link_gone_html(quote_brand(row)), 410)
         except Exception:
             pass
         return None

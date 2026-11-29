@@ -40,7 +40,7 @@ DATACOM = {
     'id': ORG_DATACOM,
     'slug': 'datacom',
     'short_name': 'Datacom',
-    'name': 'Datacom Security',
+    'name': 'Datacom Security Solutions',
     'legal_name': 'DC & S Solutions Inc. dba Datacom Security Solutions',
     'license': 'B19441',
     'phone': '832-851-3004',
@@ -126,6 +126,22 @@ def branding(org_id=None):
     root = os.path.dirname(os.path.abspath(__file__))
     out['logo_pdf_path'] = os.path.join(root, 'static', out['logo_pdf'])
     return out
+
+
+def org_id_of(row, default=None):
+    """Org on the record itself, not the viewer's current company."""
+    try:
+        if row is not None and 'org_id' in row.keys() and row['org_id']:
+            return int(row['org_id'])
+    except Exception:
+        pass
+    if default is not None:
+        return int(default)
+    return current_org_id()
+
+
+def branding_for_row(row, default=None):
+    return branding(org_id_of(row, default))
 
 
 def job_prefix(org_id=None):
@@ -316,11 +332,11 @@ def terms_for_org(org_id, source_terms):
     if int(org_id or 0) != ORG_DATACOM:
         return text
     repls = [
-        ('TRUE SENSE SECURITY', 'DATACOM SECURITY'),
+        ('TRUE SENSE SECURITY', 'DATACOM SECURITY SOLUTIONS'),
         ('True Sense Security LLC', DATACOM['legal_name']),
-        ('True Sense Security\u2019s', 'Datacom Security\u2019s'),
-        ("True Sense Security's", "Datacom Security's"),
-        ('True Sense Security', 'Datacom Security'),
+        ('True Sense Security\u2019s', DATACOM['name'] + '\u2019s'),
+        ("True Sense Security's", DATACOM['name'] + "'s"),
+        ('True Sense Security', DATACOM['name']),
         ('B31163401', DATACOM['license']),
         ('7341 Avenue E, Houston, TX 77011', DATACOM['address']),
         ('truesensesecurity.com', DATACOM['website']),
@@ -721,6 +737,13 @@ def register(fo):
             return ''
         cur = current_org_id()
         bits = ['<form class="fo-org-switch" method="post" action="/org/switch">']
+        try:
+            import fieldops_security as _sec
+            token = _sec.ensure_csrf(session)
+            if token:
+                bits.append('<input type="hidden" name="_csrf" value="%s">' % h(token))
+        except Exception:
+            pass
         for oid in ids:
             b = branding(oid)
             on = ' on' if oid == cur else ''
@@ -753,6 +776,8 @@ def register(fo):
     fo.set_user_orgs = set_user_orgs
     fo.org_belongs = belongs
     fo.terms_for_org = terms_for_org
+    fo.branding_for_row = branding_for_row
+    fo.org_id_of = org_id_of
 
 
 def _orgs_for(fo, name, conn):

@@ -4627,14 +4627,14 @@ def schedule_job(job_id):
             push_to_sub(tech,'Schedule change: '+(old['title'] or job_id),'Now '+nice_day(sd),'/?job='+job_id)
     return (jsonify({'ok':True}) if n else ('',404))
 
-HUB_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>True Sense Security: {{ j.title }}</title>
+HUB_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>{{ brand.name }}: {{ j.title }}</title>
 <style>*{box-sizing:border-box}body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:#fcfcfc;color:#111;max-width:640px;margin:auto;padding:14px}
 h1{font-size:1.3rem;margin:10px 0 4px}h2{font-size:1.1rem;color:#a49f2a;margin:20px 0 6px;border-bottom:2px solid #a49f2a}.muted{color:#666}.card{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:12px;margin:10px 0}
 .ph img{width:31%;aspect-ratio:1;object-fit:cover;border-radius:8px;margin:1%}.plan{position:relative;margin:8px 0;border:1px solid #ddd}.plan img{width:100%;display:block}
 .pin{position:absolute;transform:translate(-50%,-50%);color:#fff;border:2px solid #fff;border-radius:14px;min-width:26px;padding:0 3px;height:26px;line-height:22px;text-align:center;font-size:11px;font-weight:700}
 table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #eee;padding:6px;text-align:left}input{width:100%;padding:14px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:8px 0}
 .btn{width:100%;background:#2e7d32;color:#fff;border:0;padding:18px;border-radius:10px;font-size:1.2rem;font-weight:700}.ok{background:#e8f5e9;border:2px solid #2e7d32;border-radius:12px;padding:14px;font-weight:700;font-size:1.1rem;color:#1b5e20}</style></head><body>
-<img src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px;display:block;margin:0 auto">
+<img src="{{ brand.logo_url }}" alt="{{ brand.name }}" style="height:48px;display:block;margin:0 auto">
 <h1>{{ j.title }}</h1><div>{{ j.customer }}</div><div class="muted">{{ j.address }}</div>
 <div class="muted">{{ j.job_type or 'Job' }} &middot; {{ j.status_label }}{% if j.scheduled_date %} &middot; Scheduled {{ j.scheduled_date }}{% endif %}</div>
 {% if paid %}<div class="ok" style="margin-top:12px;text-align:center">&#10003; Paid. Thank you!</div>{% elif pay %}<a href="{{ pay }}" target="_blank" rel="noopener noreferrer" class="btn" style="display:block;text-align:center;text-decoration:none;margin-top:14px;font-size:1.4rem;padding:22px">Pay Now</a><div class="muted" style="text-align:center;margin-top:4px">Opens the secure QuickBooks payment page</div>{% endif %}
@@ -4668,13 +4668,22 @@ function estSubmit(){if(!estDrawn){alert("Please sign in the box");return false}
 </script>{% endif %}{% endif %}
 {% if j.job_type == 'Survey' and not est.ready %}<h2>Estimate</h2>{% if j.hub_approved_at %}<div class="ok">&#10003; Estimate approved by {{ j.hub_approved_name or 'client' }} on {{ j.hub_approved_at }}</div>
 {% else %}<form method="post" action="/hub/{{ j.id|urlencode }}/approve" onsubmit="return confirm('Approve the estimate?')"><input type="hidden" name="t" value="{{ t }}"><input name="name" placeholder="Your name" required maxlength="100"><button class="btn" type="submit">Approve Estimate</button></form>
-<div class="muted" style="margin-top:6px">Tapping Approve tells True Sense Security you approve the estimate you were sent.</div>{% endif %}{% endif %}
-<div class="muted" style="margin-top:24px;text-align:center">True Sense Security</div></body></html>'''
+<div class="muted" style="margin-top:6px">Tapping Approve tells {{ brand.name }} you approve the estimate you were sent.</div>{% endif %}{% endif %}
+<div class="muted" style="margin-top:24px;text-align:center">{{ brand.name }}{% if brand.phone %} &middot; {{ brand.phone }}{% endif %}{% if brand.license %} &middot; Lic. {{ brand.license }}{% endif %}</div></body></html>'''
 
-HUB_EXPIRED_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Link expired</title></head>
+def hub_expired_html(brand=None):
+    b=brand or {'name':'True Sense Security','logo_url':'/static/logo.png','phone':'713-364-8409'}
+    try:
+        if brand is None:
+            b=record_brand()
+    except Exception:
+        pass
+    return '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Link expired</title></head>
 <body style="font-family:-apple-system,sans-serif;max-width:640px;margin:auto;padding:24px;text-align:center;color:#111">
-<img src="https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w" alt="True Sense Security" style="height:48px">
-<h1 style="font-size:1.4rem;margin-top:30px">This link has expired.</h1><p style="font-size:1.2rem">Contact True Sense for a new one.</p></body></html>'''
+<img src="%s" alt="%s" style="height:48px">
+<h1 style="font-size:1.4rem;margin-top:30px">This link has expired.</h1><p style="font-size:1.2rem">Contact %s%s for a new one.</p></body></html>'''%(h(b.get('logo_url') or '/static/logo.png'), h(b.get('name') or ''), h(b.get('name') or ''), (' at '+h(b['phone'])) if b.get('phone') else '')
+
+HUB_EXPIRED_HTML = hub_expired_html()
 
 def hub_job(job_id):
     conn=get_db(); row=conn.execute('SELECT * FROM jobs WHERE id=?',(job_id,)).fetchone()
@@ -4697,7 +4706,7 @@ def hub_page(job_id):
     if not row: return (HUB_EXPIRED_HTML,410)
     j=job_full(conn,row); conn.close(); est=load_estimate(row)
     pay=row['pay_link'] if (row['pay_link'] or '').startswith('https://') else ''
-    return render_template_string(HUB_HTML, j=j, est=est, money=money, pay=pay, paid=row['paid_at'], t=request.values.get('t',''), signed=lambda fn: '/hub/'+urllib.parse.quote(job_id)+'/f/'+urllib.parse.quote(fn)+'?t='+urllib.parse.quote(request.values.get('t','')))
+    return render_template_string(HUB_HTML, j=j, est=est, money=money, pay=pay, paid=row['paid_at'], t=request.values.get('t',''), brand=record_brand(row), signed=lambda fn: '/hub/'+urllib.parse.quote(job_id)+'/f/'+urllib.parse.quote(fn)+'?t='+urllib.parse.quote(request.values.get('t','')))
 
 @app.route('/hub/<job_id>/f/<path:fn>')
 def hub_file(job_id, fn):
@@ -4782,6 +4791,37 @@ def hub_estimate_sign(job_id):
     conn.close()
     return redirect('/hub/'+urllib.parse.quote(job_id)+'?t='+urllib.parse.quote(f.get('t','')))
 
+def record_brand(row=None):
+    try:
+        import fieldops_orgs as _orgs
+        return _orgs.branding_for_row(row)
+    except Exception:
+        return {'name':'True Sense Security','short_name':'True Sense','logo_url':'/static/logo.png',
+                'logo_pdf_path':os.path.join(os.path.dirname(os.path.abspath(__file__)),'static','logo-pdf.png'),
+                'phone':'713-364-8409','email':'info@truesensesecurity.com','license':'B31163401'}
+
+def reminder_text(r, when):
+    b=record_brand(r)
+    cust=(' '+r['customer'].strip()) if (r['customer'] or '').strip() else ''
+    addr=(' at '+r['address']) if r['address'] else ''
+    body="Hi%s, this is %s. Reminder: we will see you tomorrow, %s%s. Reply to this text if you need to change it."%(cust,b['name'],when,addr)
+    phone=(b.get('phone') or '').strip()
+    if phone:
+        body += "\n\n%s\n%s"%(b['name'], phone)
+    else:
+        body += "\n\n%s"%b['name']
+    return body
+
+def onmyway_text(r, who):
+    b=record_brand(r)
+    cust=(' '+r['customer'].strip()) if (r['customer'] or '').strip() else ''
+    addr=(' to '+r['address']) if r['address'] else ''
+    body="Hi%s, this is %s with %s. I am on my way%s. See you soon."%(cust,who,b['name'],addr)
+    phone=(b.get('phone') or '').strip()
+    if phone:
+        body += "\n\n%s\n%s"%(b['name'], phone)
+    return body
+
 def draft_phone(r):
     p=(r['phone'] or '').strip()
     if not p:
@@ -4797,7 +4837,7 @@ def on_my_way(job_id):
     if err: conn.close(); return err
     if r['job_type']=='Office Task': conn.close(); return jsonify({'error':'Not for office tasks'}),400
     who=first_name(me()) or 'your tech'
-    body=f"Hi{(' '+r['customer'].strip()) if (r['customer'] or '').strip() else ''}, this is {who} with True Sense Security. I am on my way{(' to '+r['address']) if r['address'] else ''}. See you soon."
+    body=onmyway_text(r, who)
     today=today_local().isoformat()
     ex=conn.execute("SELECT id FROM msg_drafts WHERE job_id=? AND kind='onmyway' AND ref_date=? AND status='pending'",(job_id,today)).fetchone()
     if ex: conn.execute('UPDATE msg_drafts SET body=?,created_by=?,created_at=? WHERE id=?',(body,me(),now_local_str(),ex['id']))
@@ -4809,11 +4849,11 @@ def make_reminders(conn):
     if time.time()-REMIND_LAST[0]<60: return
     REMIND_LAST[0]=time.time(); added=False
     tm=(today_local()+timedelta(days=1)).isoformat()
-    for r in conn.execute("SELECT * FROM jobs WHERE org_id=? AND scheduled_date=? AND status!='completed' AND COALESCE(job_type,'')!='Office Task'",(current_org_id(),tm)).fetchall():
+    for r in conn.execute("SELECT * FROM jobs WHERE scheduled_date=? AND status!='completed' AND COALESCE(job_type,'')!='Office Task'",(tm,)).fetchall():
         ph=draft_phone(r)
         if not ph or conn.execute("SELECT 1 FROM msg_drafts WHERE job_id=? AND kind='reminder' AND ref_date=?",(r['id'],tm)).fetchone(): continue
         when=datetime.strptime(tm,'%Y-%m-%d').strftime('%A, %b %d').replace(' 0',' ')
-        body=f"Hi{(' '+r['customer'].strip()) if (r['customer'] or '').strip() else ''}, this is True Sense Security. Reminder: we will see you tomorrow, {when}{(' at '+r['address']) if r['address'] else ''}. Reply to this text if you need to change it."
+        body=reminder_text(r, when)
         conn.execute("INSERT INTO msg_drafts (job_id,kind,phone,body,status,ref_date,created_by,created_at) VALUES (?,?,?,?,'pending',?,?,?)",(r['id'],'reminder',ph,body,tm,'Auto',now_local_str())); added=True
     if added: conn.commit()
 
@@ -4932,13 +4972,13 @@ input[type=text],textarea{width:100%;padding:14px;border:1px solid #ddd;border-r
 .box{width:28px;height:28px;vertical-align:middle;accent-color:#a49f2a;outline:3px solid #fff59d}.ofc{background:#ffe0b2;border-radius:4px;padding:1px 4px}.auto{background:#eee;border-radius:4px;padding:1px 4px;color:#555}
 .val{text-decoration:underline;font-weight:700}
 @media print{.noprint{display:none}.ofc,.auto{background:none}body{max-width:none;padding:0}.text{border:0;padding:0;max-height:none!important;overflow:visible!important}}</style></head><body>
-<img src="LOGO_URL" alt="True Sense Security" style="height:56px;margin:0 auto 4px;display:block">""".replace('LOGO_URL', "https://images.squarespace-cdn.com/content/v1/67d276f4d07a612e1c237f44/17e784b4-e371-44a7-a3b5-2c26669c7fc0/Logo.png?format=500w")
+<img src="{{ brand.logo_url }}" alt="{{ brand.name }}" style="height:56px;margin:0 auto 4px;display:block">"""
 
 AGR_MACRO = """{% macro agr(segs, mode, vals={}, s=None) %}{% for g in segs %}{% if g.t == 'text' %}{{ g.v }}{% elif g.t == 'sub' %}{% if mode == 'sign' %}<input class="fill" type="text" name="f_{{ g.key }}" maxlength="200" placeholder="{{ g.label }}" aria-label="{{ g.label }}" {{ 'required' if g.req else '' }}>{% elif mode == 'copy' %}<span class="val">{{ vals.get(g.key) or '-' }}</span>{% else %}<span class="fill" style="width:auto;display:inline;padding:1px 6px">{{ g.label }}{{ '' if g.req else ' (optional)' }}</span>{% endif %}{% elif g.t == 'box' %}{% if mode == 'sign' %}<input class="box sbox" type="checkbox" name="f_{{ g.key }}" value="1" aria-label="{{ g.label }}">{% elif mode == 'copy' %}{{ '\u2611' if vals.get(g.key) else '\u2610' }}{% else %}<span class="fill" style="width:auto;display:inline;padding:1px 6px">[ ]</span>{% endif %}{% elif g.t == 'office' %}<span class="ofc" title="To be set by office">{{ g.default or '(to be set by office: ' ~ g.label ~ ')' }}</span>{% elif g.t == 'auto' %}{% if mode == 'copy' and s %}{% if g.label == 'name' %}<span class="val">{{ s.typed_name }}</span>{% elif g.label == 'agree' %}\u2611{% elif g.label == 'date' %}<span class="val">{{ s.signed_at }}</span>{% elif g.label == 'signature' %}{% if s.signature and s.signature.startswith('data:image/') %}<img src="{{ s.signature }}" alt="signature" style="height:60px;vertical-align:middle">{% endif %}{% endif %}{% else %}<span class="auto">{{ '[ ]' if g.label == 'agree' else '(filled when signed)' }}</span>{% endif %}{% endif %}{% endfor %}{% endmacro %}"""
 
 AGR_SUB_HTML = AGR_HEAD + AGR_MACRO + """<h2>Subcontractor Agreement</h2><div class="muted" style="text-align:center">Version {{ a.version }}</div>
 {% if need %}<div class="job" style="border:2px solid #b00020"><b>Please read and sign before you can open jobs.</b></div>{% endif %}
-{% if mine %}<div class="job" style="border:2px solid #2e7d32"><b style="color:#2e7d32">You signed version {{ mine.version }} on {{ mine.signed_at }}.</b> {% if mine.co_signed_at %}<b>Fully signed by True Sense on {{ mine.co_signed_at }}.</b>{% else %}<b style="color:#b26a00">Awaiting company signature.</b>{% endif %}{% if not current %} <b style="color:#b00020">A new version needs your signature.</b>{% endif %}
+{% if mine %}<div class="job" style="border:2px solid #2e7d32"><b style="color:#2e7d32">You signed version {{ mine.version }} on {{ mine.signed_at }}.</b> {% if mine.co_signed_at %}<b>Fully signed by {{ brand.short_name }} on {{ mine.co_signed_at }}.</b>{% else %}<b style="color:#b26a00">Awaiting company signature.</b>{% endif %}{% if not current %} <b style="color:#b00020">A new version needs your signature.</b>{% endif %}
 <a class="btn" href="/agreement/copy/{{ mine.id }}">View my signed copy</a></div>{% endif %}
 {% if not current %}<form method="post" action="/agreement/sign" onsubmit="return go()"><div class="job" style="background:#fffde7;border:2px solid #d4b000"><b>Fill in every yellow box in the agreement below.</b> Orange parts are set by True Sense. Then type your name, check I AGREE, and sign.</div>
 <div class="text" style="max-height:65vh;overflow-y:auto">{{ agr(segs, 'sign') }}</div><div class="job"><input type="hidden" name="agreement_id" value="{{ a.id }}"><input type="hidden" name="signature" id="sigdata">
@@ -4988,17 +5028,17 @@ AGR_COPY_HTML = AGR_HEAD + AGR_MACRO + """<h2>Subcontractor Agreement: Signed Co
 <div class="text">{{ agr(segs, 'copy', vals, s) }}</div>
 <div class="job" style="page-break-inside:avoid"><div style="font-weight:700">Subcontractor Signature</div><div><b>Typed name:</b> {{ s.typed_name }}</div><div>&#9745; I AGREE to version {{ s.version }}</div>
 {% if s.signature and s.signature.startswith('data:image/') %}<img src="{{ s.signature }}" alt="signature" style="width:320px;max-width:100%;border-bottom:2px solid #111;display:block;margin:8px 0">{% endif %}
-<div><b>Signed:</b> {{ s.signed_at }}</div><div class="muted" style="font-size:.8rem">Recorded by True Sense Field Ops. IP {{ s.ip or '-' }}. Device: {{ s.user_agent or '-' }}</div></div>
-<div class="job" style="page-break-inside:avoid"><div style="font-weight:700">Company Signature (True Sense Security)</div>{% if s.co_signed_at %}<div><b>Typed name:</b> {{ s.co_name }}</div><div><b>Title:</b> {{ s.co_title or '-' }}</div><div>&#9745; I AGREE to version {{ s.version }}</div>
+<div><b>Signed:</b> {{ s.signed_at }}</div><div class="muted" style="font-size:.8rem">Recorded by {{ brand.name }}. IP {{ s.ip or '-' }}. Device: {{ s.user_agent or '-' }}</div></div>
+<div class="job" style="page-break-inside:avoid"><div style="font-weight:700">Company Signature ({{ brand.name }})</div>{% if s.co_signed_at %}<div><b>Typed name:</b> {{ s.co_name }}</div><div><b>Title:</b> {{ s.co_title or '-' }}</div><div>&#9745; I AGREE to version {{ s.version }}</div>
 {% if s.co_signature and s.co_signature.startswith('data:image/') %}<img src="{{ s.co_signature }}" alt="company signature" style="width:320px;max-width:100%;border-bottom:2px solid #111;display:block;margin:8px 0">{% endif %}
-<div><b>Signed:</b> {{ s.co_signed_at }}</div><div class="muted" style="font-size:.8rem">Recorded by True Sense Field Ops. IP {{ s.co_ip or '-' }}. Device: {{ s.co_user_agent or '-' }}</div>{% else %}<div style="color:#b26a00;font-weight:600">Awaiting company signature</div>{% endif %}</div>
+<div><b>Signed:</b> {{ s.co_signed_at }}</div><div class="muted" style="font-size:.8rem">Recorded by {{ brand.name }}. IP {{ s.co_ip or '-' }}. Device: {{ s.co_user_agent or '-' }}</div>{% else %}<div style="color:#b26a00;font-weight:600">Awaiting company signature</div>{% endif %}</div>
 </body></html>"""
 
 AGR_CO_HTML = AGR_HEAD + AGR_MACRO + """<h2>Company Countersign</h2><a class="btn" href="/agreement">Back</a>
 <div class="job"><div><b>Sub:</b> {{ s.typed_name }} (login: {{ s.sub|title }})</div><div><b>Version:</b> {{ s.version }}</div><div><b>Sub signed:</b> {{ s.signed_at }}</div></div>
 <div class="text" style="max-height:55vh;overflow-y:auto">{{ agr(segs, 'copy', vals, s) }}</div>
 <div class="job"><div style="font-weight:700">Sub Signature</div>{% if s.signature and s.signature.startswith('data:image/') %}<img src="{{ s.signature }}" alt="signature" style="width:260px;max-width:100%;border-bottom:2px solid #111;display:block;margin:8px 0">{% endif %}</div>
-<form method="post" class="job" onsubmit="return go()"><div style="font-weight:700;font-size:1.1rem">Sign for True Sense Security</div><input type="hidden" name="signature" id="sigdata">
+<form method="post" class="job" onsubmit="return go()"><div style="font-weight:700;font-size:1.1rem">Sign for {{ brand.name }}</div><input type="hidden" name="signature" id="sigdata">
 <label style="font-weight:600">Your full name<input type="text" name="co_name" value="{{ pre_name }}" required maxlength="100"></label>
 <label style="font-weight:600">Title<input type="text" name="co_title" value="{{ pre_title }}" maxlength="100"></label>
 <label style="display:flex;gap:10px;align-items:center;font-weight:700;font-size:1.1rem;margin:10px 0"><input type="checkbox" name="agree" value="1" required style="width:28px;height:28px"> I AGREE to version {{ s.version }}</label>
@@ -5048,22 +5088,29 @@ def queue_agreement_email(conn, sid, base):
     to=[x for x in [sub_email(segs, vals), (os.environ.get('AGREEMENT_NOTIFY_TO') or '').strip()] if x]
     if not to:
         conn.execute("UPDATE agreement_signs SET email_status='Failed: no email address',email_at=? WHERE id=?",(now_local_str(),sid)); conn.commit(); return 'no address'
-    html=render_template_string(AGR_COPY_HTML, s=s, segs=segs, vals=vals, standalone=True)
+    brand=record_brand(conn.execute('SELECT * FROM agreements WHERE id=?',(s['agreement_id'],)).fetchone() if s.get('agreement_id') else None)
+    html=render_template_string(AGR_COPY_HTML, s=s, segs=segs, vals=vals, standalone=True, brand=brand)
     link=base.rstrip('/')+'/agreement/view/%d?t=%s'%(sid, agr_view_token(sid, s['co_signed_at']))
-    fname=secure_filename('TrueSense_Subcontractor_Agreement_%s_v%s.html'%(s['typed_name'] or s['sub'], s['version'])) or 'TrueSense_Subcontractor_Agreement.html'
+    fname=secure_filename('%s_Subcontractor_Agreement_%s_v%s.html'%(brand.get('short_name') or 'Agreement', s['typed_name'] or s['sub'], s['version'])) or 'Subcontractor_Agreement.html'
     conn.execute("UPDATE agreement_signs SET email_status='Sending',email_at=? WHERE id=?",(now_local_str(),sid)); conn.commit()
-    threading.Thread(target=send_agreement_email, args=(sid, to, html, link, fname, s['version']), daemon=True).start()
+    threading.Thread(target=send_agreement_email, args=(sid, to, html, link, fname, s['version'], brand), daemon=True).start()
     return 'Sending'
 
-def send_agreement_email(sid, to, html, link, fname, version):
+def send_agreement_email(sid, to, html, link, fname, version, brand=None):
     import smtplib
     from email.message import EmailMessage
     sent, errs = [], []
     host=os.environ.get('SMTP_HOST'); port=int(os.environ.get('SMTP_PORT') or 587); user=os.environ.get('SMTP_USER'); pw=os.environ.get('SMTP_PASS') or ''
     for addr in to:
         try:
-            m=EmailMessage(); m['Subject']='TrueSense Subcontractor Agreement, fully signed'; m['From']=os.environ.get('SMTP_FROM'); m['To']=addr
-            m.set_content('Hello,\n\nThe True Sense Security Subcontractor Agreement (version %s) is now signed by both parties.\n\nA copy is attached. You can also view it here:\n%s\n\nTrue Sense Security\n' % (version, link))
+            b=brand or record_brand(); name=b.get('name') or 'True Sense Security'
+            m=EmailMessage(); m['Subject']='%s Subcontractor Agreement, fully signed' % name; m['From']=os.environ.get('SMTP_FROM'); m['To']=addr
+            signoff=name
+            if b.get('phone') or b.get('email'):
+                signoff=name+'\n'+' \u00b7 '.join(x for x in [b.get('phone') or '', b.get('email') or ''] if x)
+            if b.get('license'):
+                signoff += '\nLic. '+b['license']
+            m.set_content('Hello,\n\nThe %s Subcontractor Agreement (version %s) is now signed by both parties.\n\nA copy is attached. You can also view it here:\n%s\n\n%s\n' % (name, version, link, signoff))
             m.add_attachment(html.encode('utf-8'), maintype='text', subtype='html', filename=fname)
             if port==465: srv=smtplib.SMTP_SSL(host, port, timeout=20)
             else:
@@ -5096,13 +5143,13 @@ def agreement_countersign(sid):
         if not n: conn.close(); return ('Already countersigned',409)
         queue_agreement_email(conn, sid, base_url()); conn.close()
         return redirect(f'/agreement/copy/{sid}')
-    cur_body=current_agreement(conn)['body']; conn.close()
+    agr=current_agreement(conn); cur_body=agr['body'] if agr else ''; co_brand=record_brand(agr); conn.close()
     def pre(lbl):
         for b in (body, cur_body):
             m1=re.search(r'COMPANY SIGNER(.*)', b, re.S); m=re.search(r'^\s*'+lbl+r':\s*(.+)$', m1.group(1) if m1 else '', re.M); v=(m.group(1).strip() if m else '')
             if v and '[' not in v: return v
         return ''
-    return render_template_string(AGR_CO_HTML, s=s, segs=segs, vals=vals, pre_name=pre('Typed name') or me(), pre_title=pre('Title'))
+    return render_template_string(AGR_CO_HTML, s=s, segs=segs, vals=vals, pre_name=pre('Typed name') or me(), pre_title=pre('Title'), brand=co_brand)
 
 @app.route('/agreement/email/<int:sid>', methods=['POST'])
 def agreement_email(sid):
@@ -5114,7 +5161,7 @@ def agreement_email(sid):
 def agreement_view(sid):
     conn=get_db(); s, body, segs, vals = agr_sign_data(conn, sid); conn.close()
     if not s or not s['co_signed_at'] or not hmac.compare_digest(request.args.get('t',''), agr_view_token(sid, s['co_signed_at'])): return ('Link not valid',404)
-    return render_template_string(AGR_COPY_HTML, s=s, segs=segs, vals=vals, standalone=True)
+    return render_template_string(AGR_COPY_HTML, s=s, segs=segs, vals=vals, standalone=True, brand=record_brand())
 
 @app.route('/api/agreements/pending')
 def agreements_pending():
@@ -5136,9 +5183,9 @@ def agreement_page():
         pend_rows=pending_countersign(conn)
         done_rows=conn.execute('SELECT s.* FROM agreement_signs s WHERE co_signed_at IS NOT NULL AND id=(SELECT MAX(id) FROM agreement_signs WHERE sub=s.sub) ORDER BY id DESC').fetchall(); conn.close()
         segs=agr_parse(a['body'])
-        return render_template_string(AGR_OFFICE_HTML, pend=pend_rows, done=done_rows, smtp=smtp_ready(), a=a, segs=segs, office_fields=[g for g in segs if g['t']=='office'], rows=rows, required=req, next_v=bump_version(a['version']))
+        return render_template_string(AGR_OFFICE_HTML, pend=pend_rows, done=done_rows, smtp=smtp_ready(), a=a, segs=segs, office_fields=[g for g in segs if g['t']=='office'], rows=rows, required=req, next_v=bump_version(a['version']), brand=record_brand(a))
     mine=last_sign(conn, me()); cur=signed_current(conn, me()); need=agreement_required(conn) and not cur; conn.close()
-    return render_template_string(AGR_SUB_HTML, a=a, segs=agr_parse(a['body']), mine=mine, current=cur, need=need)
+    return render_template_string(AGR_SUB_HTML, a=a, segs=agr_parse(a['body']), mine=mine, current=cur, need=need, brand=record_brand(a))
 
 @app.route('/agreement/sign', methods=['POST'])
 def agreement_sign():
@@ -5165,10 +5212,10 @@ def agreement_sign():
 def agreement_copy(sid):
     conn=get_db(); s=conn.execute('SELECT * FROM agreement_signs WHERE id=?',(sid,)).fetchone()
     if not s or not (is_office() or s['sub']==ckey(me())): conn.close(); return ('Not allowed',403)
-    a=conn.execute('SELECT body FROM agreements WHERE id=?',(s['agreement_id'],)).fetchone(); conn.close()
+    a=conn.execute('SELECT * FROM agreements WHERE id=?',(s['agreement_id'],)).fetchone(); conn.close()
     try: vals=json.loads(s['fields'] or '{}')
     except Exception: vals={}
-    return render_template_string(AGR_COPY_HTML, s=s, segs=agr_parse(a['body'] if a else ''), vals=vals, standalone=False, autoprint=request.args.get('print')=='1')
+    return render_template_string(AGR_COPY_HTML, s=s, segs=agr_parse(a['body'] if a else ''), vals=vals, standalone=False, autoprint=request.args.get('print')=='1', brand=record_brand(a))
 
 @app.route('/agreement/require', methods=['POST'])
 def agreement_require():
@@ -6206,10 +6253,10 @@ def mr_summary(rid):
 <style>body{font-family:-apple-system,Arial,sans-serif;max-width:800px;margin:auto;padding:16px;color:#111}h1{font-size:1.4rem;margin:4px 0}table{width:100%%;border-collapse:collapse;margin:10px 0}td,th{border:1px solid #ccc;padding:7px;text-align:left;vertical-align:top}th{background:#f4f4ec}.num{text-align:right}
 .kv div{padding:2px 0}.btns a,.btns button{display:inline-block;padding:12px 16px;margin:4px 4px 4px 0;border-radius:10px;border:0;background:#a49f2a;color:#fff;font-size:1rem;font-weight:700;text-decoration:none;cursor:pointer}.btns .g{background:#eee;color:#111}@media print{.btns{display:none}}</style></head><body>
 <div class="btns"><button onclick="print()">Print</button><a class="g" href="/orders/%d">Back</a><a class="g" href="?prices=%s">%s</a></div>
-<img src="/static/logo.png" alt="True Sense Security" style="height:44px"><h1>Order Request %s</h1>
+<img src="%s" alt="%s" style="height:44px"><h1>Order Request %s</h1>
 <div class="kv"><div><b>Job:</b> %s %s</div><div><b>Site:</b> %s</div><div><b>Customer:</b> %s</div><div><b>ADI account #:</b> %s</div><div><b>Ship to:</b> %s</div><div><b>Needed by:</b> %s &middot; <b>Urgency:</b> %s</div><div><b>Requested by:</b> %s, %s</div></div>
 <table><tr><th>Part #</th><th>Description</th><th class="num">Qty</th><th>Notes</th>%s</tr>%s%s</table>%s<div style="font-size:.85rem;color:#666">Status: %s. Printed %s.</div></body></html>'''%(
-        h(d['rid']),rid,'0' if pr else '1','Hide prices' if pr else 'Show prices (office copy)',h(d['rid']),h(d['job_id']),h(j['title'] if j else ''),h(j['address'] if j else ''),h(d['customer'] or ''),
+        h(d['rid']),rid,'0' if pr else '1','Hide prices' if pr else 'Show prices (office copy)',h((record_brand(r) or {}).get('logo_url') or '/static/logo.png'),h((record_brand(r) or {}).get('name') or ''),h(d['rid']),h(d['job_id']),h(j['title'] if j else ''),h(j['address'] if j else ''),h(d['customer'] or ''),
         h(d['account_no'] or 'not set'),h(d['ship_to'] or MR_SHIP_TO),h(d['needed_by'] or '-'),h(d['urgency'] or 'Normal'),h(d['sub'] or ''),h(d['created_local']),
         '<th class="num">Unit cost</th><th class="num">Cost total</th><th class="num">Sell each</th><th class="num">Sell total</th>' if pr else '',rows,'<tr><td colspan="5"><b>Totals</b></td><td class="num"><b>%s</b></td><td></td><td class="num"><b>%s</b></td></tr>'%(money(d['total']),money(d['sell_total'])) if pr else '',
         '<div><b>Notes:</b> %s</div>'%h(d['note']) if d['note'] else '',h(d['status_label']),h(now_local_str()))
@@ -7175,27 +7222,37 @@ def share_page(job_id):
 if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(u).then(done,()=>prompt('Copy this link',u));else{const t=document.createElement('textarea');t.value=u;document.body.appendChild(t);t.select();try{document.execCommand('copy');done()}catch(e){prompt('Copy this link',u)}t.remove()}}</script>'''
     return ops_page('Share view-only link', body, back='/?job='+q, msg=msg)
 
-SHARE_HTML='''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>True Sense Security: {{ kind }}</title>
+SHARE_HTML='''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{{ brand.name }}: {{ kind }}</title>
 <style>*{box-sizing:border-box}body{font-family:-apple-system,Arial,sans-serif;background:#fff;color:#111;max-width:900px;margin:auto;padding:14px;overflow-wrap:anywhere}
 .top{display:flex;align-items:center;gap:12px;border-bottom:3px solid #a49f2a;padding-bottom:10px}.top img{height:42px}.top .t{font-weight:800;font-size:1.3rem}
 h2{font-size:1.15rem;color:#a49f2a;border-bottom:2px solid #a49f2a;margin:22px 0 8px}.muted{color:#666;font-size:.92rem}.plan{position:relative;margin:8px 0;border:1px solid #ddd}.plan img{width:100%;height:auto;display:block}
 .big-btn{display:block;width:100%;text-align:center;padding:16px;border:0;border-radius:10px;background:#a49f2a;color:#fff;font-size:1.1rem;font-weight:700;text-decoration:none;margin:12px 0}
 .leg{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}.leg div{display:flex;align-items:center;gap:8px;border:1px solid #eee;border-radius:10px;padding:6px 8px}.leg b{margin-left:auto}
 .info{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:10px 0}.info span:nth-child(odd){color:#666}.sig{max-width:320px;width:100%;border:1px solid #ddd;border-radius:10px}</style></head><body>
-<div class="top"><img src="/static/logo.png" alt="True Sense Security"><div><div class="t">{{ kind }}</div><div class="muted">{{ j.customer }}{% if j.title %} &middot; {{ j.title }}{% endif %}</div></div></div>
+<div class="top"><img src="{{ brand.logo_url }}" alt="{{ brand.name }}"><div><div class="t">{{ kind }}</div><div class="muted">{{ j.customer }}{% if j.title %} &middot; {{ j.title }}{% endif %}</div></div></div>
 <div class="info"><span>Site</span><span>{{ j.address or '-' }}</span><span>Job</span><span>{{ j.id }}</span><span>Devices</span><span>{{ ndev }}{% if ab %} ({{ ninst }} installed){% endif %}</span><span>Link expires</span><span>{{ exp }}</span></div>
 <a class="big-btn" href="{{ pdf }}">Download PDF</a>
 {% for p in plans %}<h2>{{ p.name }}</h2><div class="plan"><img src="{{ p.src }}" alt="floor plan">{{ plan_svg(p.fn, devs, ab) }}</div>{% endfor %}
 {% if not plans %}<div class="muted" style="margin:20px 0">No floor plans yet.</div>{% endif %}
 {% if legend %}<h2>Legend</h2><div class="leg">{% for t,c,n in legend %}<div>{{ dev_icon(t,c,True,26) }}<span>{{ t }}</span><b>{{ n }}</b></div>{% endfor %}</div>{% if ab %}<div class="muted" style="margin-top:6px">Outlined symbols are planned but not marked installed. Shaded areas show approximate camera coverage.</div>{% endif %}{% endif %}
 {% if ab and sig %}<h2>Client sign-off</h2><img class="sig" src="{{ sig.sig }}" alt="signature"><div><b>{{ sig.name }}</b> signed {{ sig.signed_at }}</div>{% endif %}
-<p class="muted" style="margin-top:24px">View-only link from True Sense Security. Device locations are approximate.</p></body></html>'''
+<p class="muted" style="margin-top:24px">View-only link from {{ brand.name }}{% if brand.phone %} &middot; {{ brand.phone }}{% endif %}{% if brand.license %} &middot; Lic. {{ brand.license }}{% endif %}. Device locations are approximate.</p></body></html>'''
 
 def sl_bump(conn, r):
     conn.execute('UPDATE share_links SET views=COALESCE(views,0)+1,last_view=? WHERE token=?',(datetime.utcnow().isoformat(timespec='seconds'),r['token'])); conn.commit()
 def sl_headers(resp):
     resp.headers['Cache-Control']='private, no-store'; resp.headers['X-Robots-Tag']='noindex, nofollow'; resp.headers['Referrer-Policy']='no-referrer'; return resp
-SL_GONE='<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Link not available</title></head><body style="font-family:Arial,sans-serif;max-width:560px;margin:40px auto;padding:14px;text-align:center"><img src="/static/logo.png" alt="True Sense Security" style="height:48px"><h2>This link is no longer available</h2><p style="color:#666">It may have expired or been turned off. Please contact True Sense Security for a new link.</p></body></html>'
+def sl_gone_html(brand=None):
+    try:
+        import fieldops_security as _sec
+        return _sec.link_gone_html(brand or record_brand())
+    except Exception:
+        b=brand or record_brand()
+        contact=h(b.get('name') or 'the office')
+        if b.get('phone'): contact=contact+' at '+h(b['phone'])
+        return '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Link not available</title></head><body style="font-family:Arial,sans-serif;max-width:560px;margin:40px auto;padding:14px;text-align:center"><img src="%s" alt="%s" style="height:48px"><h2>This link is no longer available</h2><p style="color:#666">It may have expired or been turned off. Please contact %s for a new link.</p></body></html>'%(h(b.get('logo_url') or '/static/logo.png'), h(b.get('name') or ''), contact)
+
+SL_GONE=sl_gone_html()
 
 @app.route('/s/<token>')
 def share_view(token):
@@ -7211,7 +7268,7 @@ def share_view(token):
         sig=ab_load(row) if ab else {}
         sl_bump(conn,r)
         html=render_template_string(SHARE_HTML, j=row, kind=SL_KIND.get(r['kind'],'Plan'), plans=plans, devs=mine, ab=ab, legend=legend, ndev=len(mine), ninst=sum(1 for d in mine if d.get('installed')),
-                                    exp=sl_when(r['expires_at']), pdf='/s/%s/pdf'%token, sig=sig if sig.get('sig') else None)
+                                    exp=sl_when(r['expires_at']), pdf='/s/%s/pdf'%token, sig=sig if sig.get('sig') else None, brand=record_brand(row))
     finally: conn.close()
     return sl_headers(app.make_response(html))
 
@@ -7219,7 +7276,7 @@ def share_view(token):
 def share_pdf(token):
     conn,r,row=sl_get(token)
     if not r: return SL_GONE,410
-    try: data=asbuilt_pdf_bytes(conn,row,False,'True Sense Security') if r['kind']=='asbuilt' else plan_pdf_bytes(conn,row,False,True,'True Sense Security')
+    try: data=asbuilt_pdf_bytes(conn,row,False,record_brand(row)['name']) if r['kind']=='asbuilt' else plan_pdf_bytes(conn,row,False,True,record_brand(row)['name'])
     finally: conn.close()
     return sl_headers(pdf_response(data,'%s-%s.pdf'%(secure_filename(row['id']) or 'job',r['kind'])))
 

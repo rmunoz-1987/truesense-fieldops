@@ -109,3 +109,46 @@ class SecurityTests(unittest.TestCase):
         self.assertIn('SameSite=Lax', cookie)
         self.assertIn('_csrf', r.get_data(as_text=True))
         self.assertIn("default-src 'self'", r.headers.get('Content-Security-Policy') or '')
+
+    def test_inject_csrf_fills_every_form_on_the_page(self):
+        html = (
+            '<form action="/a" method="post"><input name="x"></form>'
+            '<form action="/b" method="post"><input type="hidden" name="_csrf" value="already"></form>'
+            '<form class="fo-org-switch" method="post" action="/org/switch">'
+            '<button type="submit" name="org_id" value="2">Datacom</button></form>'
+        )
+        out = sec.inject_csrf(html, 'TOKEN123')
+        # The first and switch forms gain a token; the middle form keeps its own.
+        self.assertEqual(out.count('name="_csrf"'), 3)
+        self.assertIn('value="TOKEN123"', out)
+        self.assertIn('value="already"', out)
+        # token appears inside the switch form, not only elsewhere
+        import re
+        sw = re.search(r'<form class="fo-org-switch".*?</form>', out, re.S).group(0)
+        self.assertIn('name="_csrf"', sw)
+        self.assertIn('TOKEN123', sw)
+
+    def test_org_switch_csrf_from_settings_more_and_nav(self):
+        self.login()
+        import re
+        for path in ('/', '/settings', '/more'):
+            html = self.c.get(path).get_data(as_text=True)
+            form = re.search(r'<form class="fo-org-switch".*?</form>', html, re.S)
+            self.assertIsNotNone(form, path)
+            form = form.group(0)
+            self.assertIn('name="_csrf"', form, path)
+            token = re.search(r'name="_csrf"\s+value="([^"]+)"', form).group(1)
+            r = self.c.post('/org/switch', data={'org_id': '2', 'next': path, '_csrf': token},
+                            follow_redirects=False)
+            self.assertIn(r.status_code, (302, 303), '%s %s %s' % (path, r.status_code, r.get_data(as_text=True)[:200]))
+            self.assertNotIn('form expired', r.get_data(as_text=True).lower())
+            html = self.c.get(path).get_data(as_text=True)
+            self.assertIn('Datacom', html)
+            form = re.search(r'<form class="fo-org-switch".*?</form>', html, re.S).group(0)
+            token = re.search(r'name="_csrf"\s+value="([^"]+)"', form).group(1)
+            r = self.c.post('/org/switch', data={'org_id': '1', 'next': path, '_csrf': token},
+                            follow_redirects=False)
+            self.assertIn(r.status_code, (302, 303), path)
+        r = self.c.post('/org/switch', data={'org_id': '2', 'next': '/'})
+        self.assertEqual(r.status_code, 403)
+        self.assertIn('form expired', r.get_data(as_text=True).lower())

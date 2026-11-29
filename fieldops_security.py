@@ -43,15 +43,27 @@ CSP = (
     "form-action 'self'"
 )
 
-LINK_GONE = (
-    '<!DOCTYPE html><html><head><meta charset="UTF-8">'
-    '<meta name="viewport" content="width=device-width,initial-scale=1">'
-    '<title>Link not available</title></head>'
-    '<body style="font-family:Arial,sans-serif;max-width:560px;margin:40px auto;padding:14px;text-align:center">'
-    '<h2>This link is no longer available</h2>'
-    '<p style="color:#666">It may have expired or been turned off. '
-    'Please contact True Sense Security for a new link.</p></body></html>'
-)
+def link_gone_html(brand=None):
+    """Expired or revoked client-link page, branded for the record's company."""
+    brand = brand or {}
+    def _esc(v):
+        return (str(v or '')).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
+    name = _esc(brand.get('name') or 'True Sense Security')
+    logo = _esc(brand.get('logo_url') or '/static/logo.png')
+    phone = _esc((brand.get('phone') or '').strip())
+    contact = (name + ' at ' + phone) if phone else name
+    return (
+        '<!DOCTYPE html><html><head><meta charset="UTF-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<title>Link not available</title></head>'
+        '<body style="font-family:Arial,sans-serif;max-width:560px;margin:40px auto;padding:14px;text-align:center">'
+        '<img src="%s" alt="%s" style="height:48px">'
+        '<h2>This link is no longer available</h2>'
+        '<p style="color:#666">It may have expired or been turned off. '
+        'Please contact %s for a new link.</p></body></html>'
+    ) % (logo, name, contact)
+
+LINK_GONE = link_gone_html()
 
 FETCH_PATCH = (
     '<script>(function(){var m=document.querySelector("meta[name=\\"csrf-token\\"]");'
@@ -216,9 +228,13 @@ def inject_csrf(html, token):
         return html
     binary = isinstance(html, (bytes, bytearray))
     text = html.decode('utf-8', 'replace') if binary else html
-    if 'name="_csrf"' not in text:
-        field = '<input type="hidden" name="_csrf" value="%s">' % token
-        text = re.sub(r'</form>', field + '</form>', text, flags=re.IGNORECASE)
+    field = '<input type="hidden" name="_csrf" value="%s">' % token
+    def _add_csrf(m):
+        start, body, end = m.group(1), m.group(2), m.group(3)
+        if re.search(r'name=["\']_csrf["\']', start + body, re.I):
+            return m.group(0)
+        return start + body + field + end
+    text = re.sub(r'(<form\b[^>]*>)(.*?)(</form>)', _add_csrf, text, flags=re.IGNORECASE | re.DOTALL)
     if 'name="csrf-token"' not in text:
         meta = '<meta name="csrf-token" content="%s">' % token
         if re.search(r'</head>', text, flags=re.IGNORECASE):

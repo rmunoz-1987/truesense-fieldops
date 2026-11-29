@@ -799,7 +799,7 @@ const SKED = %(json)s;
         return page(row['title'] or 'Change order', body, back='/change-orders', msg=msg)
 
     CO_HTML = '''<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>Change order · True Sense Security</title>
+<title>Change order · {{ brand.name }}</title>
 <style>
 *{box-sizing:border-box}body{font-family:-apple-system,sans-serif;overflow-wrap:anywhere;background:#fcfcfc;color:#111;max-width:640px;margin:auto;padding:16px}
 h1{font-size:1.35rem;margin:10px 0 4px}h2{font-size:1.05rem;color:#6b6a16;margin:22px 0 8px;border-bottom:2px solid #a49f2a;padding-bottom:4px}
@@ -810,7 +810,7 @@ input[type=text]{width:100%;padding:14px;border:1px solid #ddd;border-radius:10p
 .ok{background:#e8f5e9;border:2px solid #2e7d32;border-radius:12px;padding:14px;font-weight:700;color:#1b5e20}
 canvas{border:1px solid #ddd;border-radius:10px;width:100%;height:160px;touch-action:none;background:#fff}
 </style></head><body>
-<img src="/static/logo.png" alt="True Sense Security" style="height:48px;display:block;margin:0 auto">
+<img src="{{ brand.logo_url }}" alt="{{ brand.name }}" style="height:48px;display:block;margin:0 auto">
 <h1>{{ co.title }}</h1>
 <div>{{ job_label }}</div>
 {% if co.notes %}<div class="card">{{ co.notes }}</div>{% endif %}
@@ -844,7 +844,7 @@ function foClear(){var r=c.getBoundingClientRect();x.clearRect(0,0,r.width,r.hei
 function foSubmit(){if(!drawn){alert("Please sign in the box");return false}document.getElementById("sig").value=c.toDataURL("image/png");return true}
 </script>
 {% endif %}
-<div class="muted" style="margin-top:24px;text-align:center">True Sense Security</div>
+<div class="muted" style="margin-top:24px;text-align:center">{{ brand.name }}{% if brand.phone %} &middot; {{ brand.phone }}{% endif %}{% if brand.license %} &middot; Lic. {{ brand.license }}{% endif %}</div>
 </body></html>'''
 
     @app.route('/co/<token>')
@@ -856,16 +856,28 @@ function foSubmit(){if(!drawn){alert("Please sign in the box");return false}docu
         try:
             import fieldops_security as _sec
             if _sec.token_block_reason(row):
-                conn.close(); return (_sec.LINK_GONE, 410)
+                job = conn.execute("SELECT * FROM jobs WHERE id=?", (row["job_id"],)).fetchone() if row else None
+                try:
+                    import fieldops_orgs as _orgs
+                    gone = _sec.link_gone_html(_orgs.branding_for_row(job or row))
+                except Exception:
+                    gone = _sec.LINK_GONE
+                conn.close(); return (gone, 410)
         except Exception:
             pass
         job = conn.execute('SELECT * FROM jobs WHERE id=?', (row['job_id'],)).fetchone()
         conn.close()
         lines = json.loads(row['lines_json'] or '[]')
+        try:
+            import fieldops_orgs as _orgs
+            brand = _orgs.branding_for_row(job or row)
+        except Exception:
+            brand = {'name': 'True Sense Security', 'logo_url': '/static/logo.png', 'phone': '713-364-8409', 'license': 'B31163401'}
         return render_template_string(
             CO_HTML, co=row, lines=lines, money=money,
             accepted=row['status'] == 'accepted',
-            job_label=(job_label(job) if job else row['job_id']))
+            job_label=(job_label(job) if job else row['job_id']),
+            brand=brand)
 
     @app.route('/co/<token>/accept', methods=['POST'])
     def change_order_accept(token):
@@ -876,7 +888,13 @@ function foSubmit(){if(!drawn){alert("Please sign in the box");return false}docu
         try:
             import fieldops_security as _sec
             if _sec.token_block_reason(row):
-                conn.close(); return (_sec.LINK_GONE, 410)
+                job = conn.execute("SELECT * FROM jobs WHERE id=?", (row["job_id"],)).fetchone() if row else None
+                try:
+                    import fieldops_orgs as _orgs
+                    gone = _sec.link_gone_html(_orgs.branding_for_row(job or row))
+                except Exception:
+                    gone = _sec.LINK_GONE
+                conn.close(); return (gone, 410)
         except Exception:
             pass
         if row['status'] == 'accepted':

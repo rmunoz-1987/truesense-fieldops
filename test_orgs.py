@@ -450,6 +450,50 @@ class OrgTests(unittest.TestCase):
         self.assertIn('TRUE SENSE', (a1['body'] or '').upper())
         self.c.get('/logout')
 
+    def test_drafts_use_job_org_branding(self):
+        import datetime
+        self.seed_jobs()
+        login(self.c)
+        tomorrow = (fo.today_local() + datetime.timedelta(days=1)).isoformat()
+        conn = fo.get_db()
+        conn.execute("UPDATE jobs SET phone=?, scheduled_date=? WHERE id=?",
+                     ('713-555-1000', tomorrow, 'TS-2026-9001'))
+        conn.execute("UPDATE jobs SET phone=?, scheduled_date=? WHERE id=?",
+                     ('832-555-2000', tomorrow, 'DC-2026-9001'))
+        conn.commit()
+        fo.REMIND_LAST[0] = 0
+        fo.make_reminders(conn)
+        ts = conn.execute("SELECT body FROM msg_drafts WHERE job_id=? AND kind='reminder'",
+                          ('TS-2026-9001',)).fetchone()
+        dc = conn.execute("SELECT body FROM msg_drafts WHERE job_id=? AND kind='reminder'",
+                          ('DC-2026-9001',)).fetchone()
+        conn.close()
+        self.assertIsNotNone(ts)
+        self.assertIsNotNone(dc)
+        self.assertIn('True Sense Security', ts['body'])
+        self.assertIn('713-364-8409', ts['body'])
+        self.assertNotIn('Datacom', ts['body'])
+        self.assertIn('Datacom Security Solutions', dc['body'])
+        self.assertIn('832-851-3004', dc['body'])
+        self.assertNotIn('True Sense Security', dc['body'])
+        self.assertNotIn('B31163401', dc['body'])
+        self.switch(2)
+        r = self.c.post('/api/jobs/DC-2026-9001/onmyway')
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        conn = fo.get_db()
+        way = conn.execute("SELECT body FROM msg_drafts WHERE job_id=? AND kind='onmyway' ORDER BY id DESC",
+                           ('DC-2026-9001',)).fetchone()
+        conn.close()
+        self.assertIsNotNone(way)
+        self.assertIn('Datacom Security Solutions', way['body'])
+        self.assertNotIn('True Sense Security', way['body'])
+        gone = __import__('fieldops_security', fromlist=['link_gone_html']).link_gone_html(
+            orgs.branding(orgs.ORG_DATACOM))
+        self.assertIn('Datacom Security Solutions', gone)
+        self.assertIn('832-851-3004', gone)
+        self.assertNotIn('True Sense Security', gone)
+        self.c.get('/logout')
+
 
 if __name__ == '__main__':
     unittest.main()
