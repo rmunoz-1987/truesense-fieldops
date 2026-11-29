@@ -242,9 +242,11 @@ def init_schema(conn):
         won_at TEXT,
         lost_at TEXT
     )''')
+    if 'org_id' in _cols(conn, 'companies'):
+        conn.execute('DROP INDEX IF EXISTS ix_companies_name_key')
+    else:
+        conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS ix_companies_name_key ON companies(name_key)')
     for ix in (
-        'CREATE UNIQUE INDEX IF NOT EXISTS ix_companies_name_key ON companies(name_key)',  # dropped after orgs migrate
-
         'CREATE INDEX IF NOT EXISTS ix_contacts_company ON contacts(company_id)',
         'CREATE INDEX IF NOT EXISTS ix_sites_company ON sites(company_id)',
         'CREATE UNIQUE INDEX IF NOT EXISTS ix_sites_addr ON sites(company_id, address_key)',
@@ -359,10 +361,18 @@ def upsert_company(conn, name, phone='', email='', billing_address='', notes='',
         except Exception:
             oid = 1
         vals.append(oid)
-    cur = conn.execute(
-        'INSERT INTO companies (%s) VALUES (%s)' % (cols, ','.join('?'*len(vals))),
-        vals)
-    return conn.execute('SELECT * FROM companies WHERE id=?', (cur.lastrowid,)).fetchone()
+    try:
+        cur = conn.execute(
+            'INSERT INTO companies (%s) VALUES (%s)' % (cols, ','.join('?'*len(vals))),
+            vals)
+        return conn.execute('SELECT * FROM companies WHERE id=?', (cur.lastrowid,)).fetchone()
+    except sqlite3.IntegrityError:
+        # Global name_key unique may still exist if a later org migrate has not run,
+        # or platform init recreated it. Reuse the existing row instead of crashing startup.
+        row = get_company_by_key(conn, key)
+        if row:
+            return row
+        return conn.execute('SELECT * FROM companies WHERE name_key=?', (key,)).fetchone()
 
 
 def upsert_site(conn, company_id, address='', name='', phone='', when=None):

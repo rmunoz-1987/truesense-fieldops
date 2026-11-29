@@ -249,6 +249,24 @@ class OrgTests(unittest.TestCase):
         self.switch(1)
         self.c.get('/logout')
 
+
+    def test_migrate_existing_allows_same_name_in_two_orgs(self):
+        """Startup migrate must not crash when both orgs have the same customer name."""
+        conn = fo.get_db()
+        try:
+            conn.execute("INSERT INTO companies (name,name_key,archived,created_at,updated_at,org_id) VALUES ('Shared Name Co','shared name co',0,'t','t',1)")
+            conn.execute("INSERT INTO companies (name,name_key,archived,created_at,updated_at,org_id) VALUES ('Shared Name Co','shared name co',0,'t','t',2)")
+            conn.execute("INSERT INTO clients (name,address,phone,created_at,org_id) VALUES ('Shared Name Co','9 Both St','832-555-0002','t',2)")
+            conn.commit()
+            plat.init_schema(conn)
+            plat.migrate_existing(conn)
+            rows = list(conn.execute("SELECT org_id FROM companies WHERE name_key='shared name co' ORDER BY org_id"))
+            self.assertEqual([int(r['org_id']) for r in rows], [1, 2])
+            idx = {r[1] for r in conn.execute("PRAGMA index_list(companies)")}
+            self.assertNotIn('ix_companies_name_key', idx)
+        finally:
+            conn.close()
+
     def test_leads_leakage(self):
         self.seed_leads()
         conn = fo.get_db()
