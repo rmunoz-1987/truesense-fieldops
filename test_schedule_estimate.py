@@ -76,6 +76,10 @@ class ScheduleEstimateTests(unittest.TestCase):
         self.assertIn('id="sked-from-est"', html)
         self.assertIn('/api/schedule/estimates', html)
         self.assertIn('/api/schedule/from-estimate', html)
+        self.assertIn('Schedule 0', html)
+        self.assertIn('Add all to unscheduled tray', html)
+        self.assertIn('type="checkbox"', html)
+        self.assertIn('sked-est-tray-all', html)
         self.c.get('/logout')
         self.login('Woody Rodriguez', 'TestPass1234')
         r = self.c.get('/schedule', follow_redirects=False)
@@ -83,6 +87,8 @@ class ScheduleEstimateTests(unittest.TestCase):
         r = self.c.get('/api/schedule/estimates')
         self.assertEqual(r.status_code, 403)
         r = self.c.post('/api/schedule/from-estimate', json={'quote_id': 1})
+        self.assertEqual(r.status_code, 403)
+        r = self.c.post('/api/schedule/from-estimate', json={'items': [{'quote_id': 1, 'tray_only': True}]})
         self.assertEqual(r.status_code, 403)
 
     def test_qbo_accepted_without_job_is_listed_and_fills_job(self):
@@ -217,6 +223,157 @@ class ScheduleEstimateTests(unittest.TestCase):
         # API approve is idempotent
         r = self.c.post('/api/quotes/%d/approve' % q['id'])
         self.assertEqual(r.status_code, 200)
+
+    def test_schedule_several_estimates_at_once(self):
+        self.login()
+        a = self._make_quote('Alpha Co', doc='3101', qbo_status='Accepted', total=225,
+                             address='100 Main St, Houston, TX', item='Cabling')
+        b = self._make_quote('Bravo Co', doc='3102', qbo_status='Accepted', total=300,
+                             address='200 West St, Houston, TX', phone='713-555-0200',
+                             item='Cameras', description='Install four cameras', qty=4, sell=56.25)
+        c = self._make_quote('Charlie Co', doc='3103', qbo_status='Accepted', total=150,
+                             address='300 East St, Houston, TX', phone='713-555-0300',
+                             item='Access', description='Add door access', qty=1, sell=75)
+        day1 = '2026-12-01'
+        day2 = '2026-12-02'
+        r = self.c.post('/api/schedule/from-estimate', json={
+            'items': [
+                {'quote_id': a['id'], 'day': day1, 'start': '08:00', 'duration': '4',
+                 'sub': 'Woody Rodriguez', 'notify': True},
+                {'quote_id': b['id'], 'day': day2, 'start': '09:00', 'end': '13:00', 'sub': 'Woody Rodriguez'},
+                {'quote_id': c['id'], 'tray_only': True},
+            ]
+        })
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        body = r.get_json()
+        self.assertTrue(body['ok'])
+        self.assertEqual(body['created_count'], 3)
+        self.assertEqual(body['failed_count'], 0)
+        self.assertEqual(len(body['created']), 3)
+        by_qid = {row['quote_id']: row for row in body['created']}
+        self.assertTrue(by_qid[a['id']]['job_id'].startswith('TS-'))
+        self.assertTrue(by_qid[a['id']]['scheduled'])
+        self.assertEqual(by_qid[a['id']]['day'], day1)
+        self.assertEqual(by_qid[a['id']]['tech'], 'Woody Rodriguez')
+        self.assertTrue(by_qid[b['id']]['scheduled'])
+        self.assertEqual(by_qid[b['id']]['day'], day2)
+        self.assertFalse(by_qid[c['id']]['scheduled'])
+        self.assertFalse(by_qid[c['id']]['day'])
+
+        conn = fo.get_db()
+        ja = conn.execute('SELECT * FROM jobs WHERE id=?', (by_qid[a['id']]['job_id'],)).fetchone()
+        jb = conn.execute('SELECT * FROM jobs WHERE id=?', (by_qid[b['id']]['job_id'],)).fetchone()
+        jc = conn.execute('SELECT * FROM jobs WHERE id=?', (by_qid[c['id']]['job_id'],)).fetchone()
+        self.assertEqual(ja['customer'], 'Alpha Co')
+        self.assertIn('100 Main St', ja['address'] or '')
+        self.assertIn('Cabling', ja['scope'] or '')
+        self.assertNotIn('$', ja['scope'] or '')
+        self.assertIn('3101', ja['private_notes'] or '')
+        self.assertIn('/quotes/%d' % a['id'], ja['private_notes'] or '')
+        slot = conn.execute('SELECT * FROM job_slots WHERE job_id=?', (ja['id'],)).fetchone()
+        self.assertIsNotNone(slot)
+        self.assertEqual(slot['start_time'], '08:00')
+        self.assertEqual(slot['end_time'], '12:00')
+        self.assertEqual(slot['sub'], 'Woody Rodriguez')
+        self.assertEqual(jb['customer'], 'Bravo Co')
+        self.assertIn('200 West St', jb['address'] or '')
+        self.assertIn('Cameras', jb['scope'] or '')
+        self.assertIn('Install four cameras', jb['scope'] or '')
+        self.assertNotIn('$', jb['scope'] or '')
+        slotb = conn.execute('SELECT * FROM job_slots WHERE job_id=?', (jb['id'],)).fetchone()
+        self.assertEqual(slotb['start_time'], '09:00')
+        self.assertEqual(slotb['end_time'], '13:00')
+        self.assertEqual(slotb['sub'], 'Woody Rodriguez')
+        self.assertEqual(jb['tech'], 'Woody Rodriguez')
+        self.assertEqual(jc['customer'], 'Charlie Co')
+        self.assertIn('300 East St', jc['address'] or '')
+        self.assertIn('Access', jc['scope'] or '')
+        self.assertFalse(jc['scheduled_date'])
+        self.assertIsNone(conn.execute('SELECT id FROM job_slots WHERE job_id=?', (jc['id'],)).fetchone())
+        for jid in (ja['id'], jb['id'], jc['id']):
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM msg_drafts WHERE job_id=?', (jid,)).fetchone()[0], 0)
+        waiting = [e['number'] for e in quote.list_schedulable_estimates(conn)]
+        self.assertNotIn('3101', waiting)
+        self.assertNotIn('3102', waiting)
+        self.assertNotIn('3103', waiting)
+        conn.close()
+
+        # Reuse the linked jobs if posted again
+        r = self.c.post('/api/schedule/from-estimate', json={
+            'items': [{'quote_id': a['id'], 'tray_only': True}, {'quote_id': c['id'], 'tray_only': True}]
+        })
+        self.assertEqual(r.status_code, 200)
+        reused = {row['quote_id']: row['job_id'] for row in r.get_json()['created']}
+        self.assertEqual(reused[a['id']], ja['id'])
+        self.assertEqual(reused[c['id']], jc['id'])
+
+        # Add-all to the tray for two fresh estimates
+        d1 = self._make_quote('Delta Co', doc='3104', qbo_status='Accepted', total=80)
+        d2 = self._make_quote('Echo Co', doc='3105', qbo_status='Accepted', total=90)
+        r = self.c.post('/api/schedule/from-estimate', json={
+            'items': [{'quote_id': d1['id'], 'day': day1}, {'quote_id': d2['id'], 'day': day2}],
+            'tray_only': True,
+        })
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual(r.get_json()['created_count'], 2)
+        conn = fo.get_db()
+        for qid in (d1['id'], d2['id']):
+            job_id = conn.execute('SELECT job_id FROM quotes WHERE id=?', (qid,)).fetchone()[0]
+            job = conn.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
+            self.assertFalse(job['scheduled_date'])
+            self.assertIsNone(conn.execute('SELECT id FROM job_slots WHERE job_id=?', (job_id,)).fetchone())
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM msg_drafts WHERE job_id=?', (job_id,)).fetchone()[0], 0)
+        conn.close()
+
+    def test_partial_failure_keeps_the_jobs_that_worked(self):
+        self.login()
+        ok1 = self._make_quote('Keep Me Co', doc='3201', qbo_status='Accepted', total=225)
+        bad = self._make_quote('Not Yet Co 2', doc='3202', status='sent', qbo_status='Pending', total=80)
+        ok2 = self._make_quote('Keep Me Too Co', doc='3203', qbo_status='Accepted', total=150)
+        r = self.c.post('/api/schedule/from-estimate', json={
+            'items': [
+                {'quote_id': ok1['id'], 'tray_only': True},
+                {'quote_id': bad['id'], 'tray_only': True},
+                {'quote_id': ok2['id'], 'tray_only': True},
+                {'quote_id': 999999, 'tray_only': True},
+            ]
+        })
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        body = r.get_json()
+        self.assertTrue(body['ok'])
+        self.assertEqual(body['created_count'], 2)
+        self.assertEqual(body['failed_count'], 2)
+        created_qids = {row['quote_id'] for row in body['created']}
+        self.assertEqual(created_qids, {ok1['id'], ok2['id']})
+        failed = {row['quote_id']: row for row in body['failed']}
+        self.assertIn(bad['id'], failed)
+        self.assertIn('not approved', failed[bad['id']]['error'].lower())
+        self.assertEqual(failed[bad['id']]['number'], '3202')
+        self.assertIn(999999, failed)
+        self.assertEqual(failed[999999]['error'], 'Not found')
+        self.assertNotIn('number', failed[999999])
+        conn = fo.get_db()
+        j1 = conn.execute('SELECT job_id FROM quotes WHERE id=?', (ok1['id'],)).fetchone()[0]
+        j2 = conn.execute('SELECT job_id FROM quotes WHERE id=?', (ok2['id'],)).fetchone()[0]
+        self.assertTrue(j1)
+        self.assertTrue(j2)
+        self.assertNotEqual(j1, j2)
+        self.assertFalse(conn.execute('SELECT job_id FROM quotes WHERE id=?', (bad['id'],)).fetchone()[0])
+        self.assertIsNone(conn.execute('SELECT id FROM jobs WHERE title=?', ('Estimate 3202',)).fetchone())
+        for jid in (j1, j2):
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM msg_drafts WHERE job_id=?', (jid,)).fetchone()[0], 0)
+        conn.close()
+        r = self.c.get('/api/schedule/estimates')
+        nums = [e['number'] for e in r.get_json()['estimates']]
+        self.assertNotIn('3201', nums)
+        self.assertNotIn('3202', nums)  # still unapproved, so not in the picker
+        self.assertNotIn('3203', nums)
+        conn = fo.get_db()
+        bad_row = conn.execute('SELECT status, job_id, qbo_txn_status FROM quotes WHERE id=?', (bad['id'],)).fetchone()
+        self.assertEqual(bad_row['status'], 'sent')
+        self.assertEqual((bad_row['qbo_txn_status'] or '').lower(), 'pending')
+        self.assertFalse(bad_row['job_id'])
+        conn.close()
 
     def test_unapproved_estimate_cannot_become_a_job(self):
         self.login()

@@ -2416,71 +2416,191 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
         conn.close()
         return fo.jsonify({'ok': True, 'id': qid, 'status': 'accepted', 'scheduled': False})
 
-    @app.route('/api/schedule/from-estimate', methods=['POST'])
-    def api_job_from_estimate():
-        gate = _office_api()
-        if gate:
-            return gate
-        d = request.get_json(silent=True) or request.form or {}
+    def _parse_qid(v):
         try:
-            qid = int(d.get('quote_id') or d.get('id') or 0)
+            return int(v)
         except (TypeError, ValueError):
-            qid = 0
-        if not qid:
-            return fo.jsonify({'error': 'Pick an estimate'}), 400
-        tray_only = bool(d.get('tray_only') or d.get('unscheduled'))
+            return 0
+
+    def _item_times(d, tray_all=False):
+        tray = bool(d.get('tray_only') or d.get('unscheduled') or tray_all)
         day = (d.get('day') or d.get('date') or d.get('scheduled_date') or '').strip() or None
         start = (d.get('start') or '').strip() or '08:00'
         end = (d.get('end') or '').strip() or None
         if not end:
             end = _end_from_duration(start, d.get('duration') or d.get('duration_hours')) or '16:00'
         sub = (d.get('sub') or d.get('tech') or '').strip()
-        if tray_only:
+        if tray:
             day, sub = None, ''
-        conn = fo.get_db()
+        return tray, day, start, end, sub
+
+    def _customer_of(conn, row):
+        if not row:
+            return ''
+        try:
+            if row['company_id']:
+                co = conn.execute('SELECT name FROM companies WHERE id=?', (row['company_id'],)).fetchone()
+                if co and co['name']:
+                    return co['name']
+        except Exception:
+            pass
+        try:
+            return row['title'] or ''
+        except Exception:
+            return ''
+
+    def _batch_items(d):
+        if not isinstance(d, dict):
+            return None
+        if d.get('items') is None and d.get('estimates') is None and d.get('quote_ids') is None:
+            return None
+        raw = d.get('items')
+        if raw is None:
+            raw = d.get('estimates')
+        if raw is None:
+            raw = [{'quote_id': q} for q in (d.get('quote_ids') or [])]
+        if not isinstance(raw, list):
+            return []
+        out, seen = [], set()
+        for it in raw:
+            item = dict(it) if isinstance(it, dict) else {'quote_id': it}
+            qid = _parse_qid(item.get('quote_id') or item.get('id') or 0)
+            if qid and qid in seen:
+                continue
+            if qid:
+                seen.add(qid)
+            item['quote_id'] = qid
+            out.append(item)
+        return out
+
+    def _schedule_one(conn, d, tray_all=False):
+        """Create or reuse one job from an approved estimate. Does not commit or notify."""
+        qid = _parse_qid(d.get('quote_id') or d.get('id') or 0)
+        if not qid:
+            return None, {'ok': False, 'quote_id': 0, 'error': 'Pick an estimate'}, 400
+        tray, day, start, end, sub = _item_times(d, tray_all)
         row = _office_quote(conn, qid)
         if not row:
-            conn.close()
-            return fo.jsonify({'error': 'Not found'}), 404
+            # Do not include a number or customer — the quote may belong to another company.
+            return None, {'ok': False, 'quote_id': qid, 'error': 'Not found'}, 404
         if not is_approved_estimate(row):
-            conn.close()
-            return fo.jsonify({'error': 'This estimate is not approved yet. Mark it as Approved first.'}), 400
+            fail = {'ok': False, 'quote_id': qid,
+                    'error': 'This estimate is not approved yet. Mark it as Approved first.',
+                    'number': quote_number(row), 'customer': _customer_of(conn, row)}
+            return None, fail, 400
         if sub:
             try:
                 import fieldops_orgs as _orgs
                 if not _orgs.user_can_org(conn, sub, _orgs.current_org_id()):
-                    conn.close()
-                    return fo.jsonify({'error': 'That person is not on this company'}), 400
+                    fail = {'ok': False, 'quote_id': qid, 'error': 'That person is not on this company',
+                            'number': quote_number(row), 'customer': _customer_of(conn, row)}
+                    return None, fail, 400
             except Exception:
                 pass
         job, err = job_from_approved_estimate(
             conn, row, fo=fo, tech=sub, scheduled_date=day, created_by=fo.me())
         if err or not job:
-            conn.close()
-            return fo.jsonify({'error': err or 'Could not create the job'}), 400
+            fail = {'ok': False, 'quote_id': qid, 'error': err or 'Could not create the job',
+                    'number': quote_number(row), 'customer': _customer_of(conn, row)}
+            return None, fail, 400
         placed = False
-        if day and not tray_only:
+        warning = None
+        if day and not tray:
             try:
                 import fieldops_ops as _ops
                 slot, serr = _ops.place_job(conn, job['id'], day, sub, start, end)
                 if serr:
-                    conn.commit()
-                    conn.close()
-                    return fo.jsonify({'ok': True, 'job_id': job['id'], 'scheduled': False,
-                                       'warning': serr, 'redirect': '/schedule?from_quote=%d' % qid}), 200
-                placed = True
+                    warning = serr
+                else:
+                    placed = True
             except Exception:
                 fo.app.logger.exception('place from estimate failed')
-        conn.commit()
         job = conn.execute('SELECT * FROM jobs WHERE id=?', (job['id'],)).fetchone()
-        conn.close()
-        # Never push or send a notice. Assigning a sub only places the job.
-        return fo.jsonify({
+        result = {
             'ok': True,
             'job_id': job['id'],
             'quote_id': qid,
+            'number': quote_number(row),
+            'customer': job['customer'] or '',
             'scheduled': bool(placed or job['scheduled_date']),
             'day': job['scheduled_date'] or None,
             'tech': job['tech'] or '',
             'redirect': ('/schedule' if placed else '/schedule?from_quote=%d' % qid),
-        })
+        }
+        if warning:
+            result['warning'] = warning
+            result['scheduled'] = False
+            result['redirect'] = '/schedule?from_quote=%d' % qid
+        return result, None, 200
+
+    @app.route('/api/schedule/from-estimate', methods=['POST'])
+    def api_job_from_estimate():
+        gate = _office_api()
+        if gate:
+            return gate
+        d = request.get_json(silent=True) or request.form or {}
+        if hasattr(d, 'to_dict'):
+            d = d.to_dict(flat=True)
+        tray_all = bool(d.get('tray_only') or d.get('unscheduled'))
+        items = _batch_items(d)
+        if items is not None:
+            if not items:
+                return fo.jsonify({'error': 'Pick an estimate', 'ok': False,
+                                   'created': [], 'failed': [], 'created_count': 0, 'failed_count': 0}), 400
+            created, failed = [], []
+            conn = fo.get_db()
+            try:
+                for item in items:
+                    try:
+                        result, fail, status = _schedule_one(conn, item, tray_all)
+                        if fail:
+                            try:
+                                conn.rollback()
+                            except Exception:
+                                pass
+                            failed.append(fail)
+                        else:
+                            conn.commit()
+                            created.append(result)
+                    except Exception:
+                        fo.app.logger.exception('from-estimate item failed')
+                        try:
+                            conn.rollback()
+                        except Exception:
+                            pass
+                        failed.append({'ok': False,
+                                       'quote_id': _parse_qid(item.get('quote_id') or item.get('id') or 0),
+                                       'error': 'Could not create the job'})
+            finally:
+                conn.close()
+            body = {
+                'ok': bool(created),
+                'created': created,
+                'failed': failed,
+                'created_count': len(created),
+                'failed_count': len(failed),
+                'jobs': created + failed,
+                'redirect': '/schedule',
+            }
+            # Nothing is sent. Partial success keeps the jobs that worked.
+            return fo.jsonify(body), (200 if created else 400)
+
+        try:
+            qid = int(d.get('quote_id') or d.get('id') or 0)
+        except (TypeError, ValueError):
+            qid = 0
+        if not qid:
+            return fo.jsonify({'error': 'Pick an estimate'}), 400
+        conn = fo.get_db()
+        result, fail, status = _schedule_one(conn, d, tray_all)
+        if fail:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            conn.close()
+            return fo.jsonify({'error': fail['error']}), status
+        conn.commit()
+        conn.close()
+        # Never push or send a notice. Assigning a sub only places the job.
+        return fo.jsonify(result)

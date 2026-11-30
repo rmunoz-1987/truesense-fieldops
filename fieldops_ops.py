@@ -1269,12 +1269,28 @@ SCHED_CSS = '''
 .sked-block .handle{position:absolute;left:0;right:0;bottom:0;height:10px;cursor:ns-resize}
 .sked-bar{position:sticky;bottom:8px;background:#3d4a16;color:#fff;padding:10px 14px;border-radius:12px;margin-top:12px;z-index:5}
 .sked-pop{position:fixed;inset:auto 12px 12px 12px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.15);z-index:20;max-width:420px;margin:auto}
-.sked-est-list{max-height:min(360px,50vh);overflow:auto;margin:8px 0}
-.sked-est-item{display:block;width:100%;text-align:left;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 8px;background:#fff;cursor:pointer}
-.sked-est-item:hover,.sked-est-item:focus{border-color:var(--accent,#008080)}
+.sked-pop.sked-pop-est{inset:12px;top:auto;max-width:560px;max-height:calc(100vh - 24px);overflow:auto;display:flex;flex-direction:column;-webkit-overflow-scrolling:touch}
+.sked-est-list{max-height:min(360px,50vh);overflow:auto;margin:8px 0;flex:1 1 auto;min-height:8rem}
+.sked-pop-est .sked-est-list{max-height:none}
+.sked-est-item{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 8px;background:#fff;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.sked-est-item:hover,.sked-est-item:focus,.sked-est-item:focus-within{border-color:var(--accent,#008080)}
+.sked-est-item.on{border-color:#3d4a16;background:#f4f6ec}
+.sked-est-item input[type=checkbox]{width:22px;height:22px;min-width:22px;margin:4px 0 0;accent-color:#3d4a16;flex-shrink:0}
 .sked-est-item b{display:block}
 .sked-est-form label{display:block;margin:8px 0 4px;font-weight:600}
 .sked-est-form input,.sked-est-form select{width:100%;min-height:44px}
+.sked-est-actions{position:sticky;bottom:0;background:#fff;padding:10px 0 0;margin-top:8px;display:flex;flex-direction:column;gap:8px;z-index:1}
+.sked-est-actions .plat-btn{width:100%;min-height:44px}
+.sked-est-row{border:1px solid var(--line);border-radius:12px;padding:12px;margin:0 0 10px;background:#fafaf6}
+.sked-est-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;margin-top:8px}
+.sked-est-fields label{margin:0;font-weight:600;font-size:.85rem}
+.sked-est-fields .sked-est-sub{grid-column:1/-1}
+.sked-est-failed{margin:8px 0 14px;padding:0 0 0 1.15rem}
+.sked-est-failed li{margin:0 0 8px}
+@media (max-width:600px){
+  .sked-pop.sked-pop-est{inset:8px;max-width:none;max-height:calc(100vh - 16px);padding:12px}
+  .sked-est-fields{grid-template-columns:1fr}
+}
 
 .cost-table{width:100%;border-collapse:collapse;font-size:.95rem}
 .cost-table th,.cost-table td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
@@ -1419,7 +1435,7 @@ SCHED_JS = r'''
   function openBook(day, sub, start){
     if(sel){place(day,sub,start);return}
     if(!data.tray.length){location.href='/new-job?date='+encodeURIComponent(day)+'&tech='+encodeURIComponent(sub||'');return}
-    pop.classList.remove('hidden');
+    pop.classList.remove('hidden','sked-pop-est');
     pop.innerHTML='<b>Book into '+(day)+(sub?(' · '+h(sub)):'')+'</b><p class="muted">Pick an unscheduled job, or start a new one.</p>'+
       data.tray.map(j=>'<button class="plat-btn plat-btn-ghost" style="display:block;width:100%;margin:0 0 6px;text-align:left" data-job="'+h(j.id)+'">'+h(j.customer||j.title||j.id)+' · '+h(j.id)+'</button>').join('')+
       '<a class="plat-btn plat-btn-gold" href="/new-job?date='+encodeURIComponent(day)+'&tech='+encodeURIComponent(sub||'')+'">New job</a> '+
@@ -1462,6 +1478,8 @@ SCHED_JS = r'''
     return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
   }
   let estCache=null;
+  let estSelected=new Set();
+  function closeEstPop(){pop.classList.add('hidden');pop.classList.remove('sked-pop-est')}
   async function loadEstimates(q){
     const r=await fetch('/api/schedule/estimates'+(q?('?q='+encodeURIComponent(q)):''));
     const data=await r.json();
@@ -1469,79 +1487,150 @@ SCHED_JS = r'''
     estCache=data.estimates||[];
     return estCache;
   }
+  function selectedEstimates(){
+    const ids=Array.from(estSelected);
+    return ids.map(id=>(estCache||[]).find(e=>e.id===id)).filter(Boolean);
+  }
   function openFromEstimate(preselect){
     const pop=document.getElementById('sked-pop');
+    if(preselect){const id=parseInt(preselect,10); if(id) estSelected.add(id)}
     pop.classList.remove('hidden');
-    pop.innerHTML='<b>From estimate</b><p class="muted">Approved estimates in this company that do not have a job yet. Search by customer, estimate number, or date. Nothing is sent to the client or the sub.</p>'+
+    pop.classList.add('sked-pop-est');
+    pop.innerHTML='<b>From estimate</b><p class="muted">Select one or more approved estimates in this company that do not have a job yet. Search by customer, estimate number, or date. Nothing is sent to the client or the sub.</p>'+
       '<label>Search</label><input id="sked-est-q" placeholder="Customer or estimate number" autocomplete="off">'+
       '<div class="sked-est-list" id="sked-est-list"><div class="muted">Loading…</div></div>'+
-      '<button class="plat-btn plat-btn-ghost" type="button" id="sked-est-cancel">Cancel</button>';
-    pop.querySelector('#sked-est-cancel').addEventListener('click',()=>pop.classList.add('hidden'));
+      '<div class="sked-est-actions">'+
+      '<button class="plat-btn plat-btn-gold" type="button" id="sked-est-go" disabled>Schedule 0</button>'+
+      '<button class="plat-btn plat-btn-ghost" type="button" id="sked-est-cancel">Cancel</button>'+
+      '</div>';
+    pop.querySelector('#sked-est-cancel').addEventListener('click',closeEstPop);
     const box=pop.querySelector('#sked-est-q');
     const list=pop.querySelector('#sked-est-list');
+    const go=pop.querySelector('#sked-est-go');
+    function updateCount(){
+      const n=estSelected.size;
+      go.disabled=!n;
+      go.textContent='Schedule '+n;
+    }
     function paint(rows){
-      if(!rows.length){list.innerHTML='<div class="muted">No approved estimates are waiting for a job.</div>';return}
-      list.innerHTML=rows.map(e=>'<button type="button" class="sked-est-item" data-id="'+e.id+'"><b>'+h(e.number)+' · '+h(e.customer||e.title)+'</b>'+
-        '<div class="muted">'+h(e.label||'Approved')+(e.date?(' · '+h(e.date)):'')+' · '+money(e.total)+'</div></button>').join('');
-      list.querySelectorAll('[data-id]').forEach(b=>b.addEventListener('click',()=>pickEstimate(parseInt(b.dataset.id,10), rows)));
+      if(!rows.length){list.innerHTML='<div class="muted">No approved estimates are waiting for a job.</div>';updateCount();return}
+      list.innerHTML=rows.map(e=>{
+        const on=estSelected.has(e.id);
+        return '<label class="sked-est-item'+(on?' on':'')+'" data-id="'+e.id+'">'+
+          '<input type="checkbox" '+(on?'checked ':'')+'aria-label="Select '+h(e.number)+'">'+
+          '<span><b>'+h(e.number)+' · '+h(e.customer||e.title)+'</b>'+
+          '<div class="muted">'+h(e.label||'Approved')+(e.date?(' · '+h(e.date)):'')+' · '+money(e.total)+'</div></span></label>';
+      }).join('');
+      list.querySelectorAll('.sked-est-item').forEach(lab=>{
+        const cb=lab.querySelector('input[type=checkbox]');
+        const id=parseInt(lab.dataset.id,10);
+        cb.addEventListener('change',()=>{
+          if(cb.checked) estSelected.add(id); else estSelected.delete(id);
+          lab.classList.toggle('on', cb.checked);
+          updateCount();
+        });
+      });
+      updateCount();
     }
     function filter(){
       const q=(box.value||'').trim().toLowerCase();
       const rows=estCache||[];
       paint(!q?rows:rows.filter(e=>(e.number+' '+e.customer+' '+e.title+' '+(e.date||'')).toLowerCase().indexOf(q)>=0));
     }
+    go.addEventListener('click',()=>{
+      const chosen=selectedEstimates();
+      if(!chosen.length){alert('Select at least one estimate.');return}
+      pickEstimates(chosen);
+    });
     loadEstimates().then(rows=>{
       paint(rows);
-      if(preselect){pickEstimate(preselect, rows)}
     }).catch(err=>{list.innerHTML='<div class="muted">'+h(err.message||'Could not load estimates')+'</div>'});
     box.addEventListener('input',filter);
   }
-  function pickEstimate(id, rows){
-    const e=(rows||estCache||[]).find(x=>x.id===id);
-    if(!e){return}
+  function pickEstimates(chosen){
+    if(!chosen||!chosen.length) return;
     const pop=document.getElementById('sked-pop');
-    const today=(SKED.start||'').slice(0,10);
     const subs=[''].concat(SKED.subs||SKED.techs||[]);
+    const subOpts=subs.map(n=>'<option value="'+h(n)+'">'+(n||'Pick a sub')+'</option>').join('');
+    const n=chosen.length;
+    const rowsHtml=chosen.map(e=>
+      '<div class="sked-est-row" data-id="'+e.id+'">'+
+        '<b>'+h(e.number)+' · '+h(e.customer||e.title)+'</b>'+
+        '<div class="muted">'+money(e.total)+(e.date?(' · '+h(e.date)):'')+'</div>'+
+        '<div class="sked-est-fields">'+
+          '<label>Date <input type="date" name="day" value=""></label>'+
+          '<label>Start <input type="time" name="start" value="08:00"></label>'+
+          '<label>End <input type="time" name="end" value="16:00"></label>'+
+          '<label>Duration (hours) <input name="duration" placeholder="e.g. 4 or 4:30" inputmode="decimal"></label>'+
+          '<label class="sked-est-sub">Sub <select name="sub">'+subOpts+'</select></label>'+
+        '</div></div>'
+    ).join('');
     pop.classList.remove('hidden');
-    pop.innerHTML='<b>Schedule '+h(e.number)+'</b><p>'+h(e.customer||e.title)+' · '+money(e.total)+(e.date?(' · '+h(e.date)):'')+'</p>'+
-      '<p class="muted">The job is filled in from the estimate. Pick a date and a sub, or add it to Unscheduled and drag it later. Assigning a sub just places the job. Nothing is sent.</p>'+
-      '<form class="sked-est-form" id="sked-est-form">'+
-      '<label>Date</label><input type="date" name="day" value="">'+
-      '<label>Start</label><input type="time" name="start" value="08:00">'+
-      '<label>End</label><input type="time" name="end" value="16:00">'+
-      '<label>Duration (hours)</label><input name="duration" placeholder="e.g. 4 or 4:30" inputmode="decimal">'+
-      '<label>Sub</label><select name="sub">'+subs.map(n=>'<option value="'+h(n)+'">'+(n||'Pick a sub')+'</option>').join('')+'</select>'+
-      '<div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">'+
-      '<button class="plat-btn plat-btn-gold" type="submit">Schedule</button>'+
-      '<button class="plat-btn plat-btn-ghost" type="button" id="sked-est-tray">Add to unscheduled</button>'+
+    pop.classList.add('sked-pop-est');
+    pop.innerHTML='<b>'+(n===1?('Schedule '+h(chosen[0].number)):'Schedule '+n+' estimates')+'</b>'+
+      '<p class="muted">Each job is filled in from its estimate. Pick a date and a sub for each, or add them all to Unscheduled and drag later. Assigning a sub just places the job. Nothing is sent.</p>'+
+      '<form class="sked-est-form" id="sked-est-form">'+rowsHtml+
+      '<div class="sked-est-actions">'+
+      '<button class="plat-btn plat-btn-gold" type="submit" id="sked-est-submit">Schedule '+n+'</button>'+
+      '<button class="plat-btn plat-btn-ghost" type="button" id="sked-est-tray-all">Add all to unscheduled tray</button>'+
+      '<button class="plat-btn plat-btn-ghost" type="button" id="sked-est-back">Back</button>'+
       '<button class="plat-btn plat-btn-ghost" type="button" id="sked-est-cancel">Cancel</button>'+
       '</div></form>';
-    pop.querySelector('#sked-est-cancel').addEventListener('click',()=>pop.classList.add('hidden'));
+    pop.querySelector('#sked-est-cancel').addEventListener('click',closeEstPop);
+    pop.querySelector('#sked-est-back').addEventListener('click',()=>openFromEstimate());
+    function collectItems(trayOnly){
+      return Array.from(pop.querySelectorAll('.sked-est-row')).map(row=>{
+        const day=(row.querySelector('[name=day]').value||'').trim();
+        const start=row.querySelector('[name=start]').value||'08:00';
+        let end=row.querySelector('[name=end]').value||'';
+        const dur=(row.querySelector('[name=duration]').value||'').trim();
+        if(dur) end=estEndFromDuration(start,dur);
+        if(!end) end='16:00';
+        const sub=(row.querySelector('[name=sub]').value||'').trim();
+        const item={quote_id:parseInt(row.dataset.id,10),day:day,start:start,end:end,sub:sub,notify:false};
+        if(trayOnly) item.tray_only=true;
+        return item;
+      });
+    }
     async function post(body){
       const r=await fetch('/api/schedule/from-estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-      const data=await r.json();
-      if(!r.ok){alert(data.error||'Could not create the job');return}
-      pop.classList.add('hidden');
+      const data=await r.json().catch(()=>({}));
+      const created=data.created||[];
+      const failed=data.failed||[];
+      const isBatch=Object.prototype.hasOwnProperty.call(data,'created')||Object.prototype.hasOwnProperty.call(data,'failed');
+      if(!isBatch){
+        if(!r.ok){alert(data.error||'Could not create the job');return}
+        closeEstPop();
+        location.href=data.redirect||'/schedule';
+        return;
+      }
+      if(!created.length){
+        alert(failed.map(f=>(f.number||('Estimate '+(f.quote_id||'')))+': '+(f.error||'Could not create the job')).join('\n')||data.error||'Could not create the jobs');
+        return;
+      }
+      if(failed.length){
+        pop.innerHTML='<b>Scheduled '+created.length+' of '+(created.length+failed.length)+'</b>'+
+          '<p>These jobs were created. The ones below could not be scheduled.</p>'+
+          '<ul class="sked-est-failed">'+failed.map(f=>'<li><b>'+h(f.number||('Estimate '+f.quote_id))+'</b>'+(f.customer?(' · '+h(f.customer)):'')+': '+h(f.error||'Could not create the job')+'</li>').join('')+'</ul>'+
+          '<p class="muted">Nothing was sent.</p>'+
+          '<div class="sked-est-actions"><a class="plat-btn plat-btn-gold" href="'+(data.redirect||'/schedule')+'">Back to schedule</a></div>';
+        return;
+      }
+      closeEstPop();
       location.href=data.redirect||'/schedule';
     }
-    pop.querySelector('#sked-est-tray').addEventListener('click',()=>post({quote_id:e.id,tray_only:true}));
+    pop.querySelector('#sked-est-tray-all').addEventListener('click',()=>post({items:collectItems(true),tray_only:true,notify:false}));
     pop.querySelector('#sked-est-form').addEventListener('submit',ev=>{
       ev.preventDefault();
-      const f=ev.target;
-      const day=(f.day.value||'').trim();
-      const start=f.start.value||'08:00';
-      let end=f.end.value||'';
-      const dur=(f.duration.value||'').trim();
-      if(dur) end=estEndFromDuration(start,dur);
-      if(!end) end='16:00';
-      const sub=(f.sub.value||'').trim();
-      if(!day){alert('Pick a date, or add it to unscheduled.');return}
-      post({quote_id:e.id,day:day,start:start,end:end,sub:sub,notify:false});
+      const items=collectItems(false);
+      if(items.some(it=>!it.day)){alert('Pick a date for each estimate, or add them all to unscheduled.');return}
+      post({items:items,notify:false});
     });
   }
   const fromBtn=document.getElementById('sked-from-est');
   if(fromBtn) fromBtn.addEventListener('click',()=>openFromEstimate());
   if(SKED.fromQuote) openFromEstimate(SKED.fromQuote);
+
   render();
 })();
 </script>

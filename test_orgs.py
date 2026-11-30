@@ -969,6 +969,28 @@ class OrgTests(unittest.TestCase):
         r = self.c.get('/quotes/%d' % ts_qid)
         self.assertEqual(r.status_code, 404)
 
+        # Batch: Datacom job is created, True Sense item fails, no leak of TS details.
+        r = self.c.post('/api/schedule/from-estimate', json={
+            'items': [
+                {'quote_id': dc_qid, 'tray_only': True},
+                {'quote_id': ts_qid, 'tray_only': True},
+            ]
+        })
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        batch = r.get_json()
+        self.assertEqual(batch['created_count'], 1)
+        self.assertEqual(batch['failed_count'], 1)
+        self.assertEqual(batch['created'][0]['quote_id'], dc_qid)
+        self.assertTrue(batch['created'][0]['job_id'].startswith('DC-'))
+        self.assertEqual(batch['failed'][0]['quote_id'], ts_qid)
+        self.assertEqual(batch['failed'][0]['error'], 'Not found')
+        self.assertNotIn('number', batch['failed'][0])
+        blob = json.dumps(batch)
+        self.assertNotIn('TS Approved Co', blob)
+        self.assertNotIn('True Sense only work', blob)
+        self.assertNotIn('1024', blob)
+        self.assertNotIn('264.40', blob)
+
         r = self.c.post('/api/schedule/from-estimate', json={'quote_id': dc_qid, 'tray_only': True})
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
         job_id = r.get_json()['job_id']
@@ -996,6 +1018,15 @@ class OrgTests(unittest.TestCase):
         self.assertNotIn('True Sense only work', blob)
         r = self.c.post('/api/schedule/from-estimate', json={'quote_id': ts_qid, 'tray_only': True})
         self.assertEqual(r.status_code, 404)
+        r = self.c.post('/api/schedule/from-estimate', json={'items': [{'quote_id': ts_qid, 'tray_only': True}]})
+        self.assertEqual(r.status_code, 400)
+        lucy_body = r.get_json()
+        self.assertEqual(lucy_body.get('created_count'), 0)
+        self.assertEqual(lucy_body.get('failed_count'), 1)
+        self.assertEqual(lucy_body['failed'][0]['error'], 'Not found')
+        blob = json.dumps(lucy_body)
+        self.assertNotIn('TS Approved Co', blob)
+        self.assertNotIn('1024', blob)
         self.c.get('/logout')
 
 
