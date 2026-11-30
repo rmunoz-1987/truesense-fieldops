@@ -137,6 +137,107 @@ def init_schema(conn):
             "WHERE IFNULL(scheduled_end,'')='' AND IFNULL(scheduled_date,'')!=''")
     except Exception:
         pass
+    conn.execute("""CREATE TABLE IF NOT EXISTS job_assignees (
+        job_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL,
+        PRIMARY KEY (job_id, name_key)
+    )""")
+    conn.execute('CREATE INDEX IF NOT EXISTS ix_job_assignees_name ON job_assignees(name_key)')
+    try:
+        conn.execute(
+            "INSERT OR IGNORE INTO job_assignees (job_id, name, name_key) "
+            "SELECT id, TRIM(tech), lower(trim(tech)) FROM jobs WHERE IFNULL(TRIM(tech),'')!=''")
+    except Exception:
+        pass
+
+
+def normalize_names(names):
+    """Unique, title-cased people from a list, a single name, or a comma list."""
+    if names is None or names is False:
+        return []
+    if isinstance(names, str):
+        names = [x.strip() for x in names.split(',') if x.strip()]
+    elif not isinstance(names, (list, tuple)):
+        names = [names]
+    out, seen = [], set()
+    for raw in names:
+        n = ' '.join(str(raw or '').split()).title()[:60]
+        k = ckey(n)
+        if k and k not in seen:
+            out.append(n)
+            seen.add(k)
+    return out
+
+
+def names_from_payload(d):
+    if not isinstance(d, dict):
+        return []
+    raw = d.get('techs')
+    if raw is None:
+        raw = d.get('subs')
+    if raw is None:
+        raw = d.get('assignees')
+    if raw is None:
+        raw = d.get('tech') if d.get('tech') not in (None, '') else d.get('sub')
+    return normalize_names(raw)
+
+
+def assignees_of(conn, job_id):
+    names, seen = [], set()
+    try:
+        for r in conn.execute(
+            'SELECT name FROM job_assignees WHERE job_id=? ORDER BY rowid', (job_id,)):
+            n = (r['name'] or '').strip()
+            k = ckey(n)
+            if n and k not in seen:
+                names.append(n)
+                seen.add(k)
+    except Exception:
+        pass
+    if names:
+        return names
+    row = conn.execute('SELECT tech FROM jobs WHERE id=?', (job_id,)).fetchone()
+    n = ' '.join(((row['tech'] if row else '') or '').split())
+    return [n] if n else []
+
+
+def set_assignees(conn, job_id, names):
+    people = normalize_names(names)
+    try:
+        conn.execute('DELETE FROM job_assignees WHERE job_id=?', (job_id,))
+        for n in people:
+            conn.execute(
+                'INSERT OR REPLACE INTO job_assignees (job_id, name, name_key) VALUES (?,?,?)',
+                (job_id, n, ckey(n)))
+    except Exception:
+        pass
+    first = people[0] if people else None
+    try:
+        conn.execute('UPDATE jobs SET tech=? WHERE id=?', (first, job_id))
+    except Exception:
+        pass
+    return people
+
+
+def assignees_for_jobs(conn, job_ids):
+    out = {}
+    ids = [j for j in (job_ids or []) if j]
+    if not ids:
+        return out
+    try:
+        q = ('SELECT job_id, name FROM job_assignees WHERE job_id IN (%s) ORDER BY rowid'
+             % ','.join('?' * len(ids)))
+        for r in conn.execute(q, ids):
+            n = (r['name'] or '').strip()
+            if not n:
+                continue
+            lst = out.setdefault(r['job_id'], [])
+            if ckey(n) not in {ckey(x) for x in lst}:
+                lst.append(n)
+    except Exception:
+        pass
+    return out
 
 
 def freeze_line(name, qty, sell):
@@ -172,10 +273,16 @@ def job_sale(conn, row):
 def sub_on_job(conn, job_id, sub_key):
     if not sub_key:
         return False
+    key = ckey(sub_key)
     row = conn.execute('SELECT tech FROM jobs WHERE id=?', (job_id,)).fetchone()
-    if row and ckey(row['tech']) == sub_key:
+    if row and ckey(row['tech']) == key:
         return True
-    n = conn.execute('SELECT 1 FROM job_slots WHERE job_id=? AND lower(trim(sub))=?', (job_id, sub_key)).fetchone()
+    try:
+        if conn.execute('SELECT 1 FROM job_assignees WHERE job_id=? AND name_key=?', (job_id, key)).fetchone():
+            return True
+    except Exception:
+        pass
+    n = conn.execute('SELECT 1 FROM job_slots WHERE job_id=? AND lower(trim(sub))=?', (job_id, key)).fetchone()
     return bool(n)
 
 
@@ -187,24 +294,28 @@ def slots_in_range(conn, start, end, sub=None):
         q += ' AND lower(trim(s.sub))=?'
         args.append(ckey(sub))
     rows = list(conn.execute(q + ' ORDER BY s.day, s.start_time, s.id', args))
-    have = {(r['job_id'], r['day']) for r in rows}
-    # Synthetic slots for jobs that have a date and sub but no slot rows yet.
+    have = {(r['job_id'], r['day'], ckey(r['sub'])) for r in rows}
+    # Synthetic slots for jobs that have a date and people but no slot rows yet.
     jq = "SELECT * FROM jobs WHERE org_id=? AND status!='completed' AND scheduled_date>=? AND scheduled_date<=? AND IFNULL(scheduled_date,'')!=''"
     jargs = [_oid(), start, end]
-    if sub:
-        jq += ' AND lower(trim(tech))=?'
-        jargs.append(ckey(sub))
     extra = []
     for j in conn.execute(jq, jargs):
-        if (j['id'], j['scheduled_date']) in have:
-            continue
-        if not j['tech']:
-            continue
-        extra.append({
-            'id': 0, 'job_id': j['id'], 'day': j['scheduled_date'],
-            'start_time': DEFAULT_START, 'end_time': DEFAULT_END, 'sub': j['tech'],
-            'synthetic': 1,
-        })
+        people = assignees_of(conn, j['id'])
+        if not people and j['tech']:
+            people = [j['tech']]
+        if sub:
+            people = [n for n in people if ckey(n) == ckey(sub)]
+        for person in people:
+            if not person:
+                continue
+            if (j['id'], j['scheduled_date'], ckey(person)) in have:
+                continue
+            extra.append({
+                'id': 0, 'job_id': j['id'], 'day': j['scheduled_date'],
+                'start_time': DEFAULT_START, 'end_time': DEFAULT_END, 'sub': person,
+                'synthetic': 1,
+            })
+            have.add((j['id'], j['scheduled_date'], ckey(person)))
     return list(rows) + extra
 
 
@@ -264,14 +375,34 @@ def delete_slot(conn, slot_id):
     return None
 
 
-def place_job(conn, job_id, day, sub, start=DEFAULT_START, end=DEFAULT_END, slot_id=None, replace_day=False):
+def place_job(conn, job_id, day, sub, start=DEFAULT_START, end=DEFAULT_END, slot_id=None, replace_day=False, subs=None):
     """Move one slot, or create a first slot from the unscheduled tray."""
+    people = normalize_names(subs) if subs else []
+    existing_people = assignees_of(conn, job_id)
+    if people and len(people) > 1:
+        rows, err = place_job_span(conn, job_id, day, day, start=start, end=end, subs=people, replace=True)
+        return (rows[-1] if rows else None), err
+    if not people and len(existing_people) > 1:
+        existing = list(conn.execute('SELECT * FROM job_slots WHERE job_id=? ORDER BY day, id', (job_id,)))
+        if existing:
+            from_day = existing[0]['day']
+            rows, err = shift_job_span(conn, job_id, from_day, day, sub=None)
+            return (rows[-1] if rows else None), err
+        rows, err = place_job_span(
+            conn, job_id, day, day, start=start, end=end, subs=existing_people, replace=True)
+        return (rows[-1] if rows else None), err
+    if people:
+        set_assignees(conn, job_id, people)
+        sub = people[0]
     if slot_id:
         return upsert_slot(conn, job_id, day, sub, start, end, slot_id)
     existing = list(conn.execute('SELECT * FROM job_slots WHERE job_id=?', (job_id,)))
     if len(existing) == 1 and not replace_day:
         return upsert_slot(conn, job_id, day, sub, start or existing[0]['start_time'], end or existing[0]['end_time'], existing[0]['id'])
-    return upsert_slot(conn, job_id, day, sub, start, end, None)
+    row, err = upsert_slot(conn, job_id, day, sub, start, end, None)
+    if not err and sub:
+        set_assignees(conn, job_id, assignees_of(conn, job_id) or [sub])
+    return row, err
 
 
 def week_sunday(d):
@@ -327,31 +458,36 @@ def days_in_span(start, end):
 
 
 def place_job_span(conn, job_id, start_day, end_day=None, sub='', start=DEFAULT_START, end=DEFAULT_END,
-                   days=None, all_week=False, replace=True):
-    """Create one slot per day in the range, same daily hours, same sub. Does not notify."""
+                   days=None, all_week=False, replace=True, subs=None):
+    """Create one slot per person per day in the range, same daily hours. Does not notify."""
     start_d, end_d, err = resolve_span(start_day, end_day, days, all_week)
     if err:
         return [], err
     err = span_time_error(start_d, end_d, start, end)
     if err:
         return [], err
-    sub = ' '.join((sub or '').split()).title()[:60]
-    if not sub:
+    people = normalize_names(subs if subs is not None else sub)
+    if not people:
+        people = assignees_of(conn, job_id)
+    if not people:
         return [], 'Pick a sub.'
     job = conn.execute('SELECT id FROM jobs WHERE id=?', (job_id,)).fetchone()
     if not job:
         return [], 'Job not found.'
+    set_assignees(conn, job_id, people)
     if replace:
         conn.execute('DELETE FROM job_slots WHERE job_id=?', (job_id,))
     created = []
     start_t = parse_hhmm(start, DEFAULT_START)
     end_t = parse_hhmm(end, DEFAULT_END)
     for d in days_in_span(start_d, end_d):
-        row, err = upsert_slot(conn, job_id, d.isoformat(), sub, start_t, end_t, None)
-        if err:
-            return created, err
-        created.append(row)
+        for person in people:
+            row, err = upsert_slot(conn, job_id, d.isoformat(), person, start_t, end_t, None)
+            if err:
+                return created, err
+            created.append(row)
     sync_job_from_slots(conn, job_id)
+    set_assignees(conn, job_id, people)
     return created, None
 
 
@@ -366,6 +502,9 @@ def shift_job_span(conn, job_id, from_day, to_day, sub=None):
         return None, 'Pick a valid day.'
     delta = (dest - src).days
     new_sub = ' '.join((sub or '').split()).title()[:60] if sub else None
+    existing_subs = {ckey(s['sub']) for s in slots if s['sub']}
+    if new_sub and (len(existing_subs) > 1 or len(assignees_of(conn, job_id)) > 1):
+        new_sub = None
     rows = []
     # Apply from the end when shifting later so days do not collide mid-update.
     ordered = list(slots) if delta <= 0 else list(reversed(slots))
@@ -382,8 +521,12 @@ def shift_job_span(conn, job_id, from_day, to_day, sub=None):
 
 
 def job_schedule_days(conn, job_id):
-    return [r['day'] for r in conn.execute(
-        'SELECT day FROM job_slots WHERE job_id=? ORDER BY day, start_time, id', (job_id,))]
+    out = []
+    for r in conn.execute(
+        'SELECT day FROM job_slots WHERE job_id=? ORDER BY day, start_time, id', (job_id,)):
+        if r['day'] not in out:
+            out.append(r['day'])
+    return out
 
 
 def schedule_days_for(conn, job_ids):
@@ -393,7 +536,9 @@ def schedule_days_for(conn, job_ids):
         return out
     q = 'SELECT job_id, day FROM job_slots WHERE job_id IN (%s) ORDER BY day, id' % ','.join('?' * len(ids))
     for r in conn.execute(q, ids):
-        out.setdefault(r['job_id'], []).append(r['day'])
+        days = out.setdefault(r['job_id'], [])
+        if r['day'] not in days:
+            days.append(r['day'])
     return out
 
 
@@ -558,6 +703,13 @@ def register(fo):
             "SELECT DISTINCT TRIM(s.sub) t FROM job_slots s JOIN jobs j ON j.id=s.job_id "
             "WHERE j.org_id=? AND IFNULL(TRIM(s.sub),'')!=''", (_oid(),)):
             add(r['t'])
+        try:
+            for r in conn.execute(
+                "SELECT DISTINCT TRIM(a.name) t FROM job_assignees a JOIN jobs j ON j.id=a.job_id "
+                "WHERE j.org_id=? AND IFNULL(TRIM(a.name),'')!=''", (_oid(),)):
+                add(r['t'])
+        except Exception:
+            pass
         if jobs:
             for j in jobs:
                 add(j.get('tech') if not isinstance(j, dict) else j.get('tech'))
@@ -818,22 +970,24 @@ const SKED = %(json)s;
         move_span = bool(d.get('move_span') or d.get('shift_span'))
         start_t = d.get('start') or d.get('daily_start') or DEFAULT_START
         end_t = d.get('end') or d.get('daily_end') or DEFAULT_END
+        people = names_from_payload(d)
         existing = list(conn.execute('SELECT * FROM job_slots WHERE job_id=?', (job_id,))) if job_id else []
         if move_span or (d.get('from_day') and len(existing) > 1 and not end_day and not all_week and not days_n):
             rows, err = shift_job_span(conn, job_id, d.get('from_day') or (existing[0]['day'] if existing else d.get('day')),
-                                       d.get('day'), d.get('sub'))
+                                       d.get('day'), None if len(people) != 1 else (people[0] if people else d.get('sub')))
             if err:
                 conn.close(); return jsonify({'error': err}), 400
             row = rows[-1] if rows else None
         elif end_day or all_week or days_n:
             rows, err = place_job_span(
                 conn, job_id, d.get('day') or d.get('start_day') or d.get('start_date'),
-                end_day, d.get('sub'), start_t, end_t, days=days_n, all_week=all_week, replace=True)
+                end_day, d.get('sub'), start_t, end_t, days=days_n, all_week=all_week, replace=True,
+                subs=people or None)
             if err:
                 conn.close(); return jsonify({'error': err}), 400
             row = rows[-1] if rows else None
         else:
-            row, err = place_job(conn, job_id, d.get('day'), d.get('sub'), start_t, end_t, slot_id)
+            row, err = place_job(conn, job_id, d.get('day'), d.get('sub'), start_t, end_t, slot_id, subs=people or None)
             if err:
                 conn.close(); return jsonify({'error': err}), 400
         # notify like the old schedule API
@@ -1465,6 +1619,9 @@ SCHED_CSS = '''
 .sked-est-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;margin-top:8px}
 .sked-est-fields label{margin:0;font-weight:600;font-size:.85rem}
 .sked-est-fields .sked-est-sub{grid-column:1/-1}
+.sked-est-picks{display:flex;flex-direction:column;gap:4px;margin-top:4px}
+.sked-est-pick{display:flex;gap:10px;align-items:center;font-weight:600;margin:0;padding:6px 0}
+.sked-est-pick input[type=checkbox]{width:22px;height:22px;min-width:22px;accent-color:#3d4a16;flex-shrink:0}
 .sked-est-failed{margin:8px 0 14px;padding:0 0 0 1.15rem}
 .sked-est-failed li{margin:0 0 8px}
 @media (max-width:600px){
@@ -1754,8 +1911,8 @@ SCHED_JS = r'''
   function pickEstimates(chosen){
     if(!chosen||!chosen.length) return;
     const pop=document.getElementById('sked-pop');
-    const subs=[''].concat(SKED.subs||SKED.techs||[]);
-    const subOpts=subs.map(n=>'<option value="'+h(n)+'">'+(n||'Pick a sub')+'</option>').join('');
+    const people=(SKED.subs||SKED.techs||[]).filter(Boolean);
+    const subOpts=people.map(n=>'<label class="sked-est-pick"><input type="checkbox" name="sub" value="'+h(n)+'"> '+h(n)+'</label>').join('')||'<div class="muted">No people to assign</div>';
     const n=chosen.length;
     const rowsHtml=chosen.map(e=>
       '<div class="sked-est-row" data-id="'+e.id+'">'+
@@ -1769,13 +1926,13 @@ SCHED_JS = r'''
           '<label>Daily start <input type="time" name="start" value="08:00"></label>'+
           '<label>Daily end <input type="time" name="end" value="16:00"></label>'+
           '<label>Duration (hours) <input name="duration" placeholder="e.g. 4 or 4:30" inputmode="decimal"></label>'+
-          '<label class="sked-est-sub">Sub <select name="sub">'+subOpts+'</select></label>'+
+          '<div class="sked-est-sub">People <div class="sked-est-picks">'+subOpts+'</div></div>'+
         '</div></div>'
     ).join('');
     pop.classList.remove('hidden');
     pop.classList.add('sked-pop-est');
     pop.innerHTML='<b>'+(n===1?('Schedule '+h(chosen[0].number)):'Schedule '+n+' estimates')+'</b>'+
-      '<p class="muted">Each job is filled in from its estimate. Pick a start and end date (or All week), daily hours, and a sub, or add them all to Unscheduled and drag later. Assigning a sub just places the job. Nothing is sent.</p>'+
+      '<p class="muted">Each job is filled in from its estimate. Pick a start and end date (or All week), daily hours, and the people on the job, or add them all to Unscheduled and drag later. Assigning someone just places the job. Nothing is sent.</p>'+
       '<form class="sked-est-form" id="sked-est-form">'+rowsHtml+
       '<div class="sked-est-actions">'+
       '<button class="plat-btn plat-btn-gold" type="submit" id="sked-est-submit">Schedule '+n+'</button>'+
@@ -1808,8 +1965,8 @@ SCHED_JS = r'''
         const dur=(row.querySelector('[name=duration]').value||'').trim();
         if(dur) end=estEndFromDuration(start,dur);
         if(!end) end='16:00';
-        const sub=(row.querySelector('[name=sub]').value||'').trim();
-        const item={quote_id:parseInt(row.dataset.id,10),day:day,end_day:endDay,days:days,start:start,end:end,sub:sub,notify:false};
+        const subs=Array.from(row.querySelectorAll('input[name=sub]:checked')).map(i=>(i.value||'').trim()).filter(Boolean);
+        const item={quote_id:parseInt(row.dataset.id,10),day:day,end_day:endDay,days:days,start:start,end:end,sub:subs[0]||'',subs:subs,techs:subs,notify:false};
         if(trayOnly) item.tray_only=true;
         return item;
       });

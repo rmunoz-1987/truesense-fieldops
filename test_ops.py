@@ -301,6 +301,59 @@ class OpsTests(unittest.TestCase):
         self.assertIn('id="r-end"', html)
         self.assertIn('Save schedule', html)
 
+    def test_schedule_forms_use_assignee_checkboxes(self):
+        self.login()
+        html = self.c.get('/schedule').get_data(as_text=True)
+        self.assertIn('type="checkbox"', html)
+        self.assertIn('name="sub"', html)
+        html = self.c.get('/new-job').get_data(as_text=True)
+        self.assertIn('name="n-tech"', html)
+        self.assertIn('type="checkbox"', html)
+        self.assertIn('Roland', html)
+        html = self.c.get('/').get_data(as_text=True)
+        self.assertIn('name="r-tech"', html)
+        self.assertIn('type="checkbox"', html)
+
+    def test_job_can_have_two_people(self):
+        self.login()
+        self._job('TS-2026-9020', customer='Crew Job Co', tech='', scheduled=None, sale=0)
+        r = self.c.post('/api/schedule/slots', json={
+            'job_id': 'TS-2026-9020', 'day': '2026-12-01', 'end_day': '2026-12-03',
+            'start': '08:00', 'end': '16:00', 'techs': ['Roland', 'Woody Rodriguez'],
+            'notify': False,
+        })
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        conn = fo.get_db()
+        job = conn.execute("SELECT tech FROM jobs WHERE id='TS-2026-9020'").fetchone()
+        self.assertEqual(job['tech'], 'Roland')
+        names = [row['name'] for row in conn.execute(
+            "SELECT name FROM job_assignees WHERE job_id='TS-2026-9020' ORDER BY rowid")]
+        self.assertEqual([n.lower() for n in names], ['roland', 'woody rodriguez'])
+        slots = list(conn.execute(
+            "SELECT day, sub FROM job_slots WHERE job_id='TS-2026-9020' ORDER BY day, id"))
+        self.assertEqual(len(slots), 6)
+        self.assertEqual(sorted({s['sub'].lower() for s in slots}), ['roland', 'woody rodriguez'])
+        conn.close()
+        rows = [dict(s) if not isinstance(s, dict) else s
+                for s in self.c.get('/api/schedule/slots?start=2026-12-01&end=2026-12-03').get_json()]
+        recs = [s for s in rows if s.get('job_id') == 'TS-2026-9020']
+        self.assertEqual(len(recs), 6)
+        self.assertEqual(sorted({(s.get('sub') or '').lower() for s in recs}), ['roland', 'woody rodriguez'])
+
+        job = self.c.get('/api/jobs/TS-2026-9020').get_json()
+        self.assertEqual([n.lower() for n in (job.get('techs') or [])], ['roland', 'woody rodriguez'])
+        self.assertIn('2026-12-02', job.get('schedule_days') or [])
+
+        self.c.get('/logout')
+        self.login('Woody Rodriguez', 'TestPass1234')
+        jobs = self.c.get('/api/jobs').get_json()
+        found = [j for j in jobs if j.get('id') == 'TS-2026-9020']
+        self.assertTrue(found)
+        self.assertIn('2026-12-03', found[0].get('schedule_days') or [])
+        sked = self.c.get('/my-schedule')
+        self.assertEqual(sked.status_code, 200)
+        self.assertIn('Crew Job Co', sked.get_data(as_text=True))
+
 
 if __name__ == '__main__':
     unittest.main()

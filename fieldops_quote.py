@@ -2432,10 +2432,16 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
         end = (d.get('end') or d.get('daily_end') or '').strip() or None
         if not end:
             end = _end_from_duration(start, d.get('duration') or d.get('duration_hours')) or '16:00'
-        sub = (d.get('sub') or d.get('tech') or '').strip()
+        try:
+            import fieldops_ops as _ops
+            people = _ops.names_from_payload(d)
+        except Exception:
+            people = []
+        sub = (people[0] if people else (d.get('sub') or d.get('tech') or '').strip())
         if tray:
-            day, sub, end_day, all_week, days_n = None, '', None, False, None
-        return tray, day, start, end, sub, end_day, days_n, all_week
+            day, end_day, all_week, days_n = None, None, False, None
+            # Keep chosen people on an unscheduled job; only clear scheduling.
+        return tray, day, start, end, sub, end_day, days_n, all_week, people
 
     def _customer_of(conn, row):
         if not row:
@@ -2481,7 +2487,7 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
         qid = _parse_qid(d.get('quote_id') or d.get('id') or 0)
         if not qid:
             return None, {'ok': False, 'quote_id': 0, 'error': 'Pick an estimate'}, 400
-        tray, day, start, end, sub, end_day, days_n, all_week = _item_times(d, tray_all)
+        tray, day, start, end, sub, end_day, days_n, all_week, people = _item_times(d, tray_all)
         if day and not tray:
             try:
                 import fieldops_ops as _ops
@@ -2502,32 +2508,41 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
                     'error': 'This estimate is not approved yet. Mark it as Approved first.',
                     'number': quote_number(row), 'customer': _customer_of(conn, row)}
             return None, fail, 400
-        if sub:
+        people = people or ([sub] if sub else [])
+        if people:
             try:
                 import fieldops_orgs as _orgs
-                if not _orgs.user_can_org(conn, sub, _orgs.current_org_id()):
-                    fail = {'ok': False, 'quote_id': qid, 'error': 'That person is not on this company',
-                            'number': quote_number(row), 'customer': _customer_of(conn, row)}
-                    return None, fail, 400
+                oid = _orgs.current_org_id()
+                for person in people:
+                    if not _orgs.user_can_org(conn, person, oid):
+                        fail = {'ok': False, 'quote_id': qid, 'error': 'That person is not on this company',
+                                'number': quote_number(row), 'customer': _customer_of(conn, row)}
+                        return None, fail, 400
             except Exception:
                 pass
         job, err = job_from_approved_estimate(
-            conn, row, fo=fo, tech=sub, scheduled_date=day, created_by=fo.me())
+            conn, row, fo=fo, tech=sub or (people[0] if people else ''), scheduled_date=day, created_by=fo.me())
         if err or not job:
             fail = {'ok': False, 'quote_id': qid, 'error': err or 'Could not create the job',
                     'number': quote_number(row), 'customer': _customer_of(conn, row)}
             return None, fail, 400
         placed = False
         warning = None
+        try:
+            import fieldops_ops as _ops
+            if people:
+                _ops.set_assignees(conn, job['id'], people)
+        except Exception:
+            pass
         if day and not tray:
             try:
                 import fieldops_ops as _ops
-                if end_day or all_week or days_n:
+                if end_day or all_week or days_n or len(people) > 1:
                     slots, serr = _ops.place_job_span(
                         conn, job['id'], day, end_day, sub, start, end,
-                        days=days_n, all_week=all_week, replace=True)
+                        days=days_n, all_week=all_week, replace=True, subs=people or None)
                 else:
-                    slot, serr = _ops.place_job(conn, job['id'], day, sub, start, end)
+                    slot, serr = _ops.place_job(conn, job['id'], day, sub, start, end, subs=people or None)
                     slots = [slot] if slot else []
                 if serr:
                     warning = serr
@@ -2551,6 +2566,7 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
             'day': job['scheduled_date'] or None,
             'end_day': end_out or None,
             'tech': job['tech'] or '',
+            'techs': people or ([job['tech']] if job['tech'] else []),
             'redirect': ('/schedule' if placed else '/schedule?from_quote=%d' % qid),
         }
         if warning:
