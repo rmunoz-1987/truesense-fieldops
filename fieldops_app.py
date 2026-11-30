@@ -6053,7 +6053,12 @@ def delete_job(job_id):
     for p in conn.execute('SELECT filename FROM photos WHERE job_id=?',(job_id,)).fetchall():
         try: os.remove(os.path.join(app.config['UPLOAD_FOLDER'],secure_filename(p['filename'])))
         except OSError: pass
-    for t in ('photos','job_updates','invoice_drafts','followups','msg_drafts','job_hours','material_requests'): conn.execute(f'DELETE FROM {t} WHERE job_id=?',(job_id,))
+    for t in ('photos','job_updates','invoice_drafts','followups','msg_drafts','job_hours','material_requests','job_slots'): conn.execute(f'DELETE FROM {t} WHERE job_id=?',(job_id,))
+    try:
+        conn.execute('UPDATE quotes SET job_id=NULL WHERE job_id=?',(job_id,))
+        conn.execute('UPDATE opportunities SET job_id=NULL WHERE job_id=?',(job_id,))
+    except Exception:
+        pass
     n=conn.execute('DELETE FROM jobs WHERE id=?',(job_id,)).rowcount; conn.commit(); conn.close()
     return (jsonify({'ok':True}) if n else ('',404))
 

@@ -898,5 +898,107 @@ class OrgTests(unittest.TestCase):
 
 
 
+    def test_schedule_from_estimate_does_not_leak(self):
+        """Each company only sees and can schedule its own approved estimates."""
+        import fieldops_quote as quote
+        import fieldops_platform as plat
+        login(self.c)
+        self.switch(1)
+        conn = fo.get_db()
+        ts = plat.upsert_company(conn, 'TS Approved Co')
+        conn.execute('UPDATE companies SET org_id=1 WHERE id=?', (ts['id'],))
+        conn.execute(
+            'INSERT INTO opportunities (company_id,title,stage,amount,created_by,created_at,updated_at,org_id) '
+            'VALUES (?,?,?,?,?,?,?,?)',
+            (ts['id'], 'TS accepted', 'proposal', 100, 'Roland', 't', 't', 1))
+        ts_oid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        row, err = quote.save_quote(conn, {
+            'title': 'Estimate 1024', 'company_id': ts['id'], 'opportunity_id': ts_oid,
+            'lines': [{'name': 'TS Labor', 'description': 'True Sense only work', 'qty': 1, 'sell': 264.40}],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        conn.execute(
+            "UPDATE quotes SET status='sent', qbo_doc_number=?, qbo_txn_status='Accepted', org_id=1, total=264.40 WHERE id=?",
+            ('1024', row['id']))
+        ts_qid = row['id']
+        conn.commit(); conn.close()
+
+        self.switch(2)
+        conn = fo.get_db()
+        dc = plat.upsert_company(conn, 'DC Approved Co')
+        conn.execute('UPDATE companies SET org_id=2 WHERE id=?', (dc['id'],))
+        conn.execute(
+            'INSERT INTO opportunities (company_id,title,stage,amount,created_by,created_at,updated_at,org_id) '
+            'VALUES (?,?,?,?,?,?,?,?)',
+            (dc['id'], 'DC accepted', 'proposal', 525, 'Roland', 't', 't', 2))
+        dc_oid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        row, err = quote.save_quote(conn, {
+            'title': 'Estimate 1241', 'company_id': dc['id'], 'opportunity_id': dc_oid,
+            'lines': [{'name': 'DC Labor', 'description': 'Datacom only work', 'qty': 1, 'sell': 525}],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        conn.execute(
+            "UPDATE quotes SET status='sent', qbo_doc_number=?, qbo_txn_status='Accepted', org_id=2, total=525 WHERE id=?",
+            ('1241', row['id']))
+        dc_qid = row['id']
+        conn.commit(); conn.close()
+
+        self.switch(1)
+        r = self.c.get('/api/schedule/estimates')
+        self.assertEqual(r.status_code, 200)
+        nums = [e['number'] for e in r.get_json()['estimates']]
+        self.assertIn('1024', nums)
+        self.assertNotIn('1241', nums)
+        html = self.c.get('/schedule').get_data(as_text=True)
+        self.assertIn('From estimate', html)
+
+        self.switch(2)
+        r = self.c.get('/api/schedule/estimates')
+        nums = [e['number'] for e in r.get_json()['estimates']]
+        self.assertIn('1241', nums)
+        self.assertNotIn('1024', nums)
+        blob = json.dumps(r.get_json())
+        self.assertNotIn('TS Approved Co', blob)
+        self.assertNotIn('True Sense only work', blob)
+        self.assertNotIn('264.40', blob)
+
+        r = self.c.post('/api/schedule/from-estimate', json={'quote_id': ts_qid, 'tray_only': True})
+        self.assertEqual(r.status_code, 404)
+        r = self.c.post('/api/quotes/%d/approve' % ts_qid)
+        self.assertEqual(r.status_code, 404)
+        r = self.c.get('/quotes/%d' % ts_qid)
+        self.assertEqual(r.status_code, 404)
+
+        r = self.c.post('/api/schedule/from-estimate', json={'quote_id': dc_qid, 'tray_only': True})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        job_id = r.get_json()['job_id']
+        self.assertTrue(job_id.startswith('DC-'))
+        conn = fo.get_db()
+        job = conn.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
+        self.assertEqual(job['org_id'], 2)
+        self.assertEqual(job['customer'], 'DC Approved Co')
+        ts_jobs = conn.execute("SELECT id FROM jobs WHERE org_id=1 AND id=?", (job_id,)).fetchone()
+        self.assertIsNone(ts_jobs)
+        # True Sense quote is still unlinked
+        ts = conn.execute('SELECT job_id, org_id FROM quotes WHERE id=?', (ts_qid,)).fetchone()
+        self.assertEqual(ts['org_id'], 1)
+        self.assertFalse(ts['job_id'])
+        conn.close()
+
+        self.add_db_user('Lucy Sched', 'office', [orgs.ORG_DATACOM])
+        login(self.c, 'Lucy Sched', 'OrgUser9!xx')
+        r = self.c.get('/api/schedule/estimates')
+        self.assertEqual(r.status_code, 200)
+        nums = [e['number'] for e in r.get_json()['estimates']]
+        self.assertNotIn('1024', nums)
+        blob = json.dumps(r.get_json())
+        self.assertNotIn('TS Approved Co', blob)
+        self.assertNotIn('True Sense only work', blob)
+        r = self.c.post('/api/schedule/from-estimate', json={'quote_id': ts_qid, 'tray_only': True})
+        self.assertEqual(r.status_code, 404)
+        self.c.get('/logout')
+
+
+
 if __name__ == '__main__':
     unittest.main()

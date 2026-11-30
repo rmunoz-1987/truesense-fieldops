@@ -786,6 +786,341 @@ def accept_quote(conn, quote, selected, name, signature, ip, fo=None):
 
 
 
+def qbo_status_of(row):
+    try:
+        if row is not None and 'qbo_txn_status' in row.keys():
+            return (row['qbo_txn_status'] or '').strip()
+    except Exception:
+        pass
+    return ''
+
+
+def is_approved_estimate(row):
+    """Portal-accepted, office-approved, or Accepted in QuickBooks."""
+    if not row:
+        return False
+    if (row['status'] or '') == 'accepted':
+        return True
+    return qbo_status_of(row).lower() == 'accepted'
+
+
+def approved_label(row):
+    if (row['status'] or '') == 'accepted':
+        try:
+            who = (row['accepted_name'] or 'client') if 'accepted_name' in row.keys() else 'client'
+            when = ((row['accepted_at'] or '')[:10] if 'accepted_at' in row.keys() else '')
+        except Exception:
+            who, when = 'client', ''
+        if when:
+            return 'Approved by %s on %s' % (who, when)
+        return 'Approved'
+    if qbo_status_of(row).lower() == 'accepted':
+        return 'Approved in QuickBooks'
+    return ''
+
+
+def scope_from_lines(lines):
+    """Client-facing scope from line items. No prices."""
+    parts = []
+    for ln in lines or []:
+        kind = ln.get('kind') or 'item'
+        if kind in ('subtotal', 'tax', 'discount'):
+            continue
+        name = ' '.join((ln.get('name') or '').split())
+        desc = ' '.join((ln.get('description') or '').split())
+        if kind == 'text':
+            text = desc or name
+            if text:
+                parts.append(text)
+            continue
+        if kind != 'item':
+            continue
+        qty = ln.get('qty')
+        qty_s = ''
+        if qty not in (None, ''):
+            try:
+                qty_s = '%g' % float(qty)
+            except (TypeError, ValueError):
+                qty_s = str(qty).strip()
+        head = name
+        if qty_s and name:
+            head = '%s x %s' % (qty_s, name)
+        elif qty_s:
+            head = qty_s
+        if desc and desc != name:
+            head = ('%s - %s' % (head, desc)) if head else desc
+        if head:
+            parts.append(head)
+    return '\n'.join(parts)[:4000]
+
+
+def materials_from_lines(lines):
+    """BOM for the job materials list and material requests. No prices."""
+    items = []
+    for ln in lines or []:
+        if (ln.get('kind') or 'item') != 'item':
+            continue
+        name = ' '.join((ln.get('name') or '').split())
+        desc = ' '.join((ln.get('description') or '').split())
+        if not name and not desc:
+            continue
+        qty = ln.get('qty')
+        qty_s = ''
+        if qty not in (None, ''):
+            try:
+                qf = float(qty)
+                if qf:
+                    qty_s = '%g' % qf
+            except (TypeError, ValueError):
+                qty_s = str(qty).strip()
+        text = name or desc
+        if qty_s:
+            text = '%s x %s' % (qty_s, text)
+        if name and desc and desc != name:
+            text = '%s (%s)' % (text, desc)
+        items.append({'text': text[:200], 'used': False})
+    return items
+
+
+def _quote_job_exists(conn, quote):
+    jid = (quote['job_id'] or '') if quote else ''
+    if not jid:
+        return None
+    oid = _quote_org(quote)
+    try:
+        import fieldops_orgs as _orgs
+        row = _orgs.get_job(conn, jid, org_id=oid)
+        if row:
+            return row
+    except Exception:
+        pass
+    return conn.execute('SELECT * FROM jobs WHERE id=? AND org_id=?', (jid, oid)).fetchone()
+
+
+def list_schedulable_estimates(conn, org_id=None, q=''):
+    """Approved estimates in this company that do not yet have a live job."""
+    import fieldops_orgs as _orgs
+    oid = int(org_id or _orgs.current_org_id())
+    rows = conn.execute(
+        "SELECT q.*, c.name AS company_name, s.address AS site_address "
+        "FROM quotes q LEFT JOIN companies c ON c.id=q.company_id "
+        "LEFT JOIN sites s ON s.id=q.site_id "
+        "WHERE q.org_id=? "
+        "AND (q.status='accepted' OR LOWER(IFNULL(q.qbo_txn_status,''))='accepted') "
+        "ORDER BY COALESCE(q.accepted_at, q.sent_at, q.created_at) DESC, q.id DESC",
+        (oid,)).fetchall()
+    needle = ' '.join((q or '').lower().split())
+    out = []
+    for r in rows:
+        if _quote_job_exists(conn, r):
+            continue
+        customer = r['company_name'] if 'company_name' in r.keys() and r['company_name'] else (r['title'] or '')
+        number = quote_number(r)
+        day = estimate_date(r)
+        doc = (r['qbo_doc_number'] or '') if 'qbo_doc_number' in r.keys() else ''
+        hay = ' '.join([number, r['title'] or '', customer, doc]).lower()
+        if needle and needle not in hay:
+            continue
+        out.append({
+            'id': r['id'],
+            'number': number,
+            'title': r['title'] or 'Estimate',
+            'customer': customer,
+            'total': round(float(r['total'] or 0), 2),
+            'date': day,
+            'label': approved_label(r),
+            'opportunity_id': r['opportunity_id'] or None,
+        })
+    return out
+
+
+def mark_quote_approved(conn, quote, name=''):
+    """Office mark: the client said yes outside the portal. No job, nothing sent."""
+    if not quote:
+        return None, 'Estimate not found.'
+    if (quote['status'] or '') == 'accepted':
+        return quote, None
+    when = now_iso()
+    who = (name or 'Office').strip()[:100] or 'Office'
+    conn.execute(
+        "UPDATE quotes SET status='accepted', accepted_at=COALESCE(accepted_at, ?), "
+        "accepted_name=COALESCE(NULLIF(accepted_name,''), ?), updated_at=? WHERE id=?",
+        (when, who, when, quote['id']))
+    if quote['opportunity_id']:
+        conn.execute(
+            "UPDATE opportunities SET stage='won', amount=COALESCE(amount, ?), "
+            "won_at=COALESCE(won_at, ?), lost_at=NULL, updated_at=? WHERE id=?",
+            (quote['total'] or 0, when, when, quote['opportunity_id']))
+    return conn.execute('SELECT * FROM quotes WHERE id=?', (quote['id'],)).fetchone(), None
+
+
+def _job_phone(conn, quote, company, site):
+    cid = quote['contact_id'] if quote else None
+    if cid:
+        try:
+            ct = conn.execute('SELECT phone FROM contacts WHERE id=?', (cid,)).fetchone()
+            if ct and (ct['phone'] or '').strip():
+                return (ct['phone'] or '').strip()[:40]
+        except Exception:
+            pass
+    if site:
+        try:
+            if 'phone' in site.keys() and (site['phone'] or '').strip():
+                return (site['phone'] or '').strip()[:40]
+        except Exception:
+            pass
+    if company and (company['phone'] or '').strip():
+        return (company['phone'] or '').strip()[:40]
+    return ''
+
+
+def _is_num(v):
+    try:
+        float(v)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def job_from_approved_estimate(conn, quote, fo=None, tech='', scheduled_date=None,
+                               start=None, end=None, created_by=''):
+    """Create or reuse the job for an approved estimate. Does not notify anyone."""
+    if not quote:
+        return None, 'Estimate not found.'
+    if not is_approved_estimate(quote):
+        return None, 'This estimate is not approved yet.'
+    org_id = _quote_org(quote)
+    lines = lines_of(quote)
+    totals = quote_totals(lines)
+    when = now_iso()
+    company = conn.execute('SELECT * FROM companies WHERE id=?', (quote['company_id'],)).fetchone() if quote['company_id'] else None
+    site = conn.execute('SELECT * FROM sites WHERE id=?', (quote['site_id'],)).fetchone() if quote['site_id'] else None
+    customer = (company['name'] if company else '') or (quote['title'] or 'Job')
+    address = ''
+    if site and (site['address'] or '').strip():
+        address = (site['address'] or '').strip()
+    elif company and (company['billing_address'] or '').strip():
+        address = (company['billing_address'] or '').strip()
+    if not address:
+        for key in ('qbo_ship_to', 'qbo_bill_to'):
+            try:
+                val = (quote[key] or '').strip() if key in quote.keys() else ''
+            except Exception:
+                val = ''
+            if val:
+                address = val
+                break
+    phone = _job_phone(conn, quote, company, site)
+    scope = scope_from_lines(lines)
+    mats = materials_from_lines(lines)
+    number = quote_number(quote)
+    title = (quote['title'] or ('Estimate %s' % number)).strip()[:200]
+    note_bits = ['From estimate %s.' % number, 'Quote /quotes/%d.' % quote['id']]
+    if quote['opportunity_id']:
+        note_bits.append('Opportunity /opportunities/%d.' % quote['opportunity_id'])
+    private = ' '.join(note_bits)
+    existing = _quote_job_exists(conn, quote)
+    tech = (tech or '').strip()
+    if existing:
+        job_id = existing['id']
+        sets, args = [], []
+        if not (existing['address'] or '').strip() and address:
+            sets.append('address=?'); args.append(address)
+        if not (existing['phone'] or '').strip() and phone:
+            sets.append('phone=?'); args.append(phone)
+        if not (existing['scope'] or '').strip() and scope:
+            sets.append('scope=?'); args.append(scope)
+        if not (existing['materials_list'] or '').strip() and mats:
+            sets.append('materials_list=?'); args.append(json.dumps(mats))
+        if existing['sale_amount'] is None:
+            sets.append('sale_amount=?'); args.append(totals['total'])
+        if quote['company_id'] and not existing['company_id']:
+            sets.append('company_id=?'); args.append(quote['company_id'])
+        if quote['site_id'] and not existing['site_id']:
+            sets.append('site_id=?'); args.append(quote['site_id'])
+        if quote['contact_id'] and not existing['contact_id']:
+            sets.append('contact_id=?'); args.append(quote['contact_id'])
+        if sets:
+            args.append(job_id)
+            conn.execute('UPDATE jobs SET %s WHERE id=?' % ','.join(sets), args)
+    else:
+        job_id = _next_job_id(conn, org_id=org_id)
+        checklist = '[]'
+        try:
+            if fo:
+                jt = 'Install'
+                tmpl_name = ((getattr(fo, 'DEFAULT_TEMPLATE', {}) or {}).get(jt, '') or '').lower()
+                if tmpl_name:
+                    tmpl = conn.execute(
+                        'SELECT items FROM checklist_templates WHERE LOWER(name)=? ORDER BY id LIMIT 1',
+                        (tmpl_name,)).fetchone()
+                    if tmpl:
+                        lines_c = [x for x in json.loads(tmpl['items']) if str(x).strip()]
+                        checklist = json.dumps([{'text': x, 'done': False} for x in lines_c])
+        except Exception:
+            checklist = '[]'
+        conn.execute(
+            "INSERT INTO jobs (id,title,customer,address,phone,scope,status,tech,created_at,scheduled_date, "
+            "created_by,job_type,company_id,site_id,contact_id,sale_amount,org_id,materials_list,private_notes,checklist) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (job_id, title, customer, address, phone, scope, 'assigned', tech or '',
+             when, scheduled_date or None, created_by or '', 'Install',
+             quote['company_id'], quote['site_id'], quote['contact_id'],
+             totals['total'], org_id, json.dumps(mats), private, checklist))
+        try:
+            import fieldops_platform as plat
+            plat.link_job(conn, conn.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone(),
+                          company_id=quote['company_id'])
+        except Exception:
+            pass
+        conn.execute('UPDATE quotes SET job_id=? WHERE id=?', (job_id, quote['id']))
+        if quote['opportunity_id']:
+            conn.execute(
+                'UPDATE opportunities SET job_id=COALESCE(NULLIF(job_id,""), ?) WHERE id=?',
+                (job_id, quote['opportunity_id']))
+    items = []
+    for ln in lines:
+        if (ln.get('kind') or 'item') != 'item':
+            continue
+        name = (ln.get('name') or ln.get('description') or '').strip()
+        if not name:
+            continue
+        qty = ln.get('qty') or 1
+        items.append('%g x %s' % (float(qty) if _is_num(qty) else 1, name))
+    acc_name = ''
+    acc_at = ''
+    try:
+        if 'accepted_name' in quote.keys():
+            acc_name = quote['accepted_name'] or ''
+        if 'accepted_at' in quote.keys():
+            acc_at = quote['accepted_at'] or ''
+    except Exception:
+        pass
+    est = {
+        'desc': title,
+        'items': items,
+        'price': totals['total'],
+        'note': quote['notes'] or '',
+        'estimate_number': number,
+        'quote_id': quote['id'],
+        'signed_name': acc_name,
+        'signed_at': acc_at,
+    }
+    conn.execute(
+        'UPDATE jobs SET estimate_json=?, sale_amount=COALESCE(sale_amount, ?) WHERE id=?',
+        (json.dumps(est), totals['total'], job_id))
+    if quote['opportunity_id']:
+        conn.execute(
+            "UPDATE opportunities SET stage='won', amount=?, job_id=COALESCE(NULLIF(job_id,''), ?), "
+            "won_at=COALESCE(won_at, ?), lost_at=NULL, updated_at=? WHERE id=?",
+            (totals['total'], job_id, when, when, quote['opportunity_id']))
+    if scheduled_date:
+        conn.execute(
+            'UPDATE jobs SET scheduled_date=?, tech=COALESCE(NULLIF(tech,""), ?) WHERE id=?',
+            (scheduled_date, tech or '', job_id))
+    return conn.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone(), None
+
+
 def trailing_duplicate_subtotal_index(lines, subtotal):
     """Index of a last-line subtotal that just repeats the summary subtotal, or None."""
     try:
@@ -966,6 +1301,8 @@ def register(fo):
             body += '<div class="plat-cards">'
             for r in rows:
                 lab = {'draft': 'Draft', 'ready': 'Ready for Roland', 'sent': 'Link ready', 'accepted': 'Accepted'}.get(r['status'] or 'draft', r['status'])
+                if is_approved_estimate(r) and (r['status'] or '') != 'accepted':
+                    lab = 'Approved'
                 opened = ''
                 if r['open_count']:
                     opened = ' · Opened %d time%s' % (r['open_count'], '' if r['open_count'] == 1 else 's')
@@ -1413,6 +1750,21 @@ def register(fo):
             conn.commit()
             msg = 'Client link was turned off. The old link will no longer open.'
             row = _office_quote(conn, qid)
+        elif request.method == 'POST' and request.form.get('action') == 'mark_approved':
+            if fo.is_estimator() or not fo.is_office():
+                conn.close()
+                try:
+                    import fieldops_estimator as _est
+                    return _est.forbidden_response()
+                except Exception:
+                    return ('Office only', 403)
+            row, err = mark_quote_approved(conn, row, name=fo.me() + ' (client said yes outside the portal)')
+            if err:
+                msg = err
+            else:
+                conn.commit()
+                msg = 'Marked as Approved. The client said yes outside the portal. Nothing was sent. You can schedule this job now.'
+                row = _office_quote(conn, qid)
         companies = conn.execute('SELECT id,name FROM companies WHERE IFNULL(archived,0)=0 ORDER BY name').fetchall()
         catalog = conn.execute('SELECT * FROM catalog_items WHERE active=1 ORDER BY name COLLATE NOCASE').fetchall()
         versions = []
@@ -1427,12 +1779,32 @@ def register(fo):
             'qbo_doc_number': (row['qbo_doc_number'] or '') if 'qbo_doc_number' in row.keys() else '',
         }
         body = ''
-        if row['status'] == 'accepted':
-            body += '<div class="plat-panel"><p><b>Accepted</b> by %s on %s. Total %s.</p>' % (
-                h(row['accepted_name'] or 'client'), h((row['accepted_at'] or '')[:19].replace('T', ' ')), money(row['total']))
-            if row['job_id']:
-                body += '<p>Job: <a href="/?job=%s">%s</a></p>' % (urllib.parse.quote(row['job_id']), h(row['job_id']))
-            body += '<p class="muted">Start a new version if you need to change the price or scope.</p></div>'
+        approved = is_approved_estimate(row)
+        live_job = _quote_job_exists(conn, row)
+        if fo.is_office() and (approved or (row['status'] or '') != 'accepted'):
+            body += '<div class="plat-panel"><h2>Schedule this job</h2>'
+            if approved:
+                body += '<p>%s. Total %s.</p>' % (h(approved_label(row) or 'Approved'), money(row['total']))
+                if live_job:
+                    body += '<p>Job: <a href="/?job=%s">%s</a></p>' % (urllib.parse.quote(live_job['id']), h(live_job['id']))
+                body += ('<p class="muted">This fills in the customer, address, scope, and materials from the estimate. '
+                         'Nothing is sent to the client or the sub.</p>'
+                         '<p><a class="plat-btn plat-btn-gold" href="/schedule?from_quote=%d">Schedule this job</a></p>' % row['id'])
+                if (row['status'] or '') == 'accepted':
+                    body += '<p class="muted">Start a new version if you need to change the price or scope.</p>'
+            else:
+                body += ('<p class="muted">If the client said yes outside the portal, mark this approved and then schedule the job. '
+                         'Nothing is sent.</p>'
+                         '<form method="post"><input type="hidden" name="action" value="mark_approved">'
+                         '<button class="plat-btn plat-btn-gold" type="submit">Mark as Approved</button></form>')
+            body += '</div>'
+        if (row['status'] or '') == 'accepted':
+            if not fo.is_office():
+                body += '<div class="plat-panel"><p><b>Accepted</b> by %s on %s. Total %s.</p>' % (
+                    h(row['accepted_name'] or 'client'), h((row['accepted_at'] or '')[:19].replace('T', ' ')), money(row['total']))
+                if row['job_id']:
+                    body += '<p>Job: <a href="/?job=%s">%s</a></p>' % (urllib.parse.quote(row['job_id']), h(row['job_id']))
+                body += '</div>'
         else:
             body += _editor(conn, vals, '/quotes/%d' % qid, 'Save quote', companies, catalog)
             # The editor form needs action=save. I'll add a hidden via wrapping... patch: editor doesn't include action.
@@ -1979,3 +2351,136 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
 
     fo.quote_settings_html = quote_settings_html
     fo.quote_settings_post = quote_settings_post
+    fo.list_schedulable_estimates = list_schedulable_estimates
+    fo.job_from_approved_estimate = job_from_approved_estimate
+    fo.is_approved_estimate = is_approved_estimate
+
+    def _office_api():
+        if not fo.me():
+            return fo.jsonify({'error': 'login required'}), 401
+        if not fo.is_office():
+            return fo.jsonify({'error': 'Office only'}), 403
+        return None
+
+    def _end_from_duration(start, duration):
+        start = start or '08:00'
+        try:
+            hh, mm = [int(x) for x in start.split(':', 1)]
+        except Exception:
+            hh, mm = 8, 0
+        raw = str(duration or '').strip()
+        minutes = None
+        if raw:
+            if ':' in raw:
+                try:
+                    dh, dm = [int(x) for x in raw.split(':', 1)]
+                    minutes = dh * 60 + dm
+                except Exception:
+                    minutes = None
+            else:
+                try:
+                    minutes = int(round(float(raw) * 60))
+                except (TypeError, ValueError):
+                    minutes = None
+        if minutes is None:
+            return None
+        total = max(0, min(hh * 60 + mm + minutes, 23 * 60 + 59))
+        return '%02d:%02d' % (divmod(total, 60))
+
+    @app.route('/api/schedule/estimates')
+    def api_schedulable_estimates():
+        gate = _office_api()
+        if gate:
+            return gate
+        q = (request.args.get('q') or '').strip()
+        conn = fo.get_db()
+        rows = list_schedulable_estimates(conn, q=q)
+        conn.close()
+        return fo.jsonify({'estimates': rows, 'count': len(rows)})
+
+    @app.route('/api/quotes/<int:qid>/approve', methods=['POST'])
+    def api_mark_quote_approved(qid):
+        gate = _office_api()
+        if gate:
+            return gate
+        conn = fo.get_db()
+        row = _office_quote(conn, qid)
+        if not row:
+            conn.close()
+            return fo.jsonify({'error': 'Not found'}), 404
+        row, err = mark_quote_approved(conn, row, name=fo.me() + ' (client said yes outside the portal)')
+        if err:
+            conn.close()
+            return fo.jsonify({'error': err}), 400
+        conn.commit()
+        conn.close()
+        return fo.jsonify({'ok': True, 'id': qid, 'status': 'accepted', 'scheduled': False})
+
+    @app.route('/api/schedule/from-estimate', methods=['POST'])
+    def api_job_from_estimate():
+        gate = _office_api()
+        if gate:
+            return gate
+        d = request.get_json(silent=True) or request.form or {}
+        try:
+            qid = int(d.get('quote_id') or d.get('id') or 0)
+        except (TypeError, ValueError):
+            qid = 0
+        if not qid:
+            return fo.jsonify({'error': 'Pick an estimate'}), 400
+        tray_only = bool(d.get('tray_only') or d.get('unscheduled'))
+        day = (d.get('day') or d.get('date') or d.get('scheduled_date') or '').strip() or None
+        start = (d.get('start') or '').strip() or '08:00'
+        end = (d.get('end') or '').strip() or None
+        if not end:
+            end = _end_from_duration(start, d.get('duration') or d.get('duration_hours')) or '16:00'
+        sub = (d.get('sub') or d.get('tech') or '').strip()
+        if tray_only:
+            day, sub = None, ''
+        conn = fo.get_db()
+        row = _office_quote(conn, qid)
+        if not row:
+            conn.close()
+            return fo.jsonify({'error': 'Not found'}), 404
+        if not is_approved_estimate(row):
+            conn.close()
+            return fo.jsonify({'error': 'This estimate is not approved yet. Mark it as Approved first.'}), 400
+        if sub:
+            try:
+                import fieldops_orgs as _orgs
+                if not _orgs.user_can_org(conn, sub, _orgs.current_org_id()):
+                    conn.close()
+                    return fo.jsonify({'error': 'That person is not on this company'}), 400
+            except Exception:
+                pass
+        job, err = job_from_approved_estimate(
+            conn, row, fo=fo, tech=sub, scheduled_date=day, created_by=fo.me())
+        if err or not job:
+            conn.close()
+            return fo.jsonify({'error': err or 'Could not create the job'}), 400
+        placed = False
+        if day and not tray_only:
+            try:
+                import fieldops_ops as _ops
+                slot, serr = _ops.place_job(conn, job['id'], day, sub, start, end)
+                if serr:
+                    conn.commit()
+                    conn.close()
+                    return fo.jsonify({'ok': True, 'job_id': job['id'], 'scheduled': False,
+                                       'warning': serr, 'redirect': '/schedule?from_quote=%d' % qid}), 200
+                placed = True
+            except Exception:
+                fo.app.logger.exception('place from estimate failed')
+        conn.commit()
+        job = conn.execute('SELECT * FROM jobs WHERE id=?', (job['id'],)).fetchone()
+        conn.close()
+        # Never push or send a notice. Assigning a sub only places the job.
+        return fo.jsonify({
+            'ok': True,
+            'job_id': job['id'],
+            'quote_id': qid,
+            'scheduled': bool(placed or job['scheduled_date']),
+            'day': job['scheduled_date'] or None,
+            'tech': job['tech'] or '',
+            'redirect': ('/schedule' if placed else '/schedule?from_quote=%d' % qid),
+        })

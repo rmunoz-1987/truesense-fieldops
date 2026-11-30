@@ -442,6 +442,11 @@ def register(fo):
         raw = request.args.get('start') or ''
         start = parse_day(raw) or t
         sub_f = (request.args.get('sub') or '').strip()
+        from_quote = 0
+        try:
+            from_quote = int(request.args.get('from_quote') or 0)
+        except (TypeError, ValueError):
+            from_quote = 0
         if view == 'day':
             days_n, period_start = 1, start
         elif view == 'week':
@@ -533,7 +538,14 @@ def register(fo):
             from urllib.parse import urlencode
             path = '/calendar' if request.path.startswith('/calendar') else '/schedule'
             return path + '?' + urlencode(q)
-        conn = fo.get_db(); all_techs = techs_list(conn); conn.close()
+        conn = fo.get_db(); all_techs = techs_list(conn)
+        try:
+            for n in fo.sub_logins() or []:
+                if n and ckey(n) not in {ckey(x) for x in all_techs}:
+                    all_techs.append(fo.nice_name(n))
+        except Exception:
+            pass
+        conn.close()
         tech_opts = '<option value="">All subs</option>' + ''.join(
             '<option value="%s"%s>%s</option>' % (h(n), ' selected' if ckey(n) == ckey(sub_f) else '', h(n))
             for n in all_techs)
@@ -559,6 +571,7 @@ def register(fo):
   <div id="sked-board" class="sked-board"></div>
   <aside class="sked-tray" id="sked-tray"><h2>Unscheduled</h2><div id="sked-tray-list"></div>
     <p class="muted">Jobs with no date yet. Drag one onto the board, or tap it and then tap a day.</p>
+    <button type="button" class="plat-btn plat-btn-gold" id="sked-from-est" style="margin-top:10px;width:100%%">From estimate</button>
   </aside>
 </div>
 <div id="sked-bar" class="sked-bar hidden"></div>
@@ -582,6 +595,7 @@ const SKED = %(json)s;
                 'view': view, 'days': days, 'techs': techs, 'slots': payload_slots,
                 'tray': tray, 'monthPad': month_pad, 'dayStart': DAY_START, 'dayEnd': DAY_END,
                 'companies': co, 'start': period_start.isoformat(),
+                'fromQuote': from_quote, 'subs': all_techs,
             }),
         }
         body += SCHED_JS
@@ -652,7 +666,10 @@ const SKED = %(json)s;
         if callable(cw):
             warn = cw(conn, d.get('sub') or (old['tech'] if old else ''))
         conn.commit(); conn.close()
-        if old:
+        notify = d.get('notify')
+        if notify is None:
+            notify = True
+        if old and notify:
             try:
                 fo.push_to_sub(d.get('sub') or old['tech'], 'Schedule change: ' + (old['title'] or job_id),
                                'Now ' + fo.nice_day(d.get('day')), '/?job=' + job_id)
@@ -1252,6 +1269,13 @@ SCHED_CSS = '''
 .sked-block .handle{position:absolute;left:0;right:0;bottom:0;height:10px;cursor:ns-resize}
 .sked-bar{position:sticky;bottom:8px;background:#3d4a16;color:#fff;padding:10px 14px;border-radius:12px;margin-top:12px;z-index:5}
 .sked-pop{position:fixed;inset:auto 12px 12px 12px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.15);z-index:20;max-width:420px;margin:auto}
+.sked-est-list{max-height:min(360px,50vh);overflow:auto;margin:8px 0}
+.sked-est-item{display:block;width:100%;text-align:left;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 8px;background:#fff;cursor:pointer}
+.sked-est-item:hover,.sked-est-item:focus{border-color:var(--accent,#008080)}
+.sked-est-item b{display:block}
+.sked-est-form label{display:block;margin:8px 0 4px;font-weight:600}
+.sked-est-form input,.sked-est-form select{width:100%;min-height:44px}
+
 .cost-table{width:100%;border-collapse:collapse;font-size:.95rem}
 .cost-table th,.cost-table td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 .cost-table th{font-size:.75rem;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
@@ -1425,6 +1449,99 @@ SCHED_JS = r'''
       });
     });
   }
+
+  function money(v){v=Number(v||0);var s=Math.abs(v).toFixed(2);return (v<0?'-':'')+'$'+s.replace(/\B(?=(\d{3})+(?!\d))/g,',')}
+  function estEndFromDuration(start, dur){
+    var p=(start||'08:00').split(':'), hh=parseInt(p[0],10)||8, mm=parseInt(p[1],10)||0, mins=null;
+    dur=String(dur||'').trim();
+    if(!dur) return '16:00';
+    if(dur.indexOf(':')>=0){var q=dur.split(':');mins=(parseInt(q[0],10)||0)*60+(parseInt(q[1],10)||0)}
+    else {var n=parseFloat(dur); if(isFinite(n)) mins=Math.round(n*60)}
+    if(mins==null) return '16:00';
+    var t=Math.max(0,Math.min(hh*60+mm+mins,23*60+59));
+    return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
+  }
+  let estCache=null;
+  async function loadEstimates(q){
+    const r=await fetch('/api/schedule/estimates'+(q?('?q='+encodeURIComponent(q)):''));
+    const data=await r.json();
+    if(!r.ok) throw new Error(data.error||'Could not load estimates');
+    estCache=data.estimates||[];
+    return estCache;
+  }
+  function openFromEstimate(preselect){
+    const pop=document.getElementById('sked-pop');
+    pop.classList.remove('hidden');
+    pop.innerHTML='<b>From estimate</b><p class="muted">Approved estimates in this company that do not have a job yet. Search by customer, estimate number, or date. Nothing is sent to the client or the sub.</p>'+
+      '<label>Search</label><input id="sked-est-q" placeholder="Customer or estimate number" autocomplete="off">'+
+      '<div class="sked-est-list" id="sked-est-list"><div class="muted">Loading…</div></div>'+
+      '<button class="plat-btn plat-btn-ghost" type="button" id="sked-est-cancel">Cancel</button>';
+    pop.querySelector('#sked-est-cancel').addEventListener('click',()=>pop.classList.add('hidden'));
+    const box=pop.querySelector('#sked-est-q');
+    const list=pop.querySelector('#sked-est-list');
+    function paint(rows){
+      if(!rows.length){list.innerHTML='<div class="muted">No approved estimates are waiting for a job.</div>';return}
+      list.innerHTML=rows.map(e=>'<button type="button" class="sked-est-item" data-id="'+e.id+'"><b>'+h(e.number)+' · '+h(e.customer||e.title)+'</b>'+
+        '<div class="muted">'+h(e.label||'Approved')+(e.date?(' · '+h(e.date)):'')+' · '+money(e.total)+'</div></button>').join('');
+      list.querySelectorAll('[data-id]').forEach(b=>b.addEventListener('click',()=>pickEstimate(parseInt(b.dataset.id,10), rows)));
+    }
+    function filter(){
+      const q=(box.value||'').trim().toLowerCase();
+      const rows=estCache||[];
+      paint(!q?rows:rows.filter(e=>(e.number+' '+e.customer+' '+e.title+' '+(e.date||'')).toLowerCase().indexOf(q)>=0));
+    }
+    loadEstimates().then(rows=>{
+      paint(rows);
+      if(preselect){pickEstimate(preselect, rows)}
+    }).catch(err=>{list.innerHTML='<div class="muted">'+h(err.message||'Could not load estimates')+'</div>'});
+    box.addEventListener('input',filter);
+  }
+  function pickEstimate(id, rows){
+    const e=(rows||estCache||[]).find(x=>x.id===id);
+    if(!e){return}
+    const pop=document.getElementById('sked-pop');
+    const today=(SKED.start||'').slice(0,10);
+    const subs=[''].concat(SKED.subs||SKED.techs||[]);
+    pop.classList.remove('hidden');
+    pop.innerHTML='<b>Schedule '+h(e.number)+'</b><p>'+h(e.customer||e.title)+' · '+money(e.total)+(e.date?(' · '+h(e.date)):'')+'</p>'+
+      '<p class="muted">The job is filled in from the estimate. Pick a date and a sub, or add it to Unscheduled and drag it later. Assigning a sub just places the job. Nothing is sent.</p>'+
+      '<form class="sked-est-form" id="sked-est-form">'+
+      '<label>Date</label><input type="date" name="day" value="">'+
+      '<label>Start</label><input type="time" name="start" value="08:00">'+
+      '<label>End</label><input type="time" name="end" value="16:00">'+
+      '<label>Duration (hours)</label><input name="duration" placeholder="e.g. 4 or 4:30" inputmode="decimal">'+
+      '<label>Sub</label><select name="sub">'+subs.map(n=>'<option value="'+h(n)+'">'+(n||'Pick a sub')+'</option>').join('')+'</select>'+
+      '<div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">'+
+      '<button class="plat-btn plat-btn-gold" type="submit">Schedule</button>'+
+      '<button class="plat-btn plat-btn-ghost" type="button" id="sked-est-tray">Add to unscheduled</button>'+
+      '<button class="plat-btn plat-btn-ghost" type="button" id="sked-est-cancel">Cancel</button>'+
+      '</div></form>';
+    pop.querySelector('#sked-est-cancel').addEventListener('click',()=>pop.classList.add('hidden'));
+    async function post(body){
+      const r=await fetch('/api/schedule/from-estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const data=await r.json();
+      if(!r.ok){alert(data.error||'Could not create the job');return}
+      pop.classList.add('hidden');
+      location.href=data.redirect||'/schedule';
+    }
+    pop.querySelector('#sked-est-tray').addEventListener('click',()=>post({quote_id:e.id,tray_only:true}));
+    pop.querySelector('#sked-est-form').addEventListener('submit',ev=>{
+      ev.preventDefault();
+      const f=ev.target;
+      const day=(f.day.value||'').trim();
+      const start=f.start.value||'08:00';
+      let end=f.end.value||'';
+      const dur=(f.duration.value||'').trim();
+      if(dur) end=estEndFromDuration(start,dur);
+      if(!end) end='16:00';
+      const sub=(f.sub.value||'').trim();
+      if(!day){alert('Pick a date, or add it to unscheduled.');return}
+      post({quote_id:e.id,day:day,start:start,end:end,sub:sub,notify:false});
+    });
+  }
+  const fromBtn=document.getElementById('sked-from-est');
+  if(fromBtn) fromBtn.addEventListener('click',()=>openFromEstimate());
+  if(SKED.fromQuote) openFromEstimate(SKED.fromQuote);
   render();
 })();
 </script>
