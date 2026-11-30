@@ -66,7 +66,7 @@ DATACOM = {
     'logo_url': '/static/datacom-logo.png',
     'logo_pdf': 'datacom-logo-pdf.png',
     'job_prefix': 'DC',
-    'qbo_sync': False,
+    'qbo_sync': True,
     # Colors from https://www.datacomsecurity.com/ Squarespace palette and
     # static/datacom-logo.png. Primary is the site accent (HSL 180,100%,25.1%
     # = #008080, 4.77:1 vs white). gold2 is the logo's dominant teal; gold is
@@ -370,31 +370,43 @@ def seed_orgs(conn):
              o['logo_pdf'], o['job_prefix'], 1 if o['qbo_sync'] else 0, o['id']))
 
 
+def _qbo_monthly_pk_is_org_month(conn):
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='qbo_monthly'").fetchone()
+    if not row or not row[0]:
+        return False
+    sql = ''.join((row[0] or '').lower().split())
+    return 'primarykey(org_id,month)' in sql
+
+
 def _rebuild_qbo_monthly(conn):
     cols = _cols(conn, 'qbo_monthly')
     if not cols:
         conn.execute(
-            '''CREATE TABLE qbo_monthly (
+            """CREATE TABLE qbo_monthly (
                 org_id INTEGER NOT NULL DEFAULT 1, month TEXT, invoiced REAL, paid REAL,
-                synced_at TEXT, source TEXT, PRIMARY KEY (org_id, month))''')
+                synced_at TEXT, source TEXT, PRIMARY KEY (org_id, month))""")
         return
-    if 'org_id' in cols:
-        # Already rebuilt or column added. Ensure unique key.
-        if 'ix_qbo_monthly_org_month' not in _indexes(conn):
-            try:
-                conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS ix_qbo_monthly_org_month ON qbo_monthly(org_id, month)')
-            except sqlite3.Error:
-                pass
+    if _qbo_monthly_pk_is_org_month(conn):
         return
+    # fieldops_app first creates qbo_monthly with PRIMARY KEY (month), then org_id
+    # may be added later. INSERT OR REPLACE would overwrite True Sense when
+    # Datacom saves the same month. Rebuild so the key is (org_id, month).
     conn.execute(
-        '''CREATE TABLE qbo_monthly_org (
+        """CREATE TABLE qbo_monthly_org (
             org_id INTEGER NOT NULL DEFAULT 1, month TEXT, invoiced REAL, paid REAL,
-            synced_at TEXT, source TEXT, PRIMARY KEY (org_id, month))''')
-    conn.execute(
-        'INSERT INTO qbo_monthly_org (org_id,month,invoiced,paid,synced_at,source) '
-        'SELECT 1,month,invoiced,paid,synced_at,source FROM qbo_monthly')
+            synced_at TEXT, source TEXT, PRIMARY KEY (org_id, month))""")
+    if 'org_id' in cols:
+        conn.execute(
+            'INSERT OR IGNORE INTO qbo_monthly_org (org_id,month,invoiced,paid,synced_at,source) '
+            'SELECT COALESCE(NULLIF(org_id,0),1),month,invoiced,paid,synced_at,source FROM qbo_monthly')
+    else:
+        conn.execute(
+            'INSERT INTO qbo_monthly_org (org_id,month,invoiced,paid,synced_at,source) '
+            'SELECT 1,month,invoiced,paid,synced_at,source FROM qbo_monthly')
     conn.execute('DROP TABLE qbo_monthly')
     conn.execute('ALTER TABLE qbo_monthly_org RENAME TO qbo_monthly')
+
 
 
 def _fix_unique_keys(conn):

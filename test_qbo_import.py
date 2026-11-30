@@ -392,3 +392,46 @@ class QboImportTests(unittest.TestCase):
         self.assertAlmostEqual(q['total'], 22060.81, places=2)
         conn.close()
 
+
+    def test_mcp_envelope_and_org_scoped_same_doc_number(self):
+        """MCP {data: [...]} unwraps, and org 2 can reuse a True Sense DocNumber."""
+        ts = estimate('8801', '8888', 'Pending', days_ago=3, name='True Sense Fixture Co', unit_price=264.40, qty=1)
+        dc = {
+            'status': 'success',
+            'meta': {'total_count': 1},
+            'data': [{
+                'id': 'djQ:8802',
+                'reference_number': '8888',
+                'txn_date': '2026-11-21',
+                'accept_status': {'status': 'Pending'},
+                'contact': {'display_name': 'Datacom Fixture Co'},
+                'amount': '525.00',
+                'lines': [
+                    {'id': '1', 'item_name': 'Labor', 'description': 'Cabling work',
+                     'quantity': '1', 'rate': '525', 'amount': '525.00', 'taxable': True},
+                    {'subtotal': 525.0},
+                ],
+            }],
+            'org_id': 2,
+        }
+        r = self.c.post('/api/qbo/import-estimates', json={'estimates': [ts]},
+                        headers={'X-Sync-Key': 'test-sync-key-local-only'})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual(r.get_json()['org_id'], 1)
+        r = self.c.post('/api/qbo/import-estimates', json=dc,
+                        headers={'X-Sync-Key': 'test-sync-key-local-only'})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        data = r.get_json()
+        self.assertEqual(data['org_id'], 2, data)
+        self.assertEqual(data['imported'], 1, data)
+        conn = fo.get_db()
+        rows = conn.execute(
+            'SELECT org_id, total, qbo_estimate_id FROM quotes WHERE qbo_doc_number=? ORDER BY org_id',
+            ('8888',)).fetchall()
+        self.assertEqual([r['org_id'] for r in rows], [1, 2])
+        self.assertAlmostEqual(rows[0]['total'], 264.40)
+        self.assertAlmostEqual(rows[1]['total'], 525.00)
+        self.assertEqual(rows[0]['qbo_estimate_id'], '8801')
+        self.assertEqual(rows[1]['qbo_estimate_id'], '8802')
+        conn.close()
+

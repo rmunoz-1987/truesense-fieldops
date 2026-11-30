@@ -45,10 +45,19 @@ def init_schema(conn):
     _add_col(conn, 'quotes', 'qbo_subtotal REAL')
     _add_col(conn, 'quotes', 'qbo_import_hash TEXT')
     _add_col(conn, 'quotes', 'qbo_imported_at TEXT')
-    conn.execute(
-        'CREATE UNIQUE INDEX IF NOT EXISTS ix_quotes_qbo_estimate '
-        'ON quotes(qbo_estimate_id) WHERE IFNULL(qbo_estimate_id,"") != ""'
-    )
+    # Org-scoped: the same QuickBooks estimate Id can exist in both companies.
+    conn.execute('DROP INDEX IF EXISTS ix_quotes_qbo_estimate')
+    cols = _cols(conn, 'quotes')
+    if 'org_id' in cols:
+        conn.execute(
+            'CREATE UNIQUE INDEX IF NOT EXISTS ix_quotes_qbo_estimate '
+            'ON quotes(org_id, qbo_estimate_id) WHERE IFNULL(qbo_estimate_id,"") != ""'
+        )
+    else:
+        conn.execute(
+            'CREATE UNIQUE INDEX IF NOT EXISTS ix_quotes_qbo_estimate '
+            'ON quotes(qbo_estimate_id) WHERE IFNULL(qbo_estimate_id,"") != ""'
+        )
 
 
 def _text(v):
@@ -484,14 +493,14 @@ def extract_header(est, lines):
 def existing_quote(conn, qbo_id, org_id=None):
     if not qbo_id:
         return None
-    try:
-        import fieldops_orgs as _orgs
-        oid = int(org_id or _orgs.request_org_id())
+    import fieldops_orgs as _orgs
+    oid = int(org_id) if org_id is not None else int(_orgs.current_org_id())
+    cols = _cols(conn, 'quotes')
+    if 'org_id' in cols:
         return conn.execute(
             'SELECT * FROM quotes WHERE qbo_estimate_id=? AND org_id=?', (qbo_id, oid)).fetchone()
-    except Exception:
-        return conn.execute(
-            'SELECT * FROM quotes WHERE qbo_estimate_id=?', (qbo_id,)).fetchone()
+    return conn.execute(
+        'SELECT * FROM quotes WHERE qbo_estimate_id=?', (qbo_id,)).fetchone()
 
 
 def snapshot_hash(title, notes, clarifications, lines, total, memo='', bill='', ship='',
@@ -802,6 +811,12 @@ def unwrap_estimates(payload):
     if 'estimates' in payload:
         items = payload.get('estimates') or []
         return items if isinstance(items, list) else [items]
+    # MCP list tools wrap rows in {status, meta, data: [...]}
+    if isinstance(payload.get('data'), list) and payload.get('data'):
+        first = payload['data'][0]
+        if isinstance(first, dict) and any(k in first for k in (
+                'Id', 'id', 'DocNumber', 'reference_number', 'accept_status', 'TxnDate', 'txn_date', 'lines', 'Line')):
+            return payload['data']
     qr = payload.get('QueryResponse') or payload.get('queryResponse') or {}
     items = qr.get('Estimate') or qr.get('estimate') or []
     if isinstance(items, dict):
@@ -888,9 +903,10 @@ def register(fo):
             except Exception:
                 pass
         except Exception:
-            pass
+            return jsonify({'error': 'Could not resolve the company for this import'}), 500
         conn = fo.get_db()
         result = import_estimates(conn, payload, mode=mode)
         conn.commit()
         conn.close()
+        result['org_id'] = oid
         return jsonify(result)

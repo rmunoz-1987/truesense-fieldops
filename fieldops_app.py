@@ -3112,7 +3112,13 @@ def build_invoice_draft(conn, job_id, now):
         pkg['line_items']=[{'description':(pl['title'] or 'Service plan visit')+' - visit '+(j['scheduled_date'] or ''),'qty':1,'rate':pl['price'] or 0,'amount':pl['price'] or 0}]
     pkg['material_requests']=[mr_dict(r, True) for r in conn.execute("SELECT * FROM material_requests WHERE job_id=? AND status!='canceled' ORDER BY id",(job_id,))]
     pkg['material_lines']=mr_job_lines(conn, job_id)
-    conn.execute('INSERT OR REPLACE INTO invoice_drafts (job_id,package,status,created_at) VALUES (?,?,?,?)',(job_id,json.dumps(pkg),'ready_for_review',now))
+    try:
+        oid=int(j['org_id'] or 0) if j and 'org_id' in j.keys() else 0
+    except Exception:
+        oid=0
+    if not oid:
+        oid=current_org_id()
+    conn.execute('INSERT OR REPLACE INTO invoice_drafts (job_id,package,status,created_at,org_id) VALUES (?,?,?,?,?)',(job_id,json.dumps(pkg),'ready_for_review',now,oid))
     conn.commit()
     app.logger.warning('INVOICE_DRAFT_READY %s', json.dumps(pkg))
     return pkg
@@ -4261,17 +4267,17 @@ def qbo_page():
             n=0
             for jid in f.getlist('job'):
                 r=conn.execute('SELECT * FROM jobs WHERE id=? AND org_id=?',(jid,current_org_id())).fetchone()
-                if not r or conn.execute("SELECT 1 FROM qbo_queue WHERE job_id=? AND status IN ('queued','created','paid')",(jid,)).fetchone(): continue
+                if not r or conn.execute("SELECT 1 FROM qbo_queue WHERE job_id=? AND org_id=? AND status IN ('queued','created','paid')",(jid,current_org_id())).fetchone(): continue
                 p=qbo_payload(conn, r)
                 if not p['line_items'] or not p['customer']['name']: continue
                 conn.execute('INSERT OR REPLACE INTO qbo_queue (job_id,status,payload,queued_at,queued_by,updated_at,org_id) VALUES (?,?,?,?,?,?,?)',(jid,'queued',json.dumps(p),now_local_str(),me(),now_local_str(),current_org_id())); n+=1
             msg='Queued %d for QuickBooks. Ask your bot to create the QuickBooks drafts. It checks each one with you first.'%n
         elif a=='unqueue':
-            conn.execute("DELETE FROM qbo_queue WHERE job_id=? AND status IN ('queued','error')",(f.get('job'),)); msg='Removed from the queue'
+            conn.execute("DELETE FROM qbo_queue WHERE job_id=? AND org_id=? AND status IN ('queued','error')",(f.get('job'),current_org_id())); msg='Removed from the queue'
         elif a=='paylink':
             link=(f.get('pay_link') or '').strip()[:500]
             if link and not link.startswith('https://'): msg='The pay link must start with https://'
-            else: conn.execute('UPDATE jobs SET pay_link=? WHERE id=?',(link or None,f.get('job'))); msg='Pay link saved' if link else 'Pay link removed'
+            else: conn.execute('UPDATE jobs SET pay_link=? WHERE id=? AND org_id=?',(link or None,f.get('job'),current_org_id())); msg='Pay link saved' if link else 'Pay link removed'
         elif a=='ops_draft':
             fn=globals().get('ops_qbo_post')
             if callable(fn):
@@ -4288,9 +4294,11 @@ def qbo_page():
         if not r or (d['job_id'] in q and q[d['job_id']]['status']!='error'): continue
         ready.append((r,qbo_payload(conn, r)))
     conn.close()
-    body='<div class="muted">Export puts approved invoice drafts in a queue. Your bot (it has QuickBooks) creates each one as a QuickBooks draft invoice only after you OK it. Nothing is sent to clients.</div>'
+    body='<div class="muted">Export puts approved invoice drafts in a queue. Your bot (it has QuickBooks) creates each one as a QuickBooks draft invoice in this company\'s books only after you OK it. Nothing is sent to clients.</div>'
     if not sync_on:
-        body='<div class="card">QuickBooks sync is off for this company. The current connection belongs to True Sense. Datacom books stay separate until a second connection is set up.</div>'+body
+        body='<div class="card">QuickBooks sync is off for this company. Invoice drafts stay in Field Ops until sync is turned on for this company.</div>'+body
+    else:
+        body='<div class="muted">Drafts from this company go only to this company\'s QuickBooks connection. True Sense and Datacom books stay separate.</div>'+body
     body+='<h2>Ready to export</h2>'
     if ready:
         body+='<form method="post"><input type="hidden" name="action" value="export">'
@@ -4335,14 +4343,11 @@ def qbo_pending():
     if bad: return bad
     st=request.args.get('status','queued')
     if st not in ('queued','created'): return jsonify({'error':'status must be queued or created'}),400
-    try:
-        import fieldops_orgs as _orgs
-        oid=_orgs.request_org_id()
-        if not _orgs.qbo_sync_enabled(oid):
-            return jsonify([])
-        conn=get_db(); rows=conn.execute('SELECT * FROM qbo_queue WHERE status=? AND org_id=? ORDER BY queued_at',(st,oid)).fetchall(); conn.close()
-    except Exception:
-        conn=get_db(); rows=conn.execute('SELECT * FROM qbo_queue WHERE status=? ORDER BY queued_at',(st,)).fetchall(); conn.close()
+    import fieldops_orgs as _orgs
+    oid=_orgs.request_org_id()
+    if not _orgs.qbo_sync_enabled(oid):
+        return jsonify([])
+    conn=get_db(); rows=conn.execute('SELECT * FROM qbo_queue WHERE status=? AND org_id=? ORDER BY queued_at',(st,oid)).fetchall(); conn.close()
     existing=[dict(json.loads(r['payload'] or '{}'),job_id=r['job_id'],status=r['status'],qbo_invoice_id=r['qbo_invoice_id'],queued_at=r['queued_at'],org_id=r['org_id'] if 'org_id' in r.keys() else 1) for r in rows]
     fn=globals().get('ops_qbo_pending')
     if callable(fn):
@@ -4363,25 +4368,22 @@ def qbo_result():
         if res=='draft not found': return jsonify({'error':res}),404
         return jsonify({'error':res or 'bad request'}),400
     if st not in ('created','paid','error'): return jsonify({'error':'status must be created, paid or error'}),400
-    try:
-        import fieldops_orgs as _orgs
-        oid=_orgs.request_org_id()
-        if not _orgs.qbo_sync_enabled(oid):
-            return jsonify({'error':'QuickBooks sync is off for this company'}),403
-        conn=get_db(); x=conn.execute('SELECT * FROM qbo_queue WHERE job_id=? AND org_id=?',(jid,oid)).fetchone()
-    except Exception:
-        conn=get_db(); x=conn.execute('SELECT * FROM qbo_queue WHERE job_id=?',(jid,)).fetchone()
+    import fieldops_orgs as _orgs
+    oid=_orgs.request_org_id()
+    if not _orgs.qbo_sync_enabled(oid):
+        return jsonify({'error':'QuickBooks sync is off for this company'}),403
+    conn=get_db(); x=conn.execute('SELECT * FROM qbo_queue WHERE job_id=? AND org_id=?',(jid,oid)).fetchone()
     if not x: conn.close(); return jsonify({'error':'job not in queue'}),404
     pick=globals().get('pick_pay_link')
     link=pick(d) if callable(pick) else str(d.get('pay_link') or d.get('invoiceLink') or '').strip()[:500]
     if link is None or (link and not str(link).startswith('https://')): conn.close(); return jsonify({'error':'pay_link must be https'}),400
     link=link or ''
     tot=d.get('total'); bal=d.get('balance')
-    conn.execute('UPDATE qbo_queue SET status=?,qbo_invoice_id=COALESCE(?,qbo_invoice_id),doc_number=COALESCE(?,doc_number),total=COALESCE(?,total),balance=COALESCE(?,balance),note=?,updated_at=? WHERE job_id=?',
-                 (st,(str(d['qbo_invoice_id'])[:40] if d.get('qbo_invoice_id') else None),(str(d['doc_number'])[:40] if d.get('doc_number') else None),(fnum(tot) if tot is not None else None),(fnum(bal) if bal is not None else None),str(d.get('note') or '')[:300],now_local_str(),jid))
-    if link: conn.execute('UPDATE jobs SET pay_link=? WHERE id=?',(link,jid))
-    if st=='paid': conn.execute('UPDATE jobs SET paid_at=COALESCE(paid_at,?) WHERE id=?',(now_local_str(),jid))
-    conn.execute('UPDATE invoice_drafts SET status=? WHERE job_id=?',({'created':'in_quickbooks','paid':'paid','error':'ready_for_review'}[st],jid))
+    conn.execute('UPDATE qbo_queue SET status=?,qbo_invoice_id=COALESCE(?,qbo_invoice_id),doc_number=COALESCE(?,doc_number),total=COALESCE(?,total),balance=COALESCE(?,balance),note=?,updated_at=? WHERE job_id=? AND org_id=?',
+                 (st,(str(d['qbo_invoice_id'])[:40] if d.get('qbo_invoice_id') else None),(str(d['doc_number'])[:40] if d.get('doc_number') else None),(fnum(tot) if tot is not None else None),(fnum(bal) if bal is not None else None),str(d.get('note') or '')[:300],now_local_str(),jid,oid))
+    if link: conn.execute('UPDATE jobs SET pay_link=? WHERE id=? AND org_id=?',(link,jid,oid))
+    if st=='paid': conn.execute('UPDATE jobs SET paid_at=COALESCE(paid_at,?) WHERE id=? AND org_id=?',(now_local_str(),jid,oid))
+    conn.execute('UPDATE invoice_drafts SET status=? WHERE job_id=? AND org_id=?',({'created':'in_quickbooks','paid':'paid','error':'ready_for_review'}[st],jid,oid))
     conn.commit(); conn.close(); return jsonify({'ok':True})
 
 def stock_locations(): return ['Shop']+['Truck: '+n for n in sub_logins()]
@@ -5443,13 +5445,10 @@ def qbo_monthly_api():
     try: rows=parse_qbo_rows(d.get('months') or [])
     except (ValueError, TypeError) as e: return jsonify({'error':str(e)[:100]}),400
     if not rows: return jsonify({'error':'months required'}),400
-    try:
-        import fieldops_orgs as _orgs
-        oid=_orgs.request_org_id()
-        if not _orgs.qbo_sync_enabled(oid):
-            return jsonify({'error':'QuickBooks sync is off for this company'}),403
-    except Exception:
-        oid=1
+    import fieldops_orgs as _orgs
+    oid=_orgs.request_org_id()
+    if not _orgs.qbo_sync_enabled(oid):
+        return jsonify({'error':'QuickBooks sync is off for this company'}),403
     return jsonify({'ok':True,'saved':len(rows),'synced_at':save_qbo_rows(rows,'api', org_id=oid),'org_id':oid})
 
 REV_HTML = """<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Revenue</title>
@@ -6070,13 +6069,17 @@ def uploads(fn):
 @app.route('/api/invoice-drafts')
 def list_invoice_drafts():
     if not is_office(): return jsonify({'error':'office only'}),403
-    conn=get_db(); rows=conn.execute('SELECT * FROM invoice_drafts ORDER BY created_at DESC').fetchall(); conn.close()
+    oid=current_org_id()
+    conn=get_db(); rows=conn.execute('SELECT * FROM invoice_drafts WHERE org_id=? ORDER BY created_at DESC',(oid,)).fetchall(); conn.close()
     return jsonify([dict(json.loads(r['package']),draft_status=r['status'],draft_created_at=r['created_at']) for r in rows])
 
 @app.route('/api/jobs/<job_id>/invoice-draft')
 def get_invoice_draft(job_id):
     if not is_office(): return jsonify({'error':'office only'}),403
-    conn=get_db(); r=conn.execute('SELECT * FROM invoice_drafts WHERE job_id=?',(job_id,)).fetchone(); conn.close()
+    oid=current_org_id()
+    conn=get_db()
+    r=conn.execute('SELECT d.* FROM invoice_drafts d JOIN jobs j ON j.id=d.job_id WHERE d.job_id=? AND IFNULL(d.org_id,j.org_id)=?',(job_id,oid)).fetchone()
+    conn.close()
     if not r: return ('',404)
     return jsonify(dict(json.loads(r['package']),draft_status=r['status'],draft_created_at=r['created_at']))
 

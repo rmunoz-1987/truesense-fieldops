@@ -507,15 +507,43 @@ class OrgTests(unittest.TestCase):
             self.assertNotIn('DC-2026-9001', jobs)
             r = self.c.get('/api/qbo/pending?org_id=2', headers=h)
             self.assertEqual(r.status_code, 200)
-            self.assertEqual(r.get_json(), [])
-            r = self.c.post('/api/qbo/result', json={'job_id': 'DC-2026-9001', 'status': 'created', 'org_id': 2}, headers=h)
-            self.assertEqual(r.status_code, 403)
+            jobs = [x.get('job_id') for x in r.get_json()]
+            self.assertEqual(jobs, ['DC-2026-9001'])
+            self.assertNotIn('TS-2026-9001', jobs)
+            # A Datacom job reported against the True Sense connection must not move.
+            r = self.c.post('/api/qbo/result', json={
+                'job_id': 'DC-2026-9001', 'status': 'created', 'qbo_invoice_id': '99'}, headers=h)
+            self.assertEqual(r.status_code, 404)
+            conn = fo.get_db()
+            self.assertEqual(conn.execute(
+                "SELECT status FROM qbo_queue WHERE job_id='DC-2026-9001'").fetchone()['status'], 'queued')
+            conn.close()
+            # Datacom drafts target the Datacom org only.
+            r = self.c.post('/api/qbo/result', json={
+                'job_id': 'DC-2026-9001', 'status': 'created', 'org_id': 2,
+                'qbo_invoice_id': 'DCINV-1'}, headers=h)
+            self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+            # A True Sense job reported against Datacom must not move.
+            r = self.c.post('/api/qbo/result', json={
+                'job_id': 'TS-2026-9001', 'status': 'created', 'org_id': 2,
+                'qbo_invoice_id': 'TSINV-BAD'}, headers=h)
+            self.assertEqual(r.status_code, 404)
+            conn = fo.get_db()
+            ts = conn.execute("SELECT status,qbo_invoice_id FROM qbo_queue WHERE job_id='TS-2026-9001'").fetchone()
+            self.assertEqual(ts['status'], 'queued')
+            self.assertFalse(ts['qbo_invoice_id'])
+            dc = conn.execute("SELECT status,qbo_invoice_id,org_id FROM qbo_queue WHERE job_id='DC-2026-9001'").fetchone()
+            self.assertEqual(dc['status'], 'created')
+            self.assertEqual(dc['qbo_invoice_id'], 'DCINV-1')
+            self.assertEqual(dc['org_id'], 2)
+            conn.close()
         finally:
             os.environ.pop('QBO_SYNC_KEY', None)
-        # Datacom QBO page says sync is off
+        login(self.c)
         self.switch(2)
         html = self.c.get('/qbo').get_data(as_text=True)
-        self.assertIn('QuickBooks sync is off', html)
+        self.assertNotIn('QuickBooks sync is off', html)
+        self.assertIn("this company's QuickBooks", html)
         self.c.get('/logout')
 
     def test_shared_catalog_and_blank_datacom_supplier(self):
@@ -748,6 +776,126 @@ class OrgTests(unittest.TestCase):
         self.assertIn('value="463208"', html)
         self.assertNotIn('value="44125"', html)
         self.c.get('/logout')
+
+
+    def test_qbo_import_and_monthly_stay_in_org(self):
+        """Same QBO estimate number can exist in both orgs; revenue rows do not cross."""
+        os.environ['QBO_SYNC_KEY'] = 'test-qbo-key-xyz'
+        try:
+            h = {'X-Sync-Key': 'test-qbo-key-xyz'}
+            ts_est = {
+                'Id': '258', 'DocNumber': '1024', 'TxnDate': '2026-11-21',
+                'TxnStatus': 'Pending',
+                'CustomerRef': {'name': 'All Star Security', 'value': '31'},
+                'TotalAmt': 264.40,
+                'Line': [{
+                    'Id': '1', 'DetailType': 'SalesItemLineDetail',
+                    'Description': 'TS labor only', 'Amount': 264.40,
+                    'SalesItemLineDetail': {
+                        'ItemRef': {'name': 'Labor', 'value': '1'},
+                        'Qty': 1, 'UnitPrice': 264.40}}],
+            }
+            dc_est = {
+                'Id': '258', 'DocNumber': '1024', 'TxnDate': '2026-11-21',
+                'TxnStatus': 'Pending',
+                'CustomerRef': {'name': 'Datacom Test Customer', 'value': '9'},
+                'TotalAmt': 525.00,
+                'Line': [{
+                    'Id': '1', 'DetailType': 'SalesItemLineDetail',
+                    'Description': 'DC cabling only', 'Amount': 525.00,
+                    'SalesItemLineDetail': {
+                        'ItemRef': {'name': 'Labor', 'value': '1'},
+                        'Qty': 1, 'UnitPrice': 525.00}}],
+            }
+            r = self.c.post('/api/qbo/import-estimates', json={'estimates': [ts_est]}, headers=h)
+            self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+            self.assertEqual(r.get_json()['imported'], 1)
+            self.assertEqual(r.get_json()['org_id'], 1)
+            r = self.c.post('/api/qbo/import-estimates?org_id=2',
+                            json={'estimates': [dc_est], 'org_id': 2}, headers=h)
+            self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+            data = r.get_json()
+            self.assertEqual(data['imported'], 1, data)
+            self.assertEqual(data['org_id'], 2)
+            conn = fo.get_db()
+            ts = conn.execute(
+                "SELECT * FROM quotes WHERE qbo_doc_number=? AND org_id=?", ('1024', 1)).fetchone()
+            dc = conn.execute(
+                "SELECT * FROM quotes WHERE qbo_doc_number=? AND org_id=?", ('1024', 2)).fetchone()
+            self.assertIsNotNone(ts)
+            self.assertIsNotNone(dc)
+            self.assertEqual(round(ts['total'], 2), 264.40)
+            self.assertEqual(round(dc['total'], 2), 525.00)
+            self.assertEqual(ts['qbo_estimate_id'], '258')
+            self.assertEqual(dc['qbo_estimate_id'], '258')
+            self.assertIn('TS labor only', ts['lines_json'])
+            self.assertIn('DC cabling only', dc['lines_json'])
+            self.assertNotIn('DC cabling only', ts['lines_json'])
+            self.assertNotIn('TS labor only', dc['lines_json'])
+            ts_co = conn.execute('SELECT name,org_id FROM companies WHERE id=?', (ts['company_id'],)).fetchone()
+            dc_co = conn.execute('SELECT name,org_id FROM companies WHERE id=?', (dc['company_id'],)).fetchone()
+            self.assertEqual(ts_co['org_id'], 1)
+            self.assertEqual(dc_co['org_id'], 2)
+            conn.close()
+
+            # Seed org 1 revenue, then write org 2 months; org 1 must stay put.
+            r = self.c.post('/api/qbo-monthly', json={
+                'months': [{'month': '2026-11', 'invoiced': 100.00, 'paid': 50.00}]}, headers=h)
+            self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+            r = self.c.post('/api/qbo-monthly?org_id=2', json={
+                'org_id': 2,
+                'months': [{'month': '2026-11', 'invoiced': 900.00, 'paid': 400.00}]}, headers=h)
+            self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+            self.assertEqual(r.get_json()['org_id'], 2)
+            conn = fo.get_db()
+            m1 = conn.execute('SELECT invoiced,paid FROM qbo_monthly WHERE org_id=? AND month=?',
+                              (1, '2026-11')).fetchone()
+            m2 = conn.execute('SELECT invoiced,paid FROM qbo_monthly WHERE org_id=? AND month=?',
+                              (2, '2026-11')).fetchone()
+            self.assertAlmostEqual(m1['invoiced'], 100.00)
+            self.assertAlmostEqual(m1['paid'], 50.00)
+            self.assertAlmostEqual(m2['invoiced'], 900.00)
+            self.assertAlmostEqual(m2['paid'], 400.00)
+            conn.close()
+
+            login(self.c)
+            self.add_db_user('Lucy Qbo', 'office', [orgs.ORG_DATACOM])
+            login(self.c, 'Lucy Qbo', 'OrgUser9!xx')
+            html = self.c.get('/quote').get_data(as_text=True)
+            self.assertIn('Datacom Test Customer', html)
+            self.assertIn('1024', html)
+            self.assertNotIn('All Star Security', html)
+            self.assertNotIn('TS labor only', html)
+            self.c.get('/logout')
+        finally:
+            os.environ.pop('QBO_SYNC_KEY', None)
+
+    def test_invoice_drafts_list_is_org_scoped(self):
+        self.seed_jobs()
+        login(self.c)
+        conn = fo.get_db()
+        now = '2026-11-29T00:00:00'
+        conn.execute(
+            "INSERT OR REPLACE INTO invoice_drafts (job_id,package,status,created_at,org_id) VALUES (?,?,?,?,?)",
+            ('TS-2026-9001', '{"job_id":"TS-2026-9001","customer":"Alpha TS Co"}', 'ready_for_review', now, 1))
+        conn.execute(
+            "INSERT OR REPLACE INTO invoice_drafts (job_id,package,status,created_at,org_id) VALUES (?,?,?,?,?)",
+            ('DC-2026-9001', '{"job_id":"DC-2026-9001","customer":"Beta DC Co"}', 'ready_for_review', now, 2))
+        conn.commit(); conn.close()
+        self.switch(1)
+        rows = self.c.get('/api/invoice-drafts').get_json()
+        ids = [r.get('job_id') for r in rows]
+        self.assertIn('TS-2026-9001', ids)
+        self.assertNotIn('DC-2026-9001', ids)
+        self.switch(2)
+        rows = self.c.get('/api/invoice-drafts').get_json()
+        ids = [r.get('job_id') for r in rows]
+        self.assertIn('DC-2026-9001', ids)
+        self.assertNotIn('TS-2026-9001', ids)
+        r = self.c.get('/api/jobs/TS-2026-9001/invoice-draft')
+        self.assertEqual(r.status_code, 404)
+        self.c.get('/logout')
+
 
 
 if __name__ == '__main__':
