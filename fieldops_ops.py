@@ -807,6 +807,7 @@ def register(fo):
                 'synthetic': int(s.get('synthetic') or 0),
                 'customer': j['customer'] or '',
                 'title': j['title'] or '',
+                'address': (j['address'] if 'address' in j.keys() else '') or '',
                 'type': j['job_type'] or 'Job',
                 'status': j['status'] or '',
                 'color': color_for(s.get('sub') or j['tech'] or ''),
@@ -1576,7 +1577,8 @@ SCHED_CSS = '''
 .sked-cell,.sked-hour,.sked-name,.sked-head{min-width:0}
 .sked-card,.tray-card,.sked-block{overflow-wrap:normal !important;word-break:normal !important;hyphens:none !important;box-sizing:border-box}
 .sked-card,.tray-card{display:block;width:100%;background:#3d4a16;color:#fff;border-radius:8px;padding:7px 8px 7px 10px;border-left:4px solid #c9a227;font-size:.8rem;line-height:1.25;margin:0 0 6px;cursor:grab;user-select:none;overflow:hidden}
-.sked-card b,.tray-card b,.sked-block b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sked-card b,.tray-card b,.sked-block b{display:block;white-space:normal;overflow-wrap:anywhere}
+.sked-card .d,.sked-block .d{display:block;white-space:normal;font-size:.75rem;opacity:.95}
 .sked-card .t,.tray-card .t,.sked-block .t{display:block;white-space:normal;font-size:.72rem}
 .sked-card b,.tray-card b{display:block;font-size:.85rem}
 .sked-card .t,.tray-card .t{opacity:.9;font-size:.75rem}
@@ -1599,7 +1601,7 @@ SCHED_CSS = '''
 .sked-day-grid{display:grid;grid-template-columns:3.5rem repeat(var(--cols),minmax(7rem,1fr));min-width:640px}
 .sked-hour-lab{padding:0 6px;font-size:.7rem;color:var(--muted);border-right:1px solid var(--line);border-bottom:1px solid #f0f0ea;height:28px}
 .sked-hour{position:relative;height:28px;border-right:1px solid var(--line);border-bottom:1px solid #f0f0ea}
-.sked-block{position:absolute;left:3px;right:3px;background:#3d4a16;color:#fff;border-radius:8px;border-left:4px solid #c9a227;padding:4px 6px;font-size:.75rem;overflow:hidden;z-index:1;cursor:grab}
+.sked-block{position:absolute;left:3px;right:3px;background:#3d4a16;color:#fff;border-radius:8px;border-left:4px solid #c9a227;padding:4px 6px;font-size:.75rem;overflow:auto;z-index:1;cursor:grab}
 .sked-block .handle{position:absolute;left:0;right:0;bottom:0;height:10px;cursor:ns-resize}
 .sked-bar{position:sticky;bottom:8px;background:#3d4a16;color:#fff;padding:10px 14px;border-radius:12px;margin-top:12px;z-index:5}
 .sked-pop{position:fixed;inset:auto 12px 12px 12px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.15);z-index:20;max-width:420px;margin:auto}
@@ -1649,11 +1651,12 @@ SCHED_JS = r'''
   let sel=null;
   function h(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
   function nice(t){if(!t)return '';const [H,M]=t.split(':');const n=+H;const ap=n>=12?'PM':'AM';const hr=((n+11)%12)+1;return hr+':'+(M||'00')+' '+ap}
+  function desc(s){const bits=[];if(s.title&&s.title!==s.customer)bits.push(s.title);if(s.address)bits.push(s.address);bits.push(s.job_id);return bits}
   function card(s, compact){
     const style='background:'+s.color+';border-left-color:#c9a227';
     const span=Number(s.span||1)>1;
     const when=span?(h(s.first||s.day)+' to '+h(s.last)+' / '+h(nice(s.start))+' to '+h(nice(s.end))):(h(nice(s.start))+' to '+h(nice(s.end)));
-    return '<div class="sked-card'+(span?' span':'')+'" draggable="false" data-id="'+h(String(s.id||0))+'" data-job="'+h(s.job_id)+'" data-day="'+h(s.day)+'" data-sub="'+h(s.sub)+'" data-start="'+h(s.start)+'" data-end="'+h(s.end)+'" data-span="'+h(String(s.span||1))+'" data-first="'+h(s.first||s.day)+'" data-last="'+h(s.last||s.day)+'" style="'+style+'"><b>'+h(s.customer||s.title||s.job_id)+'</b><div class="t">'+when+'</div></div>';
+    return '<div class="sked-card'+(span?' span':'')+'" draggable="false" data-id="'+h(String(s.id||0))+'" data-job="'+h(s.job_id)+'" data-day="'+h(s.day)+'" data-sub="'+h(s.sub)+'" data-start="'+h(s.start)+'" data-end="'+h(s.end)+'" data-span="'+h(String(s.span||1))+'" data-first="'+h(s.first||s.day)+'" data-last="'+h(s.last||s.day)+'" style="'+style+'" title="'+h([s.customer].concat(desc(s)).join(' / '))+'"><b>'+h(s.customer||s.title||s.job_id)+'</b>'+desc(s).map(x=>'<div class="d">'+h(x)+'</div>').join('')+'<div class="t">'+when+'</div></div>';
   }
   function trayCard(j){
     return '<div class="tray-card" draggable="false" data-job="'+h(j.id)+'" data-id="0"><b>'+h(j.customer||j.title||j.id)+'</b><div class="t">'+h(j.type||'Job')+' · '+h(j.id)+'</div></div>';
@@ -1742,7 +1745,8 @@ SCHED_JS = r'''
       const cols=s._cols||1, cidx=s._col||0;
       el.style.background=s.color; el.style.top=y+'px'; el.style.height=hgt+'px';
       el.style.left=((cidx/cols)*100)+'%'; el.style.right='auto'; el.style.width='calc('+(100/cols)+'% - 4px)';
-      el.innerHTML='<b>'+h(s.customer||s.title||s.job_id)+'</b><div class="t">'+h(nice(s.start))+' to '+h(nice(s.end))+'</div><div class="handle"></div>';
+      el.title=[s.customer].concat(desc(s)).join(' / ');
+      el.innerHTML='<b>'+h(s.customer||s.title||s.job_id)+'</b>'+desc(s).map(x=>'<div class="d">'+h(x)+'</div>').join('')+'<div class="t">'+h(nice(s.start))+' to '+h(nice(s.end))+'</div><div class="handle"></div>';
       cells[0].style.position='relative';
       cells[0].appendChild(el);
       el.querySelector('.handle').addEventListener('pointerdown',ev=>{
