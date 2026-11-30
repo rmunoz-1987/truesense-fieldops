@@ -2399,7 +2399,7 @@ function tplPick(){const id=document.getElementById('n-tpl').value;const x=TPLS.
 let QK=null;
 async function quickFill(){try{QK=await (await fetch('/api/quick')).json()}catch(e){return}
 const n=k=>document.getElementById('n-'+k);if(!n('id').value)n('id').value=QK.next_id;if(!n('date').value)n('date').value=QK.today;
-try{const raw=localStorage.getItem('fo_last_techs')||localStorage.getItem('fo_last_tech');const last=raw?JSON.parse(raw.startsWith('[')?raw:JSON.stringify([raw])):[]);const set=new Set(last.map(s=>String(s||'').toLowerCase()));document.querySelectorAll('input[name="n-tech"]').forEach(i=>{if(set.has((i.value||'').toLowerCase()))i.checked=true})}catch(e){}
+try{const raw=localStorage.getItem('fo_last_techs')||localStorage.getItem('fo_last_tech');const last=raw?JSON.parse(raw.startsWith('[')?raw:JSON.stringify([raw])):[];const set=new Set(last.map(s=>String(s||'').toLowerCase()));document.querySelectorAll('input[name="n-tech"]').forEach(i=>{if(set.has((i.value||'').toLowerCase()))i.checked=true})}catch(e){}
 const ty=localStorage.getItem('fo_last_type');if(ty&&!n('title').value&&[...n('type').options].some(o=>o.value===ty)){n('type').value=ty;tplOpts()}
 document.getElementById('cl-list').innerHTML=QK.clients.map(c=>'<option value="'+esc(c.name)+'"></option>').join('');
 const sel=document.getElementById('n-customer-pick');
