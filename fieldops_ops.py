@@ -1653,10 +1653,10 @@ SCHED_JS = r'''
     const style='background:'+s.color+';border-left-color:#c9a227';
     const span=Number(s.span||1)>1;
     const when=span?(h(s.first||s.day)+' to '+h(s.last)+' / '+h(nice(s.start))+' to '+h(nice(s.end))):(h(nice(s.start))+' to '+h(nice(s.end)));
-    return '<div class="sked-card'+(span?' span':'')+'" draggable="true" data-id="'+h(String(s.id||0))+'" data-job="'+h(s.job_id)+'" data-day="'+h(s.day)+'" data-sub="'+h(s.sub)+'" data-start="'+h(s.start)+'" data-end="'+h(s.end)+'" data-span="'+h(String(s.span||1))+'" data-first="'+h(s.first||s.day)+'" data-last="'+h(s.last||s.day)+'" style="'+style+'"><b>'+h(s.customer||s.title||s.job_id)+'</b><div class="t">'+when+'</div></div>';
+    return '<div class="sked-card'+(span?' span':'')+'" draggable="false" data-id="'+h(String(s.id||0))+'" data-job="'+h(s.job_id)+'" data-day="'+h(s.day)+'" data-sub="'+h(s.sub)+'" data-start="'+h(s.start)+'" data-end="'+h(s.end)+'" data-span="'+h(String(s.span||1))+'" data-first="'+h(s.first||s.day)+'" data-last="'+h(s.last||s.day)+'" style="'+style+'"><b>'+h(s.customer||s.title||s.job_id)+'</b><div class="t">'+when+'</div></div>';
   }
   function trayCard(j){
-    return '<div class="tray-card" draggable="true" data-job="'+h(j.id)+'" data-id="0"><b>'+h(j.customer||j.title||j.id)+'</b><div class="t">'+h(j.type||'Job')+' · '+h(j.id)+'</div></div>';
+    return '<div class="tray-card" draggable="false" data-job="'+h(j.id)+'" data-id="0"><b>'+h(j.customer||j.title||j.id)+'</b><div class="t">'+h(j.type||'Job')+' · '+h(j.id)+'</div></div>';
   }
   function slotsFor(day, sub){
     return data.slots.filter(s=>s.day===day && (s.sub||'').toLowerCase()===(sub||'').toLowerCase());
@@ -1736,7 +1736,7 @@ SCHED_JS = r'''
       const hgt=Math.max(rowH,((minutes(s.end)-minutes(s.start))/step)*rowH);
       const el=document.createElement('div');
       el.className='sked-block';
-      el.draggable=true;
+      el.draggable=false;
       el.dataset.job=s.job_id; el.dataset.id=String(s.id||0); el.dataset.day=s.day; el.dataset.sub=s.sub; el.dataset.start=s.start; el.dataset.end=s.end;
       el.dataset.span=String(s.span||1); el.dataset.first=s.first||s.day; el.dataset.last=s.last||s.day;
       const cols=s._cols||1, cidx=s._col||0;
