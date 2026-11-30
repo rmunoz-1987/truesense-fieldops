@@ -1584,6 +1584,12 @@ SCHED_CSS = '''
 .sked-card .t,.tray-card .t{opacity:.9;font-size:.75rem}
 .sked-card.sel,.tray-card.sel{outline:3px solid #c9a227}
 .sked-card.span{border-radius:4px}
+html[data-org="datacom"] .sked-card,html[data-org="datacom"] .tray-card,html[data-org="datacom"] .sked-block{border-left-color:#48c0c8 !important}
+html[data-org="datacom"] .sked-card.sel,html[data-org="datacom"] .tray-card.sel,html[data-org="datacom"] .sked-block.sel{outline-color:#48c0c8}
+html[data-org="datacom"] .sked-head.today{box-shadow:inset 0 -3px 0 #48c0c8}
+html[data-org="datacom"] .sked-bar,html[data-org="datacom"] .tray-card{background:#008080}
+html[data-org="datacom"] .sked-est-item.on{border-color:#008080;background:#e8f6f6}
+html[data-org="datacom"] .sked-est-item input[type=checkbox],html[data-org="datacom"] .sked-est-pick input[type=checkbox]{accent-color:#008080}
 .sked-est-fields .sked-est-wide{grid-column:1/-1}
 .sked-est-week{min-height:44px;width:100%}
 .sked-grid{display:grid;min-width:720px}
@@ -1652,8 +1658,12 @@ SCHED_JS = r'''
   function h(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
   function nice(t){if(!t)return '';const [H,M]=t.split(':');const n=+H;const ap=n>=12?'PM':'AM';const hr=((n+11)%12)+1;return hr+':'+(M||'00')+' '+ap}
   function desc(s){const bits=[];if(s.title&&s.title!==s.customer)bits.push(s.title);if(s.address)bits.push(s.address);bits.push(s.job_id);return bits}
+  const DC=document.documentElement.dataset.org==='datacom';
+  const DC_COLORS=['#006b6b','#007a7a','#005f66','#0b6e74','#00707a','#1a6f6f','#005c5c','#0f7373'];
+  const OLIVE=['#3d4a16','#4e5230','#2f3d1a','#4a3d12','#3a4a2a','#6b5a16','#2c3a18','#4d4520'];
+  function tint(c){if(!DC)return c;const i=OLIVE.indexOf(String(c||'').toLowerCase());return DC_COLORS[i>=0?i:0]}
   function card(s, compact){
-    const style='background:'+s.color+';border-left-color:#c9a227';
+    const style='background:'+tint(s.color)+';border-left-color:'+(DC?'#48c0c8':'#c9a227');
     const span=Number(s.span||1)>1;
     const when=span?(h(s.first||s.day)+' to '+h(s.last)+' / '+h(nice(s.start))+' to '+h(nice(s.end))):(h(nice(s.start))+' to '+h(nice(s.end)));
     return '<div class="sked-card'+(span?' span':'')+'" draggable="false" data-id="'+h(String(s.id||0))+'" data-job="'+h(s.job_id)+'" data-day="'+h(s.day)+'" data-sub="'+h(s.sub)+'" data-start="'+h(s.start)+'" data-end="'+h(s.end)+'" data-span="'+h(String(s.span||1))+'" data-first="'+h(s.first||s.day)+'" data-last="'+h(s.last||s.day)+'" style="'+style+'" title="'+h([s.customer].concat(desc(s)).join(' / '))+'"><b>'+h(s.customer||s.title||s.job_id)+'</b>'+desc(s).map(x=>'<div class="d">'+h(x)+'</div>').join('')+'<div class="t">'+when+'</div></div>';
@@ -1743,7 +1753,7 @@ SCHED_JS = r'''
       el.dataset.job=s.job_id; el.dataset.id=String(s.id||0); el.dataset.day=s.day; el.dataset.sub=s.sub; el.dataset.start=s.start; el.dataset.end=s.end;
       el.dataset.span=String(s.span||1); el.dataset.first=s.first||s.day; el.dataset.last=s.last||s.day;
       const cols=s._cols||1, cidx=s._col||0;
-      el.style.background=s.color; el.style.top=y+'px'; el.style.height=hgt+'px';
+      el.style.background=tint(s.color); el.style.top=y+'px'; el.style.height=hgt+'px';
       el.style.left=((cidx/cols)*100)+'%'; el.style.right='auto'; el.style.width='calc('+(100/cols)+'% - 4px)';
       el.title=[s.customer].concat(desc(s)).join(' / ');
       el.innerHTML='<b>'+h(s.customer||s.title||s.job_id)+'</b>'+desc(s).map(x=>'<div class="d">'+h(x)+'</div>').join('')+'<div class="t">'+h(nice(s.start))+' to '+h(nice(s.end))+'</div><div class="handle"></div>';
