@@ -10,6 +10,7 @@ from flask import request, jsonify, render_template_string
 
 # Paths and prefixes an estimator may use. Everything else is 403.
 ALLOW_EXACT = {
+    '/org/switch',
     '/', '/more', '/me', '/search', '/quote', '/catalog', '/customers',
     '/sales', '/clients', '/new-job', '/tasks', '/opportunities',
     '/help', '/help/guide',
