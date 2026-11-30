@@ -4015,7 +4015,9 @@ def equipment_page():
     conn=get_db(); rows=conn.execute('SELECT * FROM equipment WHERE org_id=? ORDER BY LOWER(client),LOWER(site),device',(current_org_id(),)).fetchall()
     jrow=conn.execute('SELECT * FROM jobs WHERE id=? AND org_id=?',(job,current_org_id())).fetchone() if job else None; conn.close()
     if site: rows=[r for r in rows if ckey(r['site'])==ckey(site)]
-    body=''
+    q=(request.args.get('q') or '').strip().lower()
+    if q: rows=[r for r in rows if q in ' '.join(str(r[k] or '') for k in ('client','site','job_id','device','model','serial','mac','ip','asbuilt_label','notes')).lower()]
+    body='<form method="get" style="display:flex;gap:8px"><input name="q" value="%s" placeholder="Search client, site, model, serial, MAC, IP"><button class="big-btn" style="width:auto">Search</button></form>'%h(request.args.get('q') or '')
     if jrow: body+='<form method="post" action="/equipment/import/%s"><button class="big-btn">Add devices from this job as-built</button></form>'%h(jrow['id'])
     body+='<a class="big-btn gray" href="/equipment/new?%s">+ Add Equipment</a>'%urllib.parse.urlencode({'site':site or (jrow['address'] if jrow else ''),'client':(jrow['customer'] if jrow else ''),'job_id':job})
     if site: body+='<a class="big-btn gray" href="/equipment">Show all sites</a>'
@@ -4023,7 +4025,7 @@ def equipment_page():
     for r in rows: groups.setdefault((r['client'] or '', r['site'] or ''),[]).append(r)
     for (c,st),rs in groups.items():
         body+='<h2>%s</h2><div class="muted">%s</div>'%(h(c or 'No client'),h(st))+''.join(eq_card(r,True) for r in rs)
-    if not rows: body+='<div class="card">No equipment yet.</div>'
+    if not rows: body+='<div class="card">%s</div>'%('Nothing matches that search.' if q else 'No equipment yet.')
     return ops_page('Equipment'+(' at '+site if site else ''), body, back=('/?job='+urllib.parse.quote(job)) if job else '/', msg=request.args.get('msg',''))
 
 @app.route('/equipment/<eid>', methods=['GET','POST'])
