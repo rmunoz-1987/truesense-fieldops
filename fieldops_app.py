@@ -5802,6 +5802,11 @@ input,select{width:100%;padding:12px;border:1px solid #ddd;border-radius:10px;fo
 <h2>Time Log (office only)</h2><a class="btn" href="{{ '/?job='+job if job else '/' }}">Back</a>
 <form method="get"><div style="display:flex;gap:8px"><input name="job" value="{{ job }}" placeholder="Job ID (blank = all)"><select name="flag"><option value="">All</option><option value="1"{% if flagged %} selected{% endif %}>Flagged only</option></select></div><button class="btn" type="submit">Show</button></form>
 {% if msg %}<div class="job" style="font-weight:700;color:{{ '#2e7d32' if ok else '#b00020' }}">{{ msg }}</div>{% endif %}
+<details class="job"{% if not punches %} open{% endif %}><summary>Add time for someone</summary>
+<form method="post" action="/timelog/add"><label>Person</label><input name="sub" list="tl-people" required maxlength="80" placeholder="Juan Viera"><datalist id="tl-people">{% for n in people %}<option value="{{ n }}">{% endfor %}</datalist>
+<label>Job</label><select name="job_id" required>{% for j in jobs %}<option value="{{ j.id }}"{% if j.id==job %} selected{% endif %}>{{ j.id }} &middot; {{ j.customer or j.title }}</option>{% endfor %}</select>
+<div style="display:flex;gap:8px"><div style="flex:1"><label>In</label><input type="datetime-local" name="in_at" required></div><div style="flex:1"><label>Out</label><input type="datetime-local" name="out_at" required></div></div>
+<label>Note</label><input name="note" maxlength="300" placeholder="No phone, entered by office"><button class="btn gold" type="submit">Save time</button></form></details>
 {% for p in punches %}<div class="job"><div><b>{{ p.sub_name }}</b> &middot; Job <a href="/?job={{ p.job_id }}">{{ p.job_id }}</a> &middot; {{ p.hours }} hrs{% if not p.out_at %} <span class="flag">(still clocked in)</span>{% endif %}</div>
 <div>In: {{ p.in_local }}{% if p.in_dist %} &middot; {{ p.in_dist }} from site{% endif %}{% if p.in_flag %} <span class="flag">{{ p.in_flag }}</span>{% endif %}</div>
 <div>Out: {{ p.out_local or '-' }}{% if p.out_dist %} &middot; {{ p.out_dist }} from site{% endif %}{% if p.out_flag %} <span class="flag">{{ p.out_flag }}</span>{% endif %}</div>
@@ -5823,7 +5828,29 @@ def timelog_page(msg=None, ok=True):
         p=dict(r); p.update(sub_name=nice_name(r['sub']),hours=round((r['minutes'] or 0)/60,2),in_local=utc_to_local(r['in_at']),out_local=utc_to_local(r['out_at']),
             in_dist=dist_text(r['in_ft']),out_dist=dist_text(r['out_ft']),edited_local=utc_to_local(r['edited_at']),
             in_val=utc_to_local(r['in_at'],'%Y-%m-%dT%H:%M'),out_val=utc_to_local(r['out_at'],'%Y-%m-%dT%H:%M')); ps.append(p)
-    return render_template_string(TIMELOG_HTML, punches=ps, job=job, flagged=flagged, msg=msg, ok=ok)
+    conn=get_db(); oid=current_org_id()
+    jobs=[dict(x) for x in conn.execute("SELECT id,customer,title FROM jobs WHERE org_id=? AND status!='completed' ORDER BY IFNULL(scheduled_date,'') DESC, id DESC LIMIT 200",(oid,)).fetchall()]
+    people=sorted({(x['name'] or '').strip() for x in conn.execute('SELECT name FROM assignable_techs').fetchall()} - {''}) if conn.execute("SELECT name FROM sqlite_master WHERE name='assignable_techs'").fetchone() else []
+    conn.close()
+    return render_template_string(TIMELOG_HTML, punches=ps, job=job, flagged=flagged, msg=msg, ok=ok, jobs=jobs, people=people)
+
+@app.route('/timelog/add', methods=['POST'])
+def timelog_add():
+    if not is_office(): return ('',403)
+    who=(request.form.get('sub') or '').strip()[:80]; jid=(request.form.get('job_id') or '').strip()[:60]
+    note=(request.form.get('note') or '').strip()[:300] or 'Entered by office'
+    try:
+        ia=local_to_utc(request.form.get('in_at') or ''); oa=local_to_utc(request.form.get('out_at') or '')
+    except Exception: return timelog_page(msg='Not saved. Check the times.', ok=False)
+    if not who or not jid: return timelog_page(msg='Not saved. Pick a person and job.', ok=False)
+    if oa<ia: return timelog_page(msg='Not saved. Out is before In.', ok=False)
+    conn=get_db(); row=conn.execute('SELECT * FROM jobs WHERE id=? AND org_id=?',(jid,current_org_id())).fetchone()
+    if not row: conn.close(); return timelog_page(msg='Not saved. Job not found.', ok=False)
+    mins=punch_minutes(ia,oa)
+    conn.execute('INSERT INTO time_punches (job_id,sub,in_at,out_at,minutes,in_flag,edit_note,edited_by,edited_at) VALUES (?,?,?,?,?,?,?,?,?)',(jid,who,ia,oa,mins,'',note,me(),datetime.utcnow().isoformat(timespec='seconds')))
+    add_hours_for(conn, row, who, mins)
+    conn.commit(); conn.close()
+    return timelog_page(msg='Saved %s hours for %s.' % (round(mins/60,2), who))
 
 @app.route('/timelog/edit/<int:pid>', methods=['POST'])
 def timelog_edit(pid):
