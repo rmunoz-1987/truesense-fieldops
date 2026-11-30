@@ -49,6 +49,13 @@ def init_schema(conn):
         "id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, actor TEXT, action TEXT, "
         "user_name TEXT, user_key TEXT, user_id INTEGER, detail TEXT)"
     )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS assignable_techs ("
+        "name_key TEXT PRIMARY KEY, name TEXT NOT NULL, "
+        "can_assign INTEGER NOT NULL DEFAULT 0, has_login INTEGER NOT NULL DEFAULT 1, "
+        "updated_at TEXT)"
+    )
+    seed_assignable(conn)
 
 
 def password_ok(pw):
@@ -143,6 +150,151 @@ def env_entries(fo):
     return out
 
 
+
+def set_assignable(conn, name, can_assign=True, has_login=None):
+    """Mark a person as assignable on jobs. Works for Render logins, database users, and lanes with no login."""
+    name = nice(name)
+    key = nkey(name)
+    if not key:
+        return None, 'Name is required.'
+    row = conn.execute('SELECT * FROM assignable_techs WHERE name_key=?', (key,)).fetchone()
+    if has_login is None:
+        login = int(row['has_login']) if row else 1
+    else:
+        login = 1 if has_login else 0
+    if row:
+        conn.execute(
+            'UPDATE assignable_techs SET name=?, can_assign=?, has_login=?, updated_at=? WHERE name_key=?',
+            (name or row['name'], 1 if can_assign else 0, login, _now(), key))
+    else:
+        conn.execute(
+            'INSERT INTO assignable_techs (name_key,name,can_assign,has_login,updated_at) VALUES (?,?,?,?,?)',
+            (key, name, 1 if can_assign else 0, login, _now()))
+    return conn.execute('SELECT * FROM assignable_techs WHERE name_key=?', (key,)).fetchone(), None
+
+
+def is_assignable(conn, name, org_id=None):
+    key = nkey(name)
+    if not key:
+        return False
+    row = conn.execute('SELECT can_assign FROM assignable_techs WHERE name_key=?', (key,)).fetchone()
+    if not row or not int(row['can_assign'] or 0):
+        return False
+    if org_id is None:
+        return True
+    try:
+        import fieldops_orgs as _orgs
+        return _orgs.user_can_org(conn, key, org_id)
+    except Exception:
+        return True
+
+
+def assignable_names(conn, org_id=None):
+    """Names that should appear on the schedule and in assign lists for this company."""
+    names, seen = [], set()
+    for r in conn.execute('SELECT name, name_key FROM assignable_techs WHERE can_assign=1 ORDER BY name COLLATE NOCASE'):
+        key = r['name_key']
+        if key in seen:
+            continue
+        if org_id is not None:
+            try:
+                import fieldops_orgs as _orgs
+                if not _orgs.user_can_org(conn, key, org_id):
+                    continue
+            except Exception:
+                pass
+        names.append(r['name'])
+        seen.add(key)
+    return names
+
+
+def assignable_rows(conn):
+    try:
+        return list(conn.execute('SELECT * FROM assignable_techs ORDER BY name COLLATE NOCASE'))
+    except Exception:
+        return []
+
+
+def _name_exists_as_person(conn, key):
+    if conn.execute('SELECT 1 FROM app_users WHERE name_key=?', (key,)).fetchone():
+        return True
+    try:
+        if conn.execute("SELECT 1 FROM jobs WHERE lower(trim(tech))=?", (key,)).fetchone():
+            return True
+    except Exception:
+        pass
+    try:
+        if conn.execute("SELECT 1 FROM job_slots WHERE lower(trim(sub))=?", (key,)).fetchone():
+            return True
+    except Exception:
+        pass
+    try:
+        if conn.execute("SELECT 1 FROM subs WHERE key=?", (key,)).fetchone():
+            return True
+    except Exception:
+        pass
+    if conn.execute('SELECT 1 FROM assignable_techs WHERE name_key=?', (key,)).fetchone():
+        return True
+    return False
+
+
+def seed_assignable(conn):
+    """Roland is assignable in both companies. Field logins stay assignable. Juan Viera gets a lane in both; no login is created if he does not already exist."""
+    try:
+        import fieldops_app as fo
+        office = set(fo.OFFICE_NAMES or [])
+        for k in sorted(fo.USERS or {}):
+            name = fo.nice_name(k)
+            default_on = (k not in office) or (k == 'roland')
+            row = conn.execute('SELECT 1 FROM assignable_techs WHERE name_key=?', (k,)).fetchone()
+            if not row:
+                set_assignable(conn, name, can_assign=default_on, has_login=True)
+    except Exception:
+        pass
+    row = conn.execute('SELECT * FROM assignable_techs WHERE name_key=?', ('roland',)).fetchone()
+    if not row:
+        set_assignable(conn, 'Roland', can_assign=True, has_login=True)
+    juan_key = 'juan viera'
+    existed = False
+    try:
+        existed = _name_exists_as_person(conn, juan_key)
+    except Exception:
+        existed = False
+    # existed is True if he is already in assignable_techs too; for first seed that's False.
+    row = conn.execute('SELECT * FROM assignable_techs WHERE name_key=?', (juan_key,)).fetchone()
+    had_row = bool(row)
+    if not row:
+        # Look again without counting assignable_techs
+        existed = False
+        try:
+            if conn.execute('SELECT 1 FROM app_users WHERE name_key=?', (juan_key,)).fetchone():
+                existed = True
+            elif conn.execute("SELECT 1 FROM jobs WHERE lower(trim(tech))=?", (juan_key,)).fetchone():
+                existed = True
+            elif conn.execute("SELECT 1 FROM job_slots WHERE lower(trim(sub))=?", (juan_key,)).fetchone():
+                existed = True
+            elif conn.execute("SELECT 1 FROM subs WHERE key=?", (juan_key,)).fetchone():
+                existed = True
+        except Exception:
+            pass
+        set_assignable(conn, 'Juan Viera', can_assign=True, has_login=existed)
+    else:
+        has_login = 1 if int(row['has_login'] or 0) else 0
+        try:
+            if conn.execute('SELECT 1 FROM app_users WHERE name_key=?', (juan_key,)).fetchone():
+                has_login = 1
+        except Exception:
+            pass
+        conn.execute(
+            'UPDATE assignable_techs SET can_assign=1, has_login=?, name=? WHERE name_key=?',
+            (has_login, row['name'] or 'Juan Viera', juan_key))
+    try:
+        import fieldops_orgs as _orgs
+        _orgs.set_user_orgs(conn, juan_key, [_orgs.ORG_TRUE_SENSE, _orgs.ORG_DATACOM])
+    except Exception:
+        pass
+
+
 def add_user(conn, name, role, password, created_by, env_keys=None):
     name = nice(name)
     key = nkey(name)
@@ -166,6 +318,10 @@ def add_user(conn, name, role, password, created_by, env_keys=None):
     try:
         import fieldops_orgs as _orgs
         _orgs.set_user_orgs(conn, key, [ _orgs.ORG_TRUE_SENSE ])
+    except Exception:
+        pass
+    try:
+        set_assignable(conn, name, can_assign=(role == 'field'), has_login=True)
     except Exception:
         pass
     return row, None
@@ -345,15 +501,27 @@ def register(fo):
         body = ''
         if msg:
             body += '<div class="plat-msg">%s</div>' % h(msg)
-        body += '<p class="muted">Render logins stay in place and cannot be edited here. Database users work alongside them. Login lockout still applies.</p>'
+        flags = {r['name_key']: r for r in assignable_rows(conn)}
+        def assign_form(key, name, checked):
+            return (
+                '<form method="post" action="/users/assignable" class="plat-org-form" style="margin:8px 0 4px">'
+                '<input type="hidden" name="name" value="%s">'
+                '<label style="display:inline-flex;align-items:center;gap:8px;font-weight:600">'
+                '<input type="checkbox" name="can_assign" value="1"%s style="width:auto"> Can be assigned to jobs</label> '
+                '<button type="submit" class="plat-link-btn">Save</button></form>'
+            ) % (h(name), ' checked' if checked else '')
+        body += '<p class="muted">Render logins stay in place and passwords cannot be edited here. You can turn Can be assigned to jobs on so a person gets their own schedule lane. Database users work alongside them. Login lockout still applies.</p>'
         body += '<div class="plat-panel"><h2>Render logins</h2>'
         if env:
             body += '<ul class="plat-list">'
             for e in env:
+                flag = flags.get(e['name_key'])
+                on = bool(flag and int(flag['can_assign'] or 0))
                 body += (
                     '<li><b>%s</b> <span class="plat-pill">%s</span>'
-                    '<div class="muted">Set in Render. Password is not shown. Role comes from OFFICE_NAMES. Companies: %s.</div></li>'
-                    % (h(e['name']), role_label(e['role']), h(org_labels_for(conn, e['name_key']))))
+                    '<div class="muted">Set in Render. Password is not shown. Role comes from OFFICE_NAMES. Companies: %s.</div>%s</li>'
+                    % (h(e['name']), role_label(e['role']), h(org_labels_for(conn, e['name_key'])),
+                       assign_form(e['name_key'], e['name'], on)))
             body += '</ul>'
         else:
             body += '<div class="muted">No Render NAME_PASSWORD logins are set.</div>'
@@ -375,6 +543,9 @@ def register(fo):
                     '<form method="post" action="/users/%d/orgs" class="plat-org-form" style="margin:8px 0 4px">'
                     '%s<button type="submit" class="plat-link-btn">Save companies</button></form>'
                 ) % (r['id'], org_checkboxes(h, assigned))
+                flag = flags.get(r['name_key'])
+                on = bool(flag and int(flag['can_assign'] or 0))
+                body += assign_form(r['name_key'], r['name'], on)
                 if r['active']:
                     body += (
                         '<div class="plat-mini-actions">'
@@ -407,6 +578,32 @@ def register(fo):
             '%s'
             '<button class="plat-btn plat-btn-gold" type="submit">Add user</button></form>'
         ) % org_checkboxes(h, [1])
+        body += '</div>'
+        known = {e['name_key'] for e in env} | {r['name_key'] for r in db_rows}
+        lanes = [r for r in flags.values() if r['name_key'] not in known]
+        body += '<div class="plat-panel"><h2>Schedule lanes</h2>'
+        body += '<p class="muted">People who can be assigned to jobs without a Field Ops login. They get a lane on the schedule. They cannot sign in or open My Jobs until they have a login.</p>'
+        if lanes:
+            body += '<ul class="plat-list">'
+            for r in lanes:
+                on = bool(int(r['can_assign'] or 0))
+                assigned = []
+                try:
+                    import fieldops_orgs as _orgs
+                    assigned = _orgs.orgs_for_key(conn, r['name_key'])
+                except Exception:
+                    assigned = [1, 2]
+                body += '<li><b>%s</b> <span class="plat-pill">No login</span>' % h(r['name'])
+                body += (
+                    '<form method="post" action="/users/assignable-orgs" class="plat-org-form" style="margin:8px 0 4px">'
+                    '<input type="hidden" name="name" value="%s">%s'
+                    '<button type="submit" class="plat-link-btn">Save companies</button></form>'
+                ) % (h(r['name']), org_checkboxes(h, assigned))
+                body += assign_form(r['name_key'], r['name'], on)
+                body += '</li>'
+            body += '</ul>'
+        else:
+            body += '<div class="muted">None yet.</div>'
         body += '</div>'
         conn.close()
         return body
@@ -566,4 +763,36 @@ def register(fo):
         conn.close()
         return fo.ops_page('Delete %s' % row['name'], body, back='/users')
 
+    @app.route('/users/assignable', methods=['POST'])
+    def users_assignable():
+        gate = office_only()
+        if gate:
+            return gate
+        name = (request.form.get('name') or '').strip()
+        can = request.form.get('can_assign') in ('1', 'on', 'true', 'yes')
+        conn = fo.get_db()
+        row, err = set_assignable(conn, name, can_assign=can)
+        msg = err or ('%s can be assigned to jobs.' % (row['name'] if row and can else name)
+                      if can else '%s is not assigned to jobs.' % name)
+        if not err:
+            conn.commit()
+        conn.close()
+        return redirect('/users')
 
+    @app.route('/users/assignable-orgs', methods=['POST'])
+    def users_assignable_orgs():
+        gate = office_only()
+        if gate:
+            return gate
+        name = (request.form.get('name') or '').strip()
+        conn = fo.get_db()
+        err = None
+        try:
+            import fieldops_orgs as _orgs
+            err = _orgs.set_user_orgs(conn, nkey(name), request.form.getlist('org_id'))
+        except Exception:
+            err = 'Could not save companies.'
+        if not err:
+            conn.commit()
+        conn.close()
+        return redirect('/users')

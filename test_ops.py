@@ -211,5 +211,96 @@ class OpsTests(unittest.TestCase):
         self.assertIn(r.status_code, (302, 303))
 
 
+    def test_multi_day_span_overlap_and_my_jobs(self):
+        self.login()
+        self._job('TS-2026-9010', customer='Week Job Co', tech='', scheduled=None, sale=0)
+        self._job('TS-2026-9011', customer='Overlap Co', tech='', scheduled=None, sale=0)
+        start = '2026-11-30'  # Monday
+        r = self.c.post('/api/schedule/slots', json={
+            'job_id': 'TS-2026-9010', 'day': start, 'all_week': True,
+            'sub': 'Woody Rodriguez', 'start': '08:00', 'end': '16:30', 'notify': False,
+        })
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        conn = fo.get_db()
+        days = [row['day'] for row in conn.execute(
+            "SELECT day FROM job_slots WHERE job_id='TS-2026-9010' ORDER BY day")]
+        self.assertEqual(days, ['2026-11-30','2026-12-01','2026-12-02','2026-12-03','2026-12-04','2026-12-05','2026-12-06'])
+        job = conn.execute("SELECT scheduled_date, scheduled_end, tech FROM jobs WHERE id='TS-2026-9010'").fetchone()
+        self.assertEqual(job['scheduled_date'], '2026-11-30')
+        self.assertEqual(job['scheduled_end'], '2026-12-06')
+        self.assertEqual(job['tech'], 'Woody Rodriguez')
+        conn.close()
+
+        # Same days, same lane, second job is allowed (stacked, not blocked)
+        r = self.c.post('/api/schedule/slots', json={
+            'job_id': 'TS-2026-9011', 'day': start, 'end_day': '2026-12-02',
+            'sub': 'Woody Rodriguez', 'start': '09:00', 'end': '15:00', 'notify': False,
+        })
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        conn = fo.get_db()
+        n = conn.execute("SELECT COUNT(*) FROM job_slots WHERE day='2026-11-30' AND lower(trim(sub))='woody rodriguez'").fetchone()[0]
+        self.assertGreaterEqual(n, 2)
+        conn.close()
+
+        # End before start is rejected
+        r = self.c.post('/api/schedule/slots', json={
+            'job_id': 'TS-2026-9010', 'day': '2026-12-04', 'end_day': '2026-12-01',
+            'sub': 'Woody Rodriguez', 'start': '08:00', 'end': '16:00', 'notify': False,
+        })
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('after the start', (r.get_json() or {}).get('error', '').lower())
+
+        # Same-day end time must be later
+        r = self.c.post('/api/schedule/slots', json={
+            'job_id': 'TS-2026-9010', 'day': '2026-12-01', 'end_day': '2026-12-01',
+            'sub': 'Woody Rodriguez', 'start': '16:00', 'end': '08:00', 'notify': False,
+        })
+        self.assertEqual(r.status_code, 400)
+
+        # Drag the week job later by 2 days; all slots shift
+        r = self.c.post('/api/schedule/slots', json={
+            'job_id': 'TS-2026-9010', 'from_day': '2026-11-30', 'day': '2026-12-02',
+            'sub': 'Woody Rodriguez', 'move_span': True, 'notify': False,
+        })
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        conn = fo.get_db()
+        days = [row['day'] for row in conn.execute(
+            "SELECT day FROM job_slots WHERE job_id='TS-2026-9010' ORDER BY day")]
+        self.assertEqual(days[0], '2026-12-02')
+        self.assertEqual(days[-1], '2026-12-08')
+        self.assertEqual(len(days), 7)
+        conn.close()
+
+        # Sub sees the job on every day it covers
+        self.c.get('/logout')
+        self.login('Woody Rodriguez', 'TestPass1234')
+        jobs = self.c.get('/api/jobs').get_json()
+        found = [j for j in jobs if j.get('id') == 'TS-2026-9010']
+        self.assertTrue(found)
+        self.assertIn('2026-12-04', found[0].get('schedule_days') or [])
+        self.assertIn('2026-12-08', found[0].get('schedule_days') or [])
+        self.assertTrue(found[0].get('scheduled_end'))
+        # grouped on My Jobs page by appearing under later days too — schedule_days is what the list uses
+        home = self.c.get('/').status_code
+        self.assertEqual(home, 200)
+        sked = self.c.get('/my-schedule')
+        self.assertEqual(sked.status_code, 200)
+        self.assertIn('Week Job Co', sked.get_data(as_text=True))
+
+    def test_schedule_form_has_end_date_and_all_week(self):
+        self.login()
+        html = self.c.get('/schedule').get_data(as_text=True)
+        self.assertIn('All week', html)
+        self.assertIn('End date', html)
+        self.assertIn('Start date', html)
+        self.assertIn('Daily start', html)
+        html = self.c.get('/new-job').get_data(as_text=True)
+        self.assertIn('id="n-end"', html)
+        self.assertIn('All week', html)
+        html = self.c.get('/').get_data(as_text=True)
+        self.assertIn('id="r-end"', html)
+        self.assertIn('Save schedule', html)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -128,6 +128,15 @@ def init_schema(conn):
         notes TEXT,
         UNIQUE(sub, week_start)
     )''')
+    try:
+        cols = {r[1] for r in conn.execute('PRAGMA table_info(jobs)')}
+        if 'scheduled_end' not in cols:
+            conn.execute('ALTER TABLE jobs ADD COLUMN scheduled_end TEXT')
+        conn.execute(
+            "UPDATE jobs SET scheduled_end=scheduled_date "
+            "WHERE IFNULL(scheduled_end,'')='' AND IFNULL(scheduled_date,'')!=''")
+    except Exception:
+        pass
 
 
 def freeze_line(name, qty, sell):
@@ -171,12 +180,13 @@ def sub_on_job(conn, job_id, sub_key):
 
 
 def slots_in_range(conn, start, end, sub=None):
-    q = 'SELECT * FROM job_slots WHERE day>=? AND day<=?'
-    args = [start, end]
+    q = ('SELECT s.* FROM job_slots s LEFT JOIN jobs j ON j.id=s.job_id '
+         'WHERE s.day>=? AND s.day<=? AND (j.org_id=? OR j.id IS NULL)')
+    args = [start, end, _oid()]
     if sub:
-        q += ' AND lower(trim(sub))=?'
+        q += ' AND lower(trim(s.sub))=?'
         args.append(ckey(sub))
-    rows = list(conn.execute(q + ' ORDER BY day, start_time, id', args))
+    rows = list(conn.execute(q + ' ORDER BY s.day, s.start_time, s.id', args))
     have = {(r['job_id'], r['day']) for r in rows}
     # Synthetic slots for jobs that have a date and sub but no slot rows yet.
     jq = "SELECT * FROM jobs WHERE org_id=? AND status!='completed' AND scheduled_date>=? AND scheduled_date<=? AND IFNULL(scheduled_date,'')!=''"
@@ -201,10 +211,18 @@ def slots_in_range(conn, start, end, sub=None):
 def sync_job_from_slots(conn, job_id):
     slots = list(conn.execute('SELECT * FROM job_slots WHERE job_id=? ORDER BY day, start_time, id', (job_id,)))
     if not slots:
-        conn.execute('UPDATE jobs SET scheduled_date=NULL WHERE id=?', (job_id,))
+        try:
+            conn.execute('UPDATE jobs SET scheduled_date=NULL, scheduled_end=NULL WHERE id=?', (job_id,))
+        except Exception:
+            conn.execute('UPDATE jobs SET scheduled_date=NULL WHERE id=?', (job_id,))
         return
     first = slots[0]
-    conn.execute('UPDATE jobs SET scheduled_date=?, tech=? WHERE id=?', (first['day'], first['sub'] or None, job_id))
+    last_day = slots[-1]['day']
+    try:
+        conn.execute('UPDATE jobs SET scheduled_date=?, scheduled_end=?, tech=? WHERE id=?',
+                     (first['day'], last_day, first['sub'] or None, job_id))
+    except Exception:
+        conn.execute('UPDATE jobs SET scheduled_date=?, tech=? WHERE id=?', (first['day'], first['sub'] or None, job_id))
 
 
 def upsert_slot(conn, job_id, day, sub, start=DEFAULT_START, end=DEFAULT_END, slot_id=None):
@@ -254,6 +272,129 @@ def place_job(conn, job_id, day, sub, start=DEFAULT_START, end=DEFAULT_END, slot
     if len(existing) == 1 and not replace_day:
         return upsert_slot(conn, job_id, day, sub, start or existing[0]['start_time'], end or existing[0]['end_time'], existing[0]['id'])
     return upsert_slot(conn, job_id, day, sub, start, end, None)
+
+
+def week_sunday(d):
+    return week_monday(d) + timedelta(days=6)
+
+
+def resolve_span(start_day, end_day=None, days=None, all_week=False):
+    """Inclusive start/end dates. All week uses Sunday of the start's week."""
+    start = parse_day(start_day)
+    if not start:
+        return None, None, 'Pick a start date.'
+    end = parse_day(end_day) if end_day else None
+    if all_week:
+        end = week_sunday(start)
+        if end < start:
+            end = start
+    elif days not in (None, '', 0, '0'):
+        try:
+            n = int(days)
+        except (TypeError, ValueError):
+            return None, None, 'Pick a number of days.'
+        if n < 1:
+            return None, None, 'Pick a number of days.'
+        if n > 42:
+            return None, None, 'Keep a job to 42 days or fewer.'
+        end = start + timedelta(days=n - 1)
+    elif not end:
+        end = start
+    if end < start:
+        return None, None, 'The end must be after the start.'
+    if (end - start).days + 1 > 42:
+        return None, None, 'Keep a job to 42 days or fewer.'
+    return start, end, None
+
+
+def span_time_error(start, end, start_time, end_time):
+    st = parse_hhmm(start_time, DEFAULT_START)
+    en = parse_hhmm(end_time, DEFAULT_END)
+    start_dt = datetime.combine(start, datetime.strptime(st, '%H:%M').time())
+    end_dt = datetime.combine(end, datetime.strptime(en, '%H:%M').time())
+    if end_dt <= start_dt:
+        return 'The end must be after the start.'
+    return None
+
+
+def days_in_span(start, end):
+    out = []
+    d = start
+    while d <= end and len(out) < 42:
+        out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+def place_job_span(conn, job_id, start_day, end_day=None, sub='', start=DEFAULT_START, end=DEFAULT_END,
+                   days=None, all_week=False, replace=True):
+    """Create one slot per day in the range, same daily hours, same sub. Does not notify."""
+    start_d, end_d, err = resolve_span(start_day, end_day, days, all_week)
+    if err:
+        return [], err
+    err = span_time_error(start_d, end_d, start, end)
+    if err:
+        return [], err
+    sub = ' '.join((sub or '').split()).title()[:60]
+    if not sub:
+        return [], 'Pick a sub.'
+    job = conn.execute('SELECT id FROM jobs WHERE id=?', (job_id,)).fetchone()
+    if not job:
+        return [], 'Job not found.'
+    if replace:
+        conn.execute('DELETE FROM job_slots WHERE job_id=?', (job_id,))
+    created = []
+    start_t = parse_hhmm(start, DEFAULT_START)
+    end_t = parse_hhmm(end, DEFAULT_END)
+    for d in days_in_span(start_d, end_d):
+        row, err = upsert_slot(conn, job_id, d.isoformat(), sub, start_t, end_t, None)
+        if err:
+            return created, err
+        created.append(row)
+    sync_job_from_slots(conn, job_id)
+    return created, None
+
+
+def shift_job_span(conn, job_id, from_day, to_day, sub=None):
+    """Move every slot of a job by the same number of days. Optionally change the sub."""
+    slots = list(conn.execute('SELECT * FROM job_slots WHERE job_id=? ORDER BY day, id', (job_id,)))
+    if not slots:
+        return None, 'Job is not scheduled.'
+    src = parse_day(from_day) or parse_day(slots[0]['day'])
+    dest = parse_day(to_day)
+    if not src or not dest:
+        return None, 'Pick a valid day.'
+    delta = (dest - src).days
+    new_sub = ' '.join((sub or '').split()).title()[:60] if sub else None
+    rows = []
+    # Apply from the end when shifting later so days do not collide mid-update.
+    ordered = list(slots) if delta <= 0 else list(reversed(slots))
+    for s in ordered:
+        day = parse_day(s['day']) + timedelta(days=delta)
+        row, err = upsert_slot(
+            conn, job_id, day.isoformat(), new_sub or s['sub'],
+            s['start_time'] or DEFAULT_START, s['end_time'] or DEFAULT_END, s['id'])
+        if err:
+            return None, err
+        rows.append(row)
+    sync_job_from_slots(conn, job_id)
+    return rows, None
+
+
+def job_schedule_days(conn, job_id):
+    return [r['day'] for r in conn.execute(
+        'SELECT day FROM job_slots WHERE job_id=? ORDER BY day, start_time, id', (job_id,))]
+
+
+def schedule_days_for(conn, job_ids):
+    out = {}
+    ids = [j for j in (job_ids or []) if j]
+    if not ids:
+        return out
+    q = 'SELECT job_id, day FROM job_slots WHERE job_id IN (%s) ORDER BY day, id' % ','.join('?' * len(ids))
+    for r in conn.execute(q, ids):
+        out.setdefault(r['job_id'], []).append(r['day'])
+    return out
 
 
 def ensure_co_token(conn, coid):
@@ -413,11 +554,19 @@ def register(fo):
                 names.append(n); seen.add(k)
         for r in conn.execute("SELECT DISTINCT TRIM(tech) t FROM jobs WHERE org_id=? AND status!='completed' AND IFNULL(TRIM(tech),'')!=''", (_oid(),)):
             add(r['t'])
-        for r in conn.execute("SELECT DISTINCT TRIM(sub) t FROM job_slots WHERE IFNULL(TRIM(sub),'')!=''"):
+        for r in conn.execute(
+            "SELECT DISTINCT TRIM(s.sub) t FROM job_slots s JOIN jobs j ON j.id=s.job_id "
+            "WHERE j.org_id=? AND IFNULL(TRIM(s.sub),'')!=''", (_oid(),)):
             add(r['t'])
         if jobs:
             for j in jobs:
-                add(j.get('tech'))
+                add(j.get('tech') if not isinstance(j, dict) else j.get('tech'))
+        try:
+            import fieldops_users as _users
+            for n in _users.assignable_names(conn, _oid()):
+                add(n)
+        except Exception:
+            pass
         return names
 
     def fo_ops_sub_on_job(job_id, sub_key):
@@ -510,6 +659,14 @@ def register(fo):
                 'status': j['status'] or '',
                 'color': color_for(s.get('sub') or j['tech'] or ''),
             })
+        by_job = {}
+        for s in payload_slots:
+            by_job.setdefault(s['job_id'], []).append(s['day'])
+        for s in payload_slots:
+            daysj = sorted(set(by_job.get(s['job_id']) or [s['day']]))
+            s['first'] = daysj[0]
+            s['last'] = daysj[-1]
+            s['span'] = len(daysj)
         tray = [{'id': r['id'], 'customer': r['customer'] or '', 'title': r['title'] or '',
                  'type': r['job_type'] or 'Job', 'tech': r['tech'] or ''} for r in unsched]
         extra_tray = getattr(fo, 'ticket_tray_items', None)
@@ -655,10 +812,30 @@ const SKED = %(json)s;
             if slot_id == 0:
                 slot_id = None
                 # materialize a synthetic slot by creating one
-        row, err = place_job(conn, job_id, d.get('day'), d.get('sub'), d.get('start') or DEFAULT_START,
-                             d.get('end') or DEFAULT_END, slot_id)
-        if err:
-            conn.close(); return jsonify({'error': err}), 400
+        end_day = d.get('end_day') or d.get('end_date')
+        all_week = bool(d.get('all_week') or d.get('allweek'))
+        days_n = d.get('days') or d.get('num_days') or d.get('duration_days')
+        move_span = bool(d.get('move_span') or d.get('shift_span'))
+        start_t = d.get('start') or d.get('daily_start') or DEFAULT_START
+        end_t = d.get('end') or d.get('daily_end') or DEFAULT_END
+        existing = list(conn.execute('SELECT * FROM job_slots WHERE job_id=?', (job_id,))) if job_id else []
+        if move_span or (d.get('from_day') and len(existing) > 1 and not end_day and not all_week and not days_n):
+            rows, err = shift_job_span(conn, job_id, d.get('from_day') or (existing[0]['day'] if existing else d.get('day')),
+                                       d.get('day'), d.get('sub'))
+            if err:
+                conn.close(); return jsonify({'error': err}), 400
+            row = rows[-1] if rows else None
+        elif end_day or all_week or days_n:
+            rows, err = place_job_span(
+                conn, job_id, d.get('day') or d.get('start_day') or d.get('start_date'),
+                end_day, d.get('sub'), start_t, end_t, days=days_n, all_week=all_week, replace=True)
+            if err:
+                conn.close(); return jsonify({'error': err}), 400
+            row = rows[-1] if rows else None
+        else:
+            row, err = place_job(conn, job_id, d.get('day'), d.get('sub'), start_t, end_t, slot_id)
+            if err:
+                conn.close(); return jsonify({'error': err}), 400
         # notify like the old schedule API
         old = conn.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
         warn = None
@@ -1250,6 +1427,9 @@ SCHED_CSS = '''
 .sked-card b,.tray-card b{display:block;font-size:.85rem}
 .sked-card .t,.tray-card .t{opacity:.9;font-size:.75rem}
 .sked-card.sel,.tray-card.sel{outline:3px solid #c9a227}
+.sked-card.span{border-radius:4px}
+.sked-est-fields .sked-est-wide{grid-column:1/-1}
+.sked-est-week{min-height:44px;width:100%}
 .sked-grid{display:grid;min-width:720px}
 .sked-grid.week,.sked-grid.fortnight{grid-template-columns:8.5rem repeat(var(--cols),minmax(6.5rem,1fr))}
 .sked-head,.sked-cell,.sked-name{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:8px}
@@ -1314,7 +1494,9 @@ SCHED_JS = r'''
   function nice(t){if(!t)return '';const [H,M]=t.split(':');const n=+H;const ap=n>=12?'PM':'AM';const hr=((n+11)%12)+1;return hr+':'+(M||'00')+' '+ap}
   function card(s, compact){
     const style='background:'+s.color+';border-left-color:#c9a227';
-    return '<div class="sked-card" draggable="true" data-id="'+h(String(s.id||0))+'" data-job="'+h(s.job_id)+'" data-day="'+h(s.day)+'" data-sub="'+h(s.sub)+'" data-start="'+h(s.start)+'" data-end="'+h(s.end)+'" style="'+style+'"><b>'+h(s.customer||s.title||s.job_id)+'</b><div class="t">'+h(nice(s.start))+' to '+h(nice(s.end))+'</div></div>';
+    const span=Number(s.span||1)>1;
+    const when=span?(h(s.first||s.day)+' to '+h(s.last)+' / '+h(nice(s.start))+' to '+h(nice(s.end))):(h(nice(s.start))+' to '+h(nice(s.end)));
+    return '<div class="sked-card'+(span?' span':'')+'" draggable="true" data-id="'+h(String(s.id||0))+'" data-job="'+h(s.job_id)+'" data-day="'+h(s.day)+'" data-sub="'+h(s.sub)+'" data-start="'+h(s.start)+'" data-end="'+h(s.end)+'" data-span="'+h(String(s.span||1))+'" data-first="'+h(s.first||s.day)+'" data-last="'+h(s.last||s.day)+'" style="'+style+'"><b>'+h(s.customer||s.title||s.job_id)+'</b><div class="t">'+when+'</div></div>';
   }
   function trayCard(j){
     return '<div class="tray-card" draggable="true" data-job="'+h(j.id)+'" data-id="0"><b>'+h(j.customer||j.title||j.id)+'</b><div class="t">'+h(j.type||'Job')+' · '+h(j.id)+'</div></div>';
@@ -1371,7 +1553,24 @@ SCHED_JS = r'''
     const grid=board.querySelector('.sked-day-grid');
     const top0=grid.querySelector('.sked-hour').offsetTop;
     const rowH=28;
-    data.slots.filter(s=>s.day===day).forEach(s=>{
+    function layoutCols(items){
+      const sorted=items.slice().sort((a,b)=>minutes(a.start)-minutes(b.start)||minutes(a.end)-minutes(b.end));
+      const occ=[];
+      sorted.forEach(s=>{
+        let i=0;
+        for(;i<occ.length;i++){if(minutes(s.start)>=minutes(occ[i])) break}
+        if(i===occ.length) occ.push(s.end); else occ[i]=s.end;
+        s._col=i;
+      });
+      const n=Math.max(1,occ.length);
+      sorted.forEach(s=>{s._cols=n});
+      return sorted;
+    }
+    const daySlots=data.slots.filter(s=>s.day===day);
+    const bySub={};
+    daySlots.forEach(s=>{(bySub[s.sub||'']=bySub[s.sub||'']||[]).push(s)});
+    Object.keys(bySub).forEach(k=>layoutCols(bySub[k]));
+    daySlots.forEach(s=>{
       const col=data.techs.findIndex(t=>(t||'').toLowerCase()===(s.sub||'').toLowerCase());
       if(col<0)return;
       const cells=[...grid.querySelectorAll('.sked-hour')].filter(c=>c.dataset.sub===s.sub);
@@ -1382,7 +1581,10 @@ SCHED_JS = r'''
       el.className='sked-block';
       el.draggable=true;
       el.dataset.job=s.job_id; el.dataset.id=String(s.id||0); el.dataset.day=s.day; el.dataset.sub=s.sub; el.dataset.start=s.start; el.dataset.end=s.end;
+      el.dataset.span=String(s.span||1); el.dataset.first=s.first||s.day; el.dataset.last=s.last||s.day;
+      const cols=s._cols||1, cidx=s._col||0;
       el.style.background=s.color; el.style.top=y+'px'; el.style.height=hgt+'px';
+      el.style.left=((cidx/cols)*100)+'%'; el.style.right='auto'; el.style.width='calc('+(100/cols)+'% - 4px)';
       el.innerHTML='<b>'+h(s.customer||s.title||s.job_id)+'</b><div class="t">'+h(nice(s.start))+' to '+h(nice(s.end))+'</div><div class="handle"></div>';
       cells[0].style.position='relative';
       cells[0].appendChild(el);
@@ -1417,7 +1619,7 @@ SCHED_JS = r'''
     document.querySelectorAll('.sked-card.sel,.tray-card.sel,.sked-block.sel').forEach(x=>x.classList.remove('sel'));
     const job=el.dataset.job;
     if(sel&&sel.job===job&&sel.id===el.dataset.id){sel=null;hide();return}
-    sel={job:job,id:el.dataset.id,start:el.dataset.start,end:el.dataset.end};
+    sel={job:job,id:el.dataset.id,start:el.dataset.start,end:el.dataset.end,day:el.dataset.day,sub:el.dataset.sub,span:Number(el.dataset.span||1),fromDay:el.dataset.day};
     el.classList.add('sel');
     show('Tap the box where '+(el.querySelector('b')?el.querySelector('b').textContent:job)+' goes. Tap the job again to cancel.');
   }
@@ -1430,7 +1632,9 @@ SCHED_JS = r'''
   }
   function place(day, sub, start, end){
     if(!sel) return;
-    post({id:sel.id,job_id:sel.job,day:day,sub:sub||sel.sub||(data.techs[0]||''),start:start||sel.start||'08:00',end:end||sel.end||'16:00'});
+    const body={id:sel.id,job_id:sel.job,day:day,sub:sub||sel.sub||(data.techs[0]||''),start:start||sel.start||'08:00',end:end||sel.end||'16:00',notify:false};
+    if((sel.span||1)>1){body.move_span=true;body.from_day=sel.fromDay||sel.day||day}
+    post(body);
   }
   function openBook(day, sub, start){
     if(sel){place(day,sub,start);return}
@@ -1446,7 +1650,7 @@ SCHED_JS = r'''
   function bind(){
     board.querySelectorAll('.sked-card,.sked-block,.tray-card').forEach(el=>{
       el.addEventListener('click',e=>{e.stopPropagation();pick(el)});
-      el.addEventListener('dragstart',e=>{e.dataTransfer.setData('text/plain',JSON.stringify({job:el.dataset.job,id:el.dataset.id,start:el.dataset.start,end:el.dataset.end}));sel={job:el.dataset.job,id:el.dataset.id,start:el.dataset.start,end:el.dataset.end}});
+      el.addEventListener('dragstart',e=>{const pack={job:el.dataset.job,id:el.dataset.id,start:el.dataset.start,end:el.dataset.end,day:el.dataset.day,sub:el.dataset.sub,span:Number(el.dataset.span||1),fromDay:el.dataset.day};e.dataTransfer.setData('text/plain',JSON.stringify(pack));sel=pack});
     });
     document.querySelectorAll('.tray-card').forEach(el=>{
       el.addEventListener('click',e=>{e.stopPropagation();pick(el)});
@@ -1558,9 +1762,12 @@ SCHED_JS = r'''
         '<b>'+h(e.number)+' · '+h(e.customer||e.title)+'</b>'+
         '<div class="muted">'+money(e.total)+(e.date?(' · '+h(e.date)):'')+'</div>'+
         '<div class="sked-est-fields">'+
-          '<label>Date <input type="date" name="day" value=""></label>'+
-          '<label>Start <input type="time" name="start" value="08:00"></label>'+
-          '<label>End <input type="time" name="end" value="16:00"></label>'+
+          '<label>Start date <input type="date" name="day" value=""></label>'+
+          '<label>End date <input type="date" name="end_day" value=""></label>'+
+          '<label>Days <input type="number" name="days" min="1" max="42" inputmode="numeric" placeholder="1"></label>'+
+          '<label class="sked-est-wide"> <button type="button" class="plat-btn plat-btn-ghost sked-est-week" data-all-week>All week</button></label>'+
+          '<label>Daily start <input type="time" name="start" value="08:00"></label>'+
+          '<label>Daily end <input type="time" name="end" value="16:00"></label>'+
           '<label>Duration (hours) <input name="duration" placeholder="e.g. 4 or 4:30" inputmode="decimal"></label>'+
           '<label class="sked-est-sub">Sub <select name="sub">'+subOpts+'</select></label>'+
         '</div></div>'
@@ -1568,7 +1775,7 @@ SCHED_JS = r'''
     pop.classList.remove('hidden');
     pop.classList.add('sked-pop-est');
     pop.innerHTML='<b>'+(n===1?('Schedule '+h(chosen[0].number)):'Schedule '+n+' estimates')+'</b>'+
-      '<p class="muted">Each job is filled in from its estimate. Pick a date and a sub for each, or add them all to Unscheduled and drag later. Assigning a sub just places the job. Nothing is sent.</p>'+
+      '<p class="muted">Each job is filled in from its estimate. Pick a start and end date (or All week), daily hours, and a sub, or add them all to Unscheduled and drag later. Assigning a sub just places the job. Nothing is sent.</p>'+
       '<form class="sked-est-form" id="sked-est-form">'+rowsHtml+
       '<div class="sked-est-actions">'+
       '<button class="plat-btn plat-btn-gold" type="submit" id="sked-est-submit">Schedule '+n+'</button>'+
@@ -1578,16 +1785,31 @@ SCHED_JS = r'''
       '</div></form>';
     pop.querySelector('#sked-est-cancel').addEventListener('click',closeEstPop);
     pop.querySelector('#sked-est-back').addEventListener('click',()=>openFromEstimate());
+    function addDaysYmd(s,n){const d=new Date(s+'T12:00:00');d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)}
+    function weekSundayYmd(s){const d=new Date(s+'T12:00:00');const day=(d.getDay()+6)%7;d.setDate(d.getDate()+(6-day));return d.toISOString().slice(0,10)}
+    function bindSpan(row){
+      const start=row.querySelector('[name=day]'), end=row.querySelector('[name=end_day]'), days=row.querySelector('[name=days]');
+      const week=row.querySelector('[data-all-week]');
+      function syncDays(){if(start.value&&end.value){const ms=new Date(end.value+'T12:00:00')-new Date(start.value+'T12:00:00');days.value=String(Math.max(1,Math.round(ms/86400000)+1))}}
+      function syncEnd(){if(start.value&&days.value){end.value=addDaysYmd(start.value,Math.max(1,parseInt(days.value,10)||1)-1)}}
+      if(week) week.addEventListener('click',()=>{if(!start.value){const t=(SKED.start||'').slice(0,10)||new Date().toISOString().slice(0,10);start.value=t}end.value=weekSundayYmd(start.value);syncDays()});
+      start.addEventListener('change',()=>{if(!end.value) end.value=start.value;syncDays()});
+      end.addEventListener('change',syncDays);
+      days.addEventListener('change',syncEnd);
+    }
+    pop.querySelectorAll('.sked-est-row').forEach(bindSpan);
     function collectItems(trayOnly){
       return Array.from(pop.querySelectorAll('.sked-est-row')).map(row=>{
         const day=(row.querySelector('[name=day]').value||'').trim();
+        const endDay=(row.querySelector('[name=end_day]').value||'').trim();
+        const days=(row.querySelector('[name=days]').value||'').trim();
         const start=row.querySelector('[name=start]').value||'08:00';
         let end=row.querySelector('[name=end]').value||'';
         const dur=(row.querySelector('[name=duration]').value||'').trim();
         if(dur) end=estEndFromDuration(start,dur);
         if(!end) end='16:00';
         const sub=(row.querySelector('[name=sub]').value||'').trim();
-        const item={quote_id:parseInt(row.dataset.id,10),day:day,start:start,end:end,sub:sub,notify:false};
+        const item={quote_id:parseInt(row.dataset.id,10),day:day,end_day:endDay,days:days,start:start,end:end,sub:sub,notify:false};
         if(trayOnly) item.tray_only=true;
         return item;
       });
@@ -1623,7 +1845,9 @@ SCHED_JS = r'''
     pop.querySelector('#sked-est-form').addEventListener('submit',ev=>{
       ev.preventDefault();
       const items=collectItems(false);
-      if(items.some(it=>!it.day)){alert('Pick a date for each estimate, or add them all to unscheduled.');return}
+      if(items.some(it=>!it.day)){alert('Pick a start date for each estimate, or add them all to unscheduled.');return}
+      if(items.some(it=>it.end_day&&it.end_day<it.day)){alert('The end must be after the start.');return}
+      if(items.some(it=>(!it.end_day||it.end_day===it.day)&&it.end&&it.start&&it.end<=it.start)){alert('The end must be after the start.');return}
       post({items:items,notify:false});
     });
   }

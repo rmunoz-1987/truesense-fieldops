@@ -327,10 +327,99 @@ def office_assignees():
         import fieldops_orgs as _orgs
         conn=get_db(); oid=_orgs.current_org_id()
         real=[(label, shown) for label, shown in real if _orgs.user_can_org(conn, label, oid)]
+        try:
+            import fieldops_users as _users
+            real=[(label, shown) for label, shown in real if _users.is_assignable(conn, label, oid)]
+        except Exception:
+            pass
         conn.close()
     except Exception:
         pass
     return real
+
+def tech_choices():
+    """Assign dropdown and schedule lanes for the current company."""
+    out, seen = [], []
+    def add(value, label=None):
+        value = nice_name(value)
+        k = ckey(value)
+        if not k or k in seen:
+            return
+        seen.append(k)
+        out.append((value, label or value))
+    for n in sub_logins():
+        add(n, n)
+    for label, shown in office_assignees():
+        add(label, shown)
+    try:
+        import fieldops_users as _users
+        import fieldops_orgs as _orgs
+        conn = get_db()
+        for n in _users.assignable_names(conn, _orgs.current_org_id()):
+            add(n, n)
+        conn.close()
+    except Exception:
+        pass
+    return out
+
+def attach_schedule(conn, jobs):
+    """Add schedule_days and scheduled_end so a job can appear on every day it covers."""
+    rows = list(jobs or [])
+    if not rows:
+        return rows
+    days = {}
+    try:
+        import fieldops_ops as _ops
+        days = _ops.schedule_days_for(conn, [j['id'] for j in rows])
+    except Exception:
+        days = {}
+    for j in rows:
+        d = list(days.get(j['id']) or [])
+        start = j.get('scheduled_date') or ''
+        end = ''
+        try:
+            end = j.get('scheduled_end') or ''
+        except Exception:
+            end = ''
+        if not d and start:
+            d = [start]
+            if end and end > start:
+                try:
+                    from datetime import datetime, timedelta
+                    a = datetime.strptime(start[:10], '%Y-%m-%d').date()
+                    b = datetime.strptime(end[:10], '%Y-%m-%d').date()
+                    cur = a
+                    d = []
+                    while cur <= b and len(d) < 42:
+                        d.append(cur.isoformat())
+                        cur += timedelta(days=1)
+                except Exception:
+                    d = [start]
+        j['schedule_days'] = d
+        if d and not end:
+            j['scheduled_end'] = d[-1]
+        elif end:
+            j['scheduled_end'] = end
+    return rows
+
+def job_covers_day(job, day, days=None):
+    day = (day or '')[:10]
+    if days is not None:
+        return day in (days or [])
+    sched = job.get('schedule_days') if isinstance(job, dict) else None
+    if sched:
+        return day in sched
+    start = (job['scheduled_date'] if not isinstance(job, dict) else job.get('scheduled_date')) or ''
+    try:
+        end = (job['scheduled_end'] if not isinstance(job, dict) else job.get('scheduled_end')) or start
+    except Exception:
+        end = start
+    start, end = (start or '')[:10], (end or '')[:10]
+    if not start:
+        return False
+    if not end:
+        end = start
+    return start <= day <= end
 def default_sub(): return (sub_logins() or [''])[0]
 def has_any_login():
     if USERS: return True
@@ -1441,7 +1530,8 @@ def api_today():
     oid=current_org_id()
     open_rows=conn.execute("SELECT * FROM jobs WHERE status!='completed' AND org_id=?",(oid,)).fetchall()
     done_rows=conn.execute("SELECT id,job_type,sale_amount,completed_at,scheduled_date FROM jobs WHERE status='completed' AND org_id=?",(oid,)).fetchall()
-    today=[job_dict(r) for r in open_rows if r['scheduled_date']==ti]
+    open_jobs=attach_schedule(conn, [job_dict(r) for r in open_rows])
+    today=[j for j in open_jobs if job_covers_day(j, ti)]
     today.sort(key=lambda j:(j['status']!='in_progress', (j.get('tech') or '').lower()))
     done_today=sum(1 for r in done_rows if r['scheduled_date']==ti or utc_day(r['completed_at'])==ti)
     prog={'togo':sum(1 for j in today if j['status']!='in_progress'),'active':sum(1 for j in today if j['status']=='in_progress'),'done':done_today}
@@ -1825,7 +1915,7 @@ def init_db():
         status TEXT DEFAULT 'assigned', tech TEXT, notes TEXT, completed_at TEXT,
         created_at TEXT, total_minutes INTEGER DEFAULT 0, total_miles REAL DEFAULT 0,
         signature TEXT, materials TEXT, phone TEXT)''')
-    for col in ['signature TEXT', 'materials TEXT', 'phone TEXT', 'checklist TEXT', 'scheduled_date TEXT', 'created_by TEXT', 'materials_list TEXT', 'private_notes TEXT', 'job_type TEXT', 'survey_list TEXT', 'quick_notes TEXT', 'punch_list TEXT', 'survey_form TEXT', 'survey_office TEXT', 'help_flag TEXT', 'help_note TEXT', 'help_at TEXT', 'help_by TEXT', 'help_photo TEXT', 'kelly_at TEXT', 'kelly_by TEXT', 'survey_devices TEXT', 'map_data TEXT', 'hub_approved_at TEXT', 'hub_approved_name TEXT', 'hub_created_at TEXT', 'hub_nonce TEXT', 'review_by TEXT', 'review_at TEXT', 'labor_rates TEXT', 'sale_amount REAL', 'plan_id INTEGER', 'estimate_json TEXT', 'pay_link TEXT', 'paid_at TEXT', 'bom_json TEXT', 'asbuilt_json TEXT']:
+    for col in ['signature TEXT', 'materials TEXT', 'phone TEXT', 'checklist TEXT', 'scheduled_date TEXT', 'created_by TEXT', 'materials_list TEXT', 'private_notes TEXT', 'job_type TEXT', 'survey_list TEXT', 'quick_notes TEXT', 'punch_list TEXT', 'survey_form TEXT', 'survey_office TEXT', 'help_flag TEXT', 'help_note TEXT', 'help_at TEXT', 'help_by TEXT', 'help_photo TEXT', 'kelly_at TEXT', 'kelly_by TEXT', 'survey_devices TEXT', 'map_data TEXT', 'hub_approved_at TEXT', 'hub_approved_name TEXT', 'hub_created_at TEXT', 'hub_nonce TEXT', 'review_by TEXT', 'review_at TEXT', 'labor_rates TEXT', 'sale_amount REAL', 'plan_id INTEGER', 'estimate_json TEXT', 'pay_link TEXT', 'paid_at TEXT', 'bom_json TEXT', 'asbuilt_json TEXT', 'scheduled_end TEXT']:
         try: conn.execute(f'ALTER TABLE jobs ADD COLUMN {col}')
         except: pass
     conn.execute('''CREATE TABLE IF NOT EXISTS photos (
@@ -2114,7 +2204,12 @@ estList('est-follow',d.followups,'No follow-ups due.');
 <select id="n-type" onchange="tplOpts()" style="width:100%;padding:14px;border:1px solid var(--border);border-radius:10px;margin:8px 0;font-size:1rem;background:#fff">{% for t in job_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select>
 <select id="n-tpl" onchange="tplPick()" style="width:100%;padding:14px;border:1px solid var(--border);border-radius:10px;margin:8px 0;font-size:1rem;background:#fff"></select>
 <textarea id="n-scope" placeholder="Scope" rows="3"></textarea>
-<div style="font-size:.85rem;color:#666">Scheduled date</div><input type="date" id="n-date">
+<div style="font-size:.85rem;color:#666">Start date</div><input type="date" id="n-date">
+<div style="font-size:.85rem;color:#666">End date</div><input type="date" id="n-end">
+<div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div style="flex:1 1 6rem"><div style="font-size:.85rem;color:#666">Days</div><input type="number" id="n-days" min="1" max="42" inputmode="numeric" placeholder="1"></div>
+<button type="button" class="big-btn gray" style="flex:1 1 8rem" onclick="nAllWeek()">All week</button></div>
+<div class="row" style="gap:8px;flex-wrap:wrap"><div style="flex:1 1 8rem"><div style="font-size:.85rem;color:#666">Daily start</div><input type="time" id="n-start" value="08:00"></div>
+<div style="flex:1 1 8rem"><div style="font-size:.85rem;color:#666">Daily end</div><input type="time" id="n-endtime" value="16:00"></div></div>
 <textarea id="n-checklist" placeholder="Checklist, one item per line (optional)" rows="3"></textarea>
 <button class="big-btn" onclick="addJob()">Save Job</button><a href="/" class="big-btn gray" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box">Cancel</a></div>{% else %}<div id="office" class="hidden"></div>{% endif %}
 <div id="list"{% if view in ('new','today') %} style="display:none"{% endif %}></div>
@@ -2213,7 +2308,15 @@ estList('est-follow',d.followups,'No follow-ups due.');
 <button class="big-btn gray" onclick="clearSig()" style="padding:12px">Clear Signature</button></div></div>
 <div id="sec-finish"><button class="big-btn green" id="finish">Finish Job</button></div>
 <div id="sec-more"><button class="big-btn gray" id="more-btn" onclick="toggleMore()">Show more</button><div id="more-box" class="hidden"></div></div>
-<div id="sec-admin">{% if office %}<select id="r-tech" style="width:100%;padding:14px;border:1px solid var(--border);border-radius:10px;margin:8px 0;font-size:1rem;background:#fff">{% for v,l in techs %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select>
+<div id="sec-admin">{% if office %}<div style="font-weight:600;margin:8px 0 4px">Schedule</div>
+<div style="font-size:.85rem;color:#666">Start date</div><input type="date" id="r-date">
+<div style="font-size:.85rem;color:#666">End date</div><input type="date" id="r-end">
+<div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div style="flex:1 1 6rem"><div style="font-size:.85rem;color:#666">Days</div><input type="number" id="r-days" min="1" max="42" inputmode="numeric" placeholder="1"></div>
+<button type="button" class="big-btn gray" style="flex:1 1 8rem" onclick="rAllWeek()">All week</button></div>
+<div class="row" style="gap:8px;flex-wrap:wrap"><div style="flex:1 1 8rem"><div style="font-size:.85rem;color:#666">Daily start</div><input type="time" id="r-start" value="08:00"></div>
+<div style="flex:1 1 8rem"><div style="font-size:.85rem;color:#666">Daily end</div><input type="time" id="r-endtime" value="16:00"></div></div>
+<button class="big-btn gray" onclick="saveJobSchedule()">Save schedule</button>
+<select id="r-tech" style="width:100%;padding:14px;border:1px solid var(--border);border-radius:10px;margin:8px 0;font-size:1rem;background:#fff">{% for v,l in techs %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select>
 <div class="row"><button class="big-btn gray" onclick="reassignJob()">Reassign Sub</button><button class="big-btn gray" onclick="assignMe()">Assign to Me</button></div>
 <button class="big-btn gray" onclick="copyJob()">Copy Job</button>
 <button class="big-btn" style="background:#b00020" onclick="deleteJob()">Delete Job</button>{% endif %}
@@ -2248,7 +2351,10 @@ async function foFavReady(){if(window.FO_FAVS&&window.FO_FAVS.jobs)return;try{wi
 function foFavToggle(btn){const want=!btn.classList.contains('on');fetch('/api/favorites',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:btn.getAttribute('data-kind'),item_key:btn.getAttribute('data-key'),on:want})}).then(r=>r.json().then(d=>({ok:r.ok,d}))).then(res=>{if(!res.ok){alert((res.d&&res.d.error)||'Could not save favorite');return}window.FO_FAVS=Object.assign(window.FO_FAVS||{},res.d);btn.classList.toggle('on',want);btn.setAttribute('aria-pressed',want?'true':'false');btn.setAttribute('aria-label',want?'Remove from favorites':'Add to favorites');btn.innerHTML=foFavStar(want);if(typeof load==='function'&&btn.getAttribute('data-kind')==='job')try{load()}catch(e){}}).catch(()=>alert('Could not save favorite'))}
 function foFavBtn(id){const on=foFavOn(id);return '<button type="button" class="fav-btn'+(on?' on':'')+'" data-kind="job" data-key="'+esc(id)+'" aria-pressed="'+(on?'true':'false')+'" aria-label="'+(on?'Remove from favorites':'Add to favorites')+'" onclick="event.stopPropagation();foFavToggle(this)">'+foFavStar(on)+'</button>'}
 const card=j=>`<div class="job" style="position:relative">${foFavBtn(j.id)}<div class="job-id">${esc(j.id)}${j.help_open?'<span class="badge" style="background:#b00020;color:#fff;font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:10px;margin-left:6px">Needs Help</span>':''}<span class="badge">${esc(j.status_label)}</span>${j.job_type?'<span class="badge">'+esc(j.job_type)+'</span>':''}</div><div style="font-weight:600">${esc(j.title)}</div><div style="color:#666">${esc(j.customer)}</div><div style="color:#666">${esc(j.address)}</div>${j.company?'<div style="color:#666">Sub: '+esc(j.tech)+' ('+esc(j.company)+')</div>':''}<button class="big-btn" data-id="${esc(j.id)}" onclick="openJob(this.dataset.id)">Open Job</button></div>`;
-const dcard=j=>`<div class="job" style="cursor:pointer;position:relative" data-id="${esc(j.id)}" onclick="openJob(this.dataset.id)">${foFavBtn(j.id)}<div class="job-id" style="font-size:1rem">${esc(j.id)}${j.help_open?'<span class="badge" style="background:#b00020;color:#fff">Needs Help</span>':''}${j.job_type?'<span class="badge">'+esc(j.job_type)+'</span>':''}<span class="badge">${esc(j.status_label)}</span></div><div style="font-weight:600">${esc(j.customer||j.title)}</div><div class="muted">${esc(j.title)}</div>${j.company?'<div class="muted">Sub: '+esc(j.tech)+' ('+esc(j.company)+')</div>':''}<div class="muted">${j.scheduled_date?esc(dayLabel(j.scheduled_date)):'No date'}</div></div>`;
+function jobDays(j){if(j.schedule_days&&j.schedule_days.length)return j.schedule_days;const a=j.scheduled_date,b=j.scheduled_end||a;if(!a)return[];if(!b||b===a)return[a];return[a,b]}
+function jobOnDay(j,day){const days=j.schedule_days||[];if(days.length)return days.indexOf(day)>=0;const a=j.scheduled_date||'',b=j.scheduled_end||a;if(!a)return false;return a<=day&&day<=(b||a)}
+function jobWhen(j){const days=jobDays(j);if(!days.length)return'No date';if(days.length===1||(j.scheduled_date&&(!j.scheduled_end||j.scheduled_end===j.scheduled_date)))return dayLabel(j.scheduled_date||days[0]);return dayLabel(days[0])+' to 'dayLabel(days[days.length-1]||j.scheduled_end)}
+const dcard=j=>`<div class="job" style="cursor:pointer;position:relative" data-id="${esc(j.id)}" onclick="openJob(this.dataset.id)">${foFavBtn(j.id)}<div class="job-id" style="font-size:1rem">${esc(j.id)}${j.help_open?'<span class="badge" style="background:#b00020;color:#fff">Needs Help</span>':''}${j.job_type?'<span class="badge">'+esc(j.job_type)+'</span>':''}<span class="badge">${esc(j.status_label)}</span></div><div style="font-weight:600">${esc(j.customer||j.title)}</div><div class="muted">${esc(j.title)}</div>${j.company?'<div class="muted">Sub: '+esc(j.tech)+' ('+esc(j.company)+')</div>':''}<div class="muted">${esc(jobWhen(j))}</div></div>`;
 function setF(f){F=F===f?'':f;load()}
 const $id=x=>document.getElementById(x);
 function spark(a,money){const w=120,h=34,m=Math.max(...a,1),n=a.length-1;const pts=a.map((v,i)=>[(i*w/n).toFixed(1),(h-3-(v/m)*(h-6)).toFixed(1)]);
@@ -2299,14 +2405,14 @@ function toggleNew(){tplOpts();const o=document.getElementById('office');o.class
 async function load(){await foFavReady();const q=(document.getElementById('q').value||'').trim();
 if(OFFICE&&!q)return VIEW==='today'?loadToday():loadDash();
 const r=await fetch(q?'/api/jobs?q='+encodeURIComponent(q):'/api/jobs?status=assigned');const jobs=await r.json();
-const groups={};jobs.forEach(j=>{const k=j.scheduled_date||'';(groups[k]=groups[k]||[]).push(j)});
+const groups={};jobs.forEach(j=>{const days=jobDays(j);if(!days.length){ (groups['']=groups['']||[]).push(j);return}days.forEach(k=>{(groups[k]=groups[k]||[]).push(j)})});
 const keys=Object.keys(groups).sort((a,b)=>a===''?1:b===''?-1:a.localeCompare(b));
 keys.forEach(k=>groups[k].sort((x,y)=>{const fx=foFavOn(x.id),fy=foFavOn(y.id);if(fx!==fy)return fx?-1:1;return 0}));
 document.getElementById('list').innerHTML=(keys.map(k=>`<div class="day">${dayLabel(k)}</div>`+groups[k].map(card).join('')).join('')||'<div class="job">'+(q?'No matching jobs':'No jobs')+'</div>')}
 async function loadDash(){await foFavReady();const [a,c,fu,tx,dx,sg]=await Promise.all([fetch('/api/jobs?status=assigned').then(r=>r.json()),fetch('/api/jobs?status=completed').then(r=>r.json()),fetch('/api/followups').then(r=>r.json()),fetch('/api/drafts').then(r=>r.json()),fetch('/api/sub-docs/alerts').then(r=>r.json()),fetch('/api/agreements/pending').then(r=>r.json())]);
 document.getElementById('t-sign').textContent=sg.length;document.getElementById('tile-sign').classList.toggle('red',sg.length>0);
 document.getElementById('t-docs').textContent=dx.length;document.getElementById('tile-docs').classList.toggle('red',dx.length>0);document.getElementById('tile-docs').title=dx.map(x=>x.sub+' '+x.kind+(x.missing?' missing':(x.expired?' expired ':' expires ')+x.expires)).join(', ');
-const today=ymd(new Date());const lists={active:a,surveys:a.filter(j=>j.job_type==='Survey'),today:a.filter(j=>j.scheduled_date===today),progress:a.filter(j=>j.status==='in_progress'),review:a.filter(j=>j.status==='review'),help:a.filter(j=>j.help_open),invoice:c.filter(j=>j.job_type!=='Survey'),follow:fu.filter(x=>x.due<=today),texts:tx.filter(x=>x.status==='pending')};
+const today=ymd(new Date());const lists={active:a,surveys:a.filter(j=>j.job_type==='Survey'),today:a.filter(j=>jobOnDay(j,today)),progress:a.filter(j=>j.status==='in_progress'),review:a.filter(j=>j.status==='review'),help:a.filter(j=>j.help_open),invoice:c.filter(j=>j.job_type!=='Survey'),follow:fu.filter(x=>x.due<=today),texts:tx.filter(x=>x.status==='pending')};
 document.querySelector('.tile[data-f="follow"]').classList.toggle('red',fu.some(x=>x.due<today));document.querySelector('.tile[data-f="review"]').classList.toggle('red',lists.review.length>0);document.querySelector('.tile[data-f="texts"]').classList.toggle('red',lists.texts.length>0);
 if(F==='follow'||F==='texts'){Object.keys(lists).forEach(k=>{document.getElementById('t-'+k).textContent=lists[k].length;document.querySelector('.tile[data-f="'+k+'"]').classList.toggle('on',F===k)});document.querySelector('.tile[data-f="help"]').classList.toggle('red',lists.help.length>0);return F==='follow'?renderFollowList(fu,today):renderTextList(tx)}
 Object.keys(lists).forEach(k=>{document.getElementById('t-'+k).textContent=lists[k].length;document.querySelector('.tile[data-f="'+k+'"]').classList.toggle('on',F===k)});
@@ -2746,6 +2852,10 @@ document.getElementById('punch-wrap').classList.toggle('hidden',t==='Office Task
 const f=document.getElementById('finish');f.textContent=sv?'Complete Survey':t==='Office Task'?'Done':'Finish Job';f.classList.toggle('hidden',sv&&currentJob.status==='completed');mapSummary();renderDevices();if(!sv&&t!=='Office Task')resize()}
 async function setType(t){if(!t)return;const r=await post('/type',{job_type:t});if(r.ok){const d=await r.json();currentJob.job_type=d.job_type;renderType()}else alert('Error')}
 function addPunch(){const n=document.getElementById('punch-new');const t=n.value.trim();if(!t)return;(currentJob.punch_list=currentJob.punch_list||[]).push({text:t,done:false});n.value='';renderTicks('punch',currentJob.punch_list,savePunch,true);savePunch()}
+function rAllWeek(){const a=document.getElementById('r-date');if(!a.value){const t=new Date();a.value=t.toISOString().slice(0,10)}document.getElementById('r-end').value=weekSundayYmd(a.value);const ms=new Date(document.getElementById('r-end').value+'T12:00:00')-new Date(a.value+'T12:00:00');const n=document.getElementById('r-days');if(n)n.value=String(Math.max(1,Math.round(ms/86400000)+1))}
+async function saveJobSchedule(){const day=(document.getElementById('r-date').value||'').trim();const end=(document.getElementById('r-end').value||'').trim();const days=(document.getElementById('r-days').value||'').trim();const start=document.getElementById('r-start').value||'08:00';const endt=document.getElementById('r-endtime').value||'16:00';const sub=(document.getElementById('r-tech').value||'').trim();if(!day){alert('Pick a start date, or leave the job unscheduled on the board.');return}if(!sub){alert('Pick a sub.');return}if(end&&end<day){alert('The end must be after the start.');return}if((!end||end===day)&&endt<=start){alert('The end must be after the start.');return}
+const r=await fetch('/api/schedule/slots',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job_id:currentJob.id,day:day,end_day:end||day,days:days,start:start,end:endt,sub:sub,notify:false})});
+const d=await r.json().catch(()=>({}));if(!r.ok){alert(d.error||'Could not save the schedule');return}alert('Schedule saved. Nothing was sent.');openJob(currentJob.id)}
 async function assignMe(){const r=await post('/reassign',{tech:{{ name|tojson }}});if(r.ok){currentJob.tech={{ name|tojson }};const rt=document.getElementById('r-tech');if(rt)rt.value=currentJob.tech;alert('Assigned to you')}else alert('Error')}
 async function copyJob(){const id=prompt('New Job ID (leave blank to auto-number)','');if(id===null)return;const sd=prompt('Scheduled date (YYYY-MM-DD, blank = today)','');if(sd===null)return;
 const r=await post('/copy',{id:id.trim(),scheduled_date:sd.trim()});const d=await r.json().catch(()=>({}));if(r.ok){alert('Copied as '+d.id);openJob(d.id)}else alert(d.error||'Error')}
@@ -2758,7 +2868,11 @@ guided=true;renderPhotos();renderBlueprints();renderHelp();renderClock();documen
 const pn=document.getElementById('private-notes');if(pn)pn.value=currentJob.private_notes||'';document.getElementById('print').href='/print/job/'+encodeURIComponent(currentJob.id);
 document.getElementById('d-id').textContent=currentJob.id;document.getElementById('d-title').textContent=currentJob.title;
 document.getElementById('d-customer').textContent=currentJob.customer;document.getElementById('d-address').textContent=currentJob.address;
-document.getElementById('d-scope').textContent=currentJob.scope||'';document.getElementById('d-created').textContent=currentJob.created_by?'Created by '+currentJob.created_by:'';renderChecklist();loadUpdates();loadFollow();renderHub();renderReview();renderMR();document.getElementById('sec-omw').style.display=['completed','review'].includes(currentJob.status)?'none':'';const rt=document.getElementById('r-tech');if(rt)rt.value=currentJob.tech||'';document.getElementById('update-note').value='';
+document.getElementById('d-scope').textContent=currentJob.scope||'';document.getElementById('d-created').textContent=currentJob.created_by?'Created by '+currentJob.created_by:'';renderChecklist();loadUpdates();loadFollow();renderHub();renderReview();renderMR();document.getElementById('sec-omw').style.display=['completed','review'].includes(currentJob.status)?'none':'';const rt=document.getElementById('r-tech');if(rt)rt.value=currentJob.tech||'';
+const rd=document.getElementById('r-date');if(rd)rd.value=currentJob.scheduled_date||'';
+const re=document.getElementById('r-end');if(re)re.value=currentJob.scheduled_end||currentJob.scheduled_date||'';
+const rdays=document.getElementById('r-days');if(rdays){const ds=currentJob.schedule_days||[];rdays.value=ds.length?String(ds.length):'';}
+document.getElementById('update-note').value='';
 const c=document.getElementById('call');const ph=(currentJob.phone||'').replace(/[^0-9+]/g,'');if(ph){c.href='tel:'+ph;c.textContent='Call Customer ('+currentJob.phone+')';c.style.display='block'}else{c.removeAttribute('href');c.style.display='none'}
 document.getElementById('history').href='/clients?name='+encodeURIComponent(currentJob.customer||'');
 document.getElementById('directions').href='https://maps.google.com/?q='+encodeURIComponent(currentJob.address);
@@ -2775,10 +2889,18 @@ fd.append('hours',document.getElementById('hours').value||0);fd.append('miles',0
 fd.append('checklist',JSON.stringify(currentJob.checklist||[]));fd.append('signature',canvas.toDataURL());
 const r=await fetch('/api/jobs/'+currentJob.id+'/complete',{method:'POST',body:fd});
 if(r.ok){const d=await r.json().catch(()=>({}));alert(currentJob.job_type==='Office Task'?'Task done':d.status==='review'?'Job finished. The office will review it.':'Job finished');showList()}else{const e=await r.json().catch(()=>({}));alert(e.error||'Error')}};
+function addDaysYmd(s,n){const d=new Date(s+'T12:00:00');d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)}
+function weekSundayYmd(s){const d=new Date(s+'T12:00:00');const day=(d.getDay()+6)%7;d.setDate(d.getDate()+(6-day));return d.toISOString().slice(0,10)}
+function nAllWeek(){const a=document.getElementById('n-date');if(!a.value){const t=new Date();a.value=t.toISOString().slice(0,10)}document.getElementById('n-end').value=weekSundayYmd(a.value);nSyncDays()}
+function nSyncDays(){const a=document.getElementById('n-date'),b=document.getElementById('n-end'),n=document.getElementById('n-days');if(!a||!b||!n)return;if(a.value&&b.value){const ms=new Date(b.value+'T12:00:00')-new Date(a.value+'T12:00:00');n.value=String(Math.max(1,Math.round(ms/86400000)+1))}}
+function nSyncEnd(){const a=document.getElementById('n-date'),b=document.getElementById('n-end'),n=document.getElementById('n-days');if(!a||!b||!n||!a.value||!n.value)return;b.value=addDaysYmd(a.value,Math.max(1,parseInt(n.value,10)||1)-1)}
+(function(){const a=document.getElementById('n-date'),b=document.getElementById('n-end'),n=document.getElementById('n-days');if(a)a.addEventListener('change',()=>{if(b&&!b.value)b.value=a.value;nSyncDays()});if(b)b.addEventListener('change',nSyncDays);if(n)n.addEventListener('change',nSyncEnd)})();
 async function addJob(){const v=k=>document.getElementById('n-'+k).value.trim();
-const body={id:v('id'),title:v('title'),customer:v('customer'),company_id:v('company_id'),address:v('address'),phone:v('phone'),tech:v('tech'),scope:v('scope'),scheduled_date:v('date'),checklist:v('checklist'),job_type:v('type')};
+const body={id:v('id'),title:v('title'),customer:v('customer'),company_id:v('company_id'),address:v('address'),phone:v('phone'),tech:v('tech'),scope:v('scope'),scheduled_date:v('date'),end_day:v('end'),days:v('days'),start:v('start'),end:v('endtime'),checklist:v('checklist'),job_type:v('type')};
 if(!body.id||!body.title){alert('Job ID and title are required');return}
 if(!body.customer){alert('Pick or type a customer');return}
+if(body.scheduled_date&&body.end_day&&body.end_day<body.scheduled_date){alert('The end must be after the start.');return}
+if(body.scheduled_date&&(!body.end_day||body.end_day===body.scheduled_date)&&body.start&&body.end&&body.end<=body.start){alert('The end must be after the start.');return}
 const r=await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 if(r.ok){try{localStorage.setItem('fo_last_tech',body.tech);localStorage.setItem('fo_last_type',body.job_type)}catch(e){}
 ['id','title','customer','address','phone','scope','date','checklist'].forEach(k=>document.getElementById('n-'+k).value='');document.getElementById('n-title').dataset.auto='';location.href='/?job='+encodeURIComponent(body.id)}else{const e=await r.json().catch(()=>({}));alert(e.error||'Error')}}
@@ -2790,7 +2912,7 @@ const qj=new URLSearchParams(location.search).get('job');if(qj)openJob(qj);
 
 @app.route('/')
 def index(view='today'):
-    techs=[(n,n) for n in sub_logins()]+office_assignees()
+    techs=tech_choices()
     tpls=[]
     if is_office():
         conn=get_db(); tpls=[{'id':r['id'],'name':r['name'],'job_type':r['job_type'] or '','items':json.loads(r['items'] or '[]')} for r in conn.execute('SELECT * FROM checklist_templates ORDER BY name').fetchall()]; conn.close()
@@ -2842,8 +2964,9 @@ def list_jobs():
             rows=conn.execute("SELECT * FROM jobs WHERE org_id=? AND (INSTR(LOWER(IFNULL(customer,'')),?)>0 OR INSTR(LOWER(IFNULL(address,'')),?)>0 OR INSTR(LOWER(id),?)>0) ORDER BY (status='completed'), COALESCE(scheduled_date, created_at) DESC",(current_org_id(),q,q,q)).fetchall()
         elif status=='completed': rows=conn.execute("SELECT * FROM jobs WHERE org_id=? AND status='completed' ORDER BY completed_at DESC",(current_org_id(),)).fetchall()
         else: rows=conn.execute("SELECT * FROM jobs WHERE org_id=? AND status!='completed' ORDER BY created_at DESC",(current_org_id(),)).fetchall()
-    co=sub_companies(conn) if is_office() else {}; conn.close()
-    out=[job_dict(r) for r in rows if can_see(r)]
+    co=sub_companies(conn) if is_office() else {}
+    out=attach_schedule(conn, [job_dict(r) for r in rows if can_see(r)])
+    conn.close()
     for j in out:
         if co: j['company']=co.get(ckey(j['tech']),'')
     return jsonify(out)
@@ -2863,7 +2986,12 @@ def create_job():
     if conn.execute('SELECT 1 FROM jobs WHERE id=?',(jid,)).fetchone():
         conn.close(); return jsonify({'error':'That Job ID already exists'}),409
     lines = [x.strip() for x in (d.get('checklist') or '').splitlines() if x.strip()]
-    sd = (d.get('scheduled_date') or '').strip() or today_local().isoformat()
+    sd = (d.get('scheduled_date') or d.get('day') or d.get('start_day') or '').strip() or today_local().isoformat()
+    end_day = (d.get('end_day') or d.get('end_date') or '').strip() or None
+    all_week = bool(d.get('all_week') or d.get('allweek'))
+    days_n = d.get('days') or d.get('num_days')
+    start_t = (d.get('start') or d.get('daily_start') or '').strip() or '08:00'
+    end_t = (d.get('end') or d.get('daily_end') or d.get('end_time') or '').strip() or '16:00'
     jt = (d.get('job_type') or '').strip(); jt = jt if jt in JOB_TYPES else 'Install'
     if is_estimator():
         jt='Survey'
@@ -2910,6 +3038,13 @@ def create_job():
         _plat.link_job(conn, conn.execute('SELECT * FROM jobs WHERE id=?',(jid,)).fetchone(), company_id=company_id)
     except Exception as e:
         app.logger.warning('link job failed: %s', e)
+    try:
+        import fieldops_ops as _ops
+        slots, serr = _ops.place_job_span(conn, jid, sd, end_day, tech, start_t, end_t, days=days_n, all_week=all_week, replace=True)
+        if serr:
+            conn.close(); return jsonify({'error': serr}), 400
+    except Exception as e:
+        app.logger.warning('create job span failed: %s', e)
     conn.commit(); conn.close()
     push_to_sub(tech,'New job: '+title,(d.get('customer') or '').strip()+' - '+nice_day(sd),'/?job='+jid)
     return jsonify({'ok':True,'id':jid}),201
@@ -3026,8 +3161,10 @@ def get_job(job_id):
         extra=hub_info(job_id,n,c); extra['labor']=job_labor(conn,row)
     extra['clock']=clock_state(conn, job_id); extra['steps']=job_steps(conn, row); extra['flow']=flow_state(conn, row)
     conn.close()
-    conn=get_db(); extra['plan_info']=plan_info(conn, job_id); conn.close()
-    return jsonify(dict(job_dict(row),photos=photos,blueprints=bps,plans=plans,survey_plan_sources=srcs,**extra))
+    conn=get_db(); extra['plan_info']=plan_info(conn, job_id)
+    payload=attach_schedule(conn, [job_dict(row)])[0]
+    conn.close()
+    return jsonify(dict(payload,photos=photos,blueprints=bps,plans=plans,survey_plan_sources=srcs,**extra))
 
 @app.route('/api/jobs/<job_id>/updates', methods=['GET','POST'])
 def job_updates(job_id):
@@ -4736,7 +4873,12 @@ def schedule_page():
 @app.route('/api/jobs/<job_id>/schedule', methods=['POST'])
 def schedule_job(job_id):
     if not is_office(): return jsonify({'error':'office only'}),403
-    d=request.get_json(silent=True) or {}; sd=str(d.get('scheduled_date') or '').strip(); tech=nice_name(str(d.get('tech') or ''))[:60]
+    d=request.get_json(silent=True) or {}; sd=str(d.get('scheduled_date') or d.get('day') or '').strip(); tech=nice_name(str(d.get('tech') or d.get('sub') or ''))[:60]
+    end_day=(d.get('end_day') or d.get('end_date') or '').strip() or None
+    all_week=bool(d.get('all_week'))
+    days_n=d.get('days') or d.get('num_days')
+    start_t=(d.get('start') or d.get('daily_start') or '').strip() or '08:00'
+    end_t=(d.get('end') or d.get('daily_end') or '').strip() or '16:00'
     if sd:
         try: sd=datetime.strptime(sd,'%Y-%m-%d').date().isoformat()
         except ValueError: return jsonify({'error':'bad date'}),400
@@ -4745,13 +4887,22 @@ def schedule_job(job_id):
     n=conn.execute('UPDATE jobs SET scheduled_date=?,tech=? WHERE id=?',(sd or None,tech,job_id)).rowcount
     try:
         import fieldops_ops as _ops
-        existing=list(conn.execute('SELECT * FROM job_slots WHERE job_id=?',(job_id,)))
         if not sd:
             conn.execute('DELETE FROM job_slots WHERE job_id=?',(job_id,))
-        elif len(existing)==1:
-            _ops.upsert_slot(conn, job_id, sd, tech, existing[0]['start_time'], existing[0]['end_time'], existing[0]['id'])
-        elif not existing:
-            _ops.upsert_slot(conn, job_id, sd, tech)
+        elif end_day or all_week or days_n:
+            slots, err = _ops.place_job_span(conn, job_id, sd, end_day, tech, start_t, end_t, days=days_n, all_week=all_week, replace=True)
+            if err:
+                conn.close(); return jsonify({'error': err}), 400
+        else:
+            existing=list(conn.execute('SELECT * FROM job_slots WHERE job_id=?',(job_id,)))
+            if len(existing)==1 and not end_day:
+                _ops.upsert_slot(conn, job_id, sd, tech, existing[0]['start_time'], existing[0]['end_time'], existing[0]['id'])
+            elif not existing:
+                _ops.upsert_slot(conn, job_id, sd, tech, start_t, end_t)
+            else:
+                slots, err = _ops.place_job_span(conn, job_id, sd, sd, tech, start_t, end_t, replace=True)
+                if err:
+                    conn.close(); return jsonify({'error': err}), 400
     except Exception:
         app.logger.exception('slot sync from schedule API failed')
     conn.commit(); conn.close()

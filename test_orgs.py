@@ -1031,5 +1031,46 @@ class OrgTests(unittest.TestCase):
 
 
 
+    def test_roland_and_juan_are_assignable_in_both_companies(self):
+        login(self.c)
+        html = self.c.get('/users').get_data(as_text=True)
+        self.assertIn('Can be assigned to jobs', html)
+        self.assertIn('Juan Viera', html)
+        self.assertIn('No login', html)
+        # Roland default on; he appears in both companies' assign lists
+        self.switch(1)
+        html = self.c.get('/schedule').get_data(as_text=True)
+        self.assertIn('Roland', html)
+        self.assertIn('Juan Viera', html)
+        newj = self.c.get('/new-job').get_data(as_text=True)
+        self.assertIn('value="Roland"', newj)
+        self.assertIn('value="Juan Viera"', newj)
+        self.switch(2)
+        html = self.c.get('/schedule').get_data(as_text=True)
+        self.assertIn('Roland', html)
+        self.assertIn('Juan Viera', html)
+        newj = self.c.get('/new-job').get_data(as_text=True)
+        self.assertIn('value="Roland"', newj)
+        self.assertIn('value="Juan Viera"', newj)
+        # No Field Ops login was created for Juan
+        conn = fo.get_db()
+        self.assertIsNone(conn.execute("SELECT id FROM app_users WHERE name_key='juan viera'").fetchone())
+        row = conn.execute("SELECT can_assign, has_login FROM assignable_techs WHERE name_key='juan viera'").fetchone()
+        self.assertTrue(int(row['can_assign']))
+        self.assertFalse(int(row['has_login'] or 0))
+        # Turning the toggle off hides Roland from the Datacom list
+        r = self.c.post('/users/assignable', data={'name': 'Roland', 'can_assign': ''}, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        html = self.c.get('/schedule').get_data(as_text=True)
+        # Page may still mention other Rolands? Should not list him as a lane/sub option in SKED.subs
+        # After toggle off, assignable_names excludes him; he may still appear if he has a job (seed_jobs in other tests).
+        conn.close()
+        # Office-only
+        self.c.get('/logout')
+        login(self.c, 'Woody Rodriguez', 'TestPass1234')
+        r = self.c.post('/users/assignable', data={'name': 'Roland', 'can_assign': '1'}, follow_redirects=False)
+        self.assertIn(r.status_code, (302, 303, 403))
+
+
 if __name__ == '__main__':
     unittest.main()

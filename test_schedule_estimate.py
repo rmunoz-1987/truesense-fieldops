@@ -78,6 +78,8 @@ class ScheduleEstimateTests(unittest.TestCase):
         self.assertIn('/api/schedule/from-estimate', html)
         self.assertIn('Schedule 0', html)
         self.assertIn('Add all to unscheduled tray', html)
+        self.assertIn('All week', html)
+        self.assertIn('End date', html)
         self.assertIn('type="checkbox"', html)
         self.assertIn('sked-est-tray-all', html)
         self.c.get('/logout')
@@ -383,6 +385,40 @@ class ScheduleEstimateTests(unittest.TestCase):
         self.assertIn('not approved', (r.get_json() or {}).get('error', '').lower())
         conn = fo.get_db()
         self.assertIsNone(conn.execute('SELECT id FROM jobs WHERE title=?', ('Estimate 1400',)).fetchone())
+        conn.close()
+
+
+    def test_from_estimate_can_span_several_days(self):
+        self.login()
+        q = self._make_quote('Week Span Co', doc='4101', qbo_status='Accepted', total=225)
+        r = self.c.post('/api/schedule/from-estimate', json={
+            'items': [{
+                'quote_id': q['id'], 'day': '2026-11-30', 'end_day': '2026-12-04',
+                'start': '08:00', 'end': '16:30', 'sub': 'Woody Rodriguez', 'notify': True,
+            }]
+        })
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        body = r.get_json()
+        self.assertEqual(body['created_count'], 1)
+        self.assertTrue(body['created'][0]['scheduled'])
+        jid = body['created'][0]['job_id']
+        conn = fo.get_db()
+        days = [row['day'] for row in conn.execute('SELECT day FROM job_slots WHERE job_id=? ORDER BY day', (jid,))]
+        self.assertEqual(days, ['2026-11-30','2026-12-01','2026-12-02','2026-12-03','2026-12-04'])
+        self.assertEqual(conn.execute('SELECT COUNT(*) FROM msg_drafts WHERE job_id=?', (jid,)).fetchone()[0], 0)
+        job = conn.execute('SELECT scheduled_date, scheduled_end FROM jobs WHERE id=?', (jid,)).fetchone()
+        self.assertEqual(job['scheduled_end'], '2026-12-04')
+        conn.close()
+
+        q2 = self._make_quote('Bad Dates Co', doc='4102', qbo_status='Accepted', total=80)
+        r = self.c.post('/api/schedule/from-estimate', json={
+            'items': [{'quote_id': q2['id'], 'day': '2026-12-05', 'end_day': '2026-12-01',
+                       'sub': 'Woody Rodriguez', 'start': '08:00', 'end': '16:00'}]
+        })
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('after the start', (r.get_json().get('failed') or [{}])[0].get('error', r.get_json().get('error','')).lower())
+        conn = fo.get_db()
+        self.assertFalse(conn.execute('SELECT job_id FROM quotes WHERE id=?', (q2['id'],)).fetchone()[0])
         conn.close()
 
 

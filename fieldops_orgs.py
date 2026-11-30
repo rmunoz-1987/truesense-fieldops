@@ -544,6 +544,11 @@ def migrate(conn, backup_dir=None, db_path=None):
     _fix_unique_keys(conn)
     _seed_env_user_orgs(conn)
     _seed_datacom_terms_and_agreement(conn)
+    try:
+        import fieldops_users as _users
+        _users.seed_assignable(conn)
+    except Exception:
+        pass
     # Datacom supplier account settings stay blank until Roland fills them in.
     return True
 

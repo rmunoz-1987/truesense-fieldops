@@ -2424,15 +2424,18 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
 
     def _item_times(d, tray_all=False):
         tray = bool(d.get('tray_only') or d.get('unscheduled') or tray_all)
-        day = (d.get('day') or d.get('date') or d.get('scheduled_date') or '').strip() or None
-        start = (d.get('start') or '').strip() or '08:00'
-        end = (d.get('end') or '').strip() or None
+        day = (d.get('day') or d.get('date') or d.get('scheduled_date') or d.get('start_day') or '').strip() or None
+        end_day = (d.get('end_day') or d.get('end_date') or '').strip() or None
+        all_week = bool(d.get('all_week') or d.get('allweek'))
+        days_n = d.get('days') or d.get('num_days') or d.get('duration_days')
+        start = (d.get('start') or d.get('daily_start') or '').strip() or '08:00'
+        end = (d.get('end') or d.get('daily_end') or '').strip() or None
         if not end:
             end = _end_from_duration(start, d.get('duration') or d.get('duration_hours')) or '16:00'
         sub = (d.get('sub') or d.get('tech') or '').strip()
         if tray:
-            day, sub = None, ''
-        return tray, day, start, end, sub
+            day, sub, end_day, all_week, days_n = None, '', None, False, None
+        return tray, day, start, end, sub, end_day, days_n, all_week
 
     def _customer_of(conn, row):
         if not row:
@@ -2478,7 +2481,18 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
         qid = _parse_qid(d.get('quote_id') or d.get('id') or 0)
         if not qid:
             return None, {'ok': False, 'quote_id': 0, 'error': 'Pick an estimate'}, 400
-        tray, day, start, end, sub = _item_times(d, tray_all)
+        tray, day, start, end, sub, end_day, days_n, all_week = _item_times(d, tray_all)
+        if day and not tray:
+            try:
+                import fieldops_ops as _ops
+                start_d, end_d, err = _ops.resolve_span(day, end_day, days_n, all_week)
+                if err:
+                    return None, {'ok': False, 'quote_id': qid, 'error': err}, 400
+                terr = _ops.span_time_error(start_d, end_d, start, end)
+                if terr:
+                    return None, {'ok': False, 'quote_id': qid, 'error': terr}, 400
+            except Exception:
+                pass
         row = _office_quote(conn, qid)
         if not row:
             # Do not include a number or customer — the quote may belong to another company.
@@ -2508,7 +2522,13 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
         if day and not tray:
             try:
                 import fieldops_ops as _ops
-                slot, serr = _ops.place_job(conn, job['id'], day, sub, start, end)
+                if end_day or all_week or days_n:
+                    slots, serr = _ops.place_job_span(
+                        conn, job['id'], day, end_day, sub, start, end,
+                        days=days_n, all_week=all_week, replace=True)
+                else:
+                    slot, serr = _ops.place_job(conn, job['id'], day, sub, start, end)
+                    slots = [slot] if slot else []
                 if serr:
                     warning = serr
                 else:
@@ -2516,6 +2536,11 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
             except Exception:
                 fo.app.logger.exception('place from estimate failed')
         job = conn.execute('SELECT * FROM jobs WHERE id=?', (job['id'],)).fetchone()
+        end_out = None
+        try:
+            end_out = job['scheduled_end'] if job and 'scheduled_end' in job.keys() else None
+        except Exception:
+            end_out = None
         result = {
             'ok': True,
             'job_id': job['id'],
@@ -2524,6 +2549,7 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
             'customer': job['customer'] or '',
             'scheduled': bool(placed or job['scheduled_date']),
             'day': job['scheduled_date'] or None,
+            'end_day': end_out or None,
             'tech': job['tech'] or '',
             'redirect': ('/schedule' if placed else '/schedule?from_quote=%d' % qid),
         }
