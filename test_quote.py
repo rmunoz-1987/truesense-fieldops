@@ -1227,6 +1227,12 @@ class QuoteTests(unittest.TestCase):
         js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'quote-editor.js')).read()
         self.assertIn('function canAutofillSell', js)
         self.assertIn("return sell.getAttribute('data-manual') !== '1'", js)
+        # Typing a sell price on a misc line with no cost fills cost from the org markup.
+        # A catalog, saved, or typed cost is not overwritten.
+        self.assertIn('function canAutofillCost', js)
+        self.assertIn('function applySellToCost', js)
+        self.assertIn("return costInp.getAttribute('data-manual') === '0'", js)
+        self.assertIn('costInp.value = costFromSell(s).toFixed(2)', js)
 
     def test_editor_polish_controls_in_both_orgs(self):
         self.login()
@@ -1438,6 +1444,12 @@ class QuoteTests(unittest.TestCase):
         self.assertIn('function renumberLines', js)
         # Half-up line amounts: 3 x 5.835 = 17.505 -> 17.51, not banker's 17.50.
         self.assertEqual(quote.line_amount({'qty': 3, 'sell': 5.835, 'kind': 'item'}), 17.51)
+        # A leftover amount from a prior save must not win over the current qty and price.
+        self.assertEqual(quote.line_amount({'qty': 2, 'sell': 150, 'kind': 'item', 'amount': 100}), 300)
+        self.assertEqual(quote.line_amount({'qty': 4, 'sell': 85, 'kind': 'item', 'amount': 150, 'line_total': 150}), 340)
+        frozen = quote.freeze_line('Cam', 2, 90, 150, amount=100, taxable=True, item_type='material')
+        self.assertEqual(frozen['amount'], 300)
+        self.assertEqual(frozen['line_total'], 300)
         self.assertEqual(quote.cost_input_value(0), '')
         self.assertEqual(quote.cost_input_value(None), '')
         self.assertEqual(quote.cost_input_value(180), '180')

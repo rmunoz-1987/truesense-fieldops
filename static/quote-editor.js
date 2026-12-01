@@ -129,10 +129,15 @@
     return typ === 'material' ? '1' : '0';
   }
   function syncExt(row) {
+    var amt = extOf(row);
+    var hidden = qs(row, '[name="line_amount"]');
+    var k = kindOf(row);
+    if (hidden && (k === 'item' || k === 'monthly' || k === '')) {
+      hidden.value = amt ? amt.toFixed(2) : '';
+    }
     var cell = qs(row, '.qe-ext');
     if (!cell) return;
     var inp = qs(cell, '.qe-ext-input');
-    var amt = extOf(row);
     if (inp) {
       if (document.activeElement !== inp) inp.value = amt ? String(amt) : '';
     } else {
@@ -521,12 +526,17 @@
         '<input type="hidden" name="line_area" value="">' +
         '</div>';
     }
+    var costManual;
+    if (opts && opts.cost_manual === false) costManual = '0';
+    else if (opts && (opts.cost_manual === true || opts.cost_manual === '1')) costManual = '1';
+    else if (cost !== '' && cost != null && Number(cost) !== 0) costManual = '1';
+    else costManual = '0';
     var laborBlankCost = typ === 'labor' && !cost;
     var costCell = (typ === 'labor' && showCost && laborBlankCost)
       ? '<td class="qe-cost qe-cost-hidden"><input type="hidden" name="line_cost" value=""></td>'
       : (showCost
-        ? '<td class="qe-cost"><input name="line_cost" type="number" step="0.01" min="0" value="' + cost + '"' + (typ === 'labor' ? ' aria-label="Labor cost rate"' : '') + '></td>'
-        : '<input type="hidden" name="line_cost" value="' + cost + '">');
+        ? '<td class="qe-cost"><input name="line_cost" type="number" step="0.01" min="0" value="' + cost + '" data-manual="' + costManual + '"' + (typ === 'labor' ? ' aria-label="Labor cost rate"' : '') + '></td>'
+        : '<input type="hidden" name="line_cost" value="' + cost + '" data-manual="' + costManual + '">');
     var typeSel = typ === 'monthly'
       ? '<input type="hidden" name="line_item_type" value="monthly">'
       : ('<select name="line_item_type" class="qe-type-sel" aria-label="Line type">' +
@@ -1400,7 +1410,11 @@
     var typSel = qs(row, '[name="line_item_type"]');
     if (typSel) typSel.value = typ;
     setVal(row, 'line_item_type', typ);
-    if (item.cost != null && item.cost !== '') setVal(row, 'line_cost', item.cost);
+    if (item.cost != null && item.cost !== '') {
+      setVal(row, 'line_cost', item.cost);
+      var costInp = qs(row, 'input[name="line_cost"]');
+      if (costInp) costInp.setAttribute('data-manual', '1');
+    }
     var sell = qs(row, '[name="line_sell"]');
     if (catalogHasPrice(item)) {
       if (sell) {
@@ -1572,6 +1586,34 @@
     if (String(sell.value).trim() === '') return true;
     return sell.getAttribute('data-manual') !== '1';
   }
+  function isPricedMiscType(row) {
+    var typ = itemType(row);
+    return typ === 'material' || typ === 'service';
+  }
+  function canAutofillCost(costInp) {
+    // Autofill when cost is blank, or when this session derived it from price
+    // (data-manual="0"). Never overwrite a catalog, saved, or typed cost.
+    if (!showCost || !costInp) return false;
+    if (costInp.getAttribute('type') === 'hidden') return false;
+    var raw = String(costInp.value).trim();
+    if (raw === '' || n(raw) === 0) return true;
+    return costInp.getAttribute('data-manual') === '0';
+  }
+  function costFromSell(sellVal) {
+    if (!(markup > 0)) return 0;
+    return Math.round((n(sellVal) / markup) * 100) / 100;
+  }
+  function applySellToCost(row) {
+    if (!row || !showCost || !isPricedMiscType(row)) return;
+    var costInp = qs(row, 'input[name="line_cost"]');
+    var sellInp = qs(row, '[name="line_sell"]');
+    if (!canAutofillCost(costInp) || !sellInp) return;
+    var s = n(sellInp.value);
+    if (s > 0) {
+      costInp.value = costFromSell(s).toFixed(2);
+      costInp.setAttribute('data-manual', '0');
+    }
+  }
   function onFormInput(e) {
     var t = e.target;
     if (!t) return;
@@ -1620,10 +1662,12 @@
         sell.value = qty ? (Math.round((n(t.value) / qty) * 100) / 100) : n(t.value);
         sell.setAttribute('data-manual', '1');
       }
+      applySellToCost(row);
       recalc({ arrange: false });
       return;
     }
     if (t.name === 'line_cost' && row && showCost) {
+      if (!(t.dataset && t.dataset._prog)) t.setAttribute('data-manual', '1');
       var sell = qs(row, '[name="line_sell"]');
       if (canAutofillSell(sell)) {
         var c = n(t.value);
@@ -1635,6 +1679,7 @@
     if (t.name === 'line_sell' && e.type === 'input') {
       if (t.dataset && t.dataset._prog) return;
       t.setAttribute('data-manual', '1');
+      applySellToCost(row);
     }
     if (t.getAttribute('data-monthly-box') != null && row) {
       var typSel = qs(row, '[name="line_item_type"]');
