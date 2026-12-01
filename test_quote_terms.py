@@ -170,7 +170,7 @@ class QuoteTermsTests(unittest.TestCase):
         self.assertEqual(self.c.get('/q/%s/print' % token).status_code, 200)
         self.assertIn('10. Warranty', html)
         self.assertIn('Lift work billed extra', html)
-        self.assertIn('Print this estimate', html)
+        self.assertIn('Print / Save as PDF', html)
         self.login('Woody Rodriguez', 'TestPass1234')
         r = self.c.get('/settings', follow_redirects=False)
         self.assertIn(r.status_code, (302, 303))

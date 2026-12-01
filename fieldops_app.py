@@ -1499,7 +1499,7 @@ def estimator_today_payload():
     for r in conn.execute(
         """SELECT q.id,q.title,q.status,q.total,q.updated_at,c.name AS company
            FROM quotes q LEFT JOIN companies c ON c.id=q.company_id
-           WHERE q.org_id=? AND IFNULL(q.status,'draft') IN ('draft','')
+           WHERE q.org_id=? AND IFNULL(q.archived,0)=0 AND IFNULL(q.status,'draft') IN ('draft','')
            ORDER BY q.updated_at DESC LIMIT 40""", (current_org_id(),)):
         quotes.append({
             'id': r['id'], 'title': r['title'] or 'Quote', 'status': r['status'] or 'draft',
@@ -1564,7 +1564,7 @@ def api_today():
     def add(n,title,detail,icon,href,btn,tone=''):
         if n: acts.append({'n':n,'title':title,'detail':detail,'icon':ICONS[icon],'href':href,'btn':btn,'tone':tone})
     if help_: add(len(help_),'Sub needs help',', '.join((r['customer'] or r['id']) for r in help_[:3]),'alert',one(help_,'help')['href'],'Help','red')
-    ready_est=list(conn.execute("SELECT q.id,q.title,c.name AS company FROM quotes q LEFT JOIN companies c ON c.id=q.company_id WHERE q.status='ready' AND q.org_id=? ORDER BY q.updated_at DESC",(oid,)))
+    ready_est=list(conn.execute("SELECT q.id,q.title,c.name AS company FROM quotes q LEFT JOIN companies c ON c.id=q.company_id WHERE q.status='ready' AND q.org_id=? AND IFNULL(q.archived,0)=0 ORDER BY q.updated_at DESC",(oid,)))
     if ready_est:
         href=('/quotes/%d'%ready_est[0]['id']) if len(ready_est)==1 else '/quote'
         add(len(ready_est),'Ready for Roland',', '.join((r['title'] or r['company'] or 'Quote') for r in ready_est[:3]),'note',href,'Open','red')

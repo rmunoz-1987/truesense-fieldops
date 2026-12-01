@@ -68,3 +68,14 @@
 @media(max-width:800px){
   .qe-table .qe-hrs{grid-column:auto;width:auto}
 }
+
+.qe-miles{margin:16px 0;padding:12px 14px;border:1px solid #ecece6;border-radius:12px;background:#fafaf6}
+.qe-miles h2{margin:0 0 6px;font-size:1.05rem}
+.qe-mile-rows{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.qe-mile{display:grid;grid-template-columns:minmax(120px,1.4fr) 110px 110px 110px auto;gap:8px;align-items:center}
+.qe-mile input,.qe-mile select{width:100%;margin:0}
+.qe-mile-amt{text-align:right;font-weight:700;white-space:nowrap}
+@media(max-width:800px){
+  .qe-mile{grid-template-columns:1fr 1fr; }
+  .qe-mile-amt{grid-column:1 / -1;text-align:left}
+}

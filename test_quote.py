@@ -583,6 +583,260 @@ class QuoteTests(unittest.TestCase):
         self.assertIn('Labor ', editor)
         self.assertNotIn('Mat $', editor)
         self.assertNotIn('Hrs 0', editor)
+    def test_milestone_math_half_up_last_absorbs(self):
+        default = quote.default_milestones()
+        sched = quote.milestone_schedule(default, 8123.33)
+        self.assertEqual(len(sched), 2)
+        self.assertEqual(sched[0]['name'], 'Deposit')
+        self.assertEqual(sched[0]['amount'], 4061.67)
+        self.assertEqual(sched[1]['name'], 'Completion')
+        self.assertEqual(sched[1]['amount'], 4061.66)
+        self.assertEqual(round(sched[0]['amount'] + sched[1]['amount'], 2), 8123.33)
+        self.assertEqual(quote.deposit_of(8123.33), 4061.67)
+        self.assertEqual(quote.deposit_of(8123.33, milestones=default), 4061.67)
+        self.assertEqual(quote.deposit_of(8123.33, milestones=[]), 4061.67)
+        self.assertEqual(quote.deposit_heading(default), 'Deposit (50%)')
+        # Empty stored JSON uses the same default as the 50% deposit bar.
+        self.assertEqual(quote.milestones_of({'milestones_json': ''}), default)
+        self.assertEqual(quote.milestones_of({'milestones_json': None}), default)
+        thirds = [
+            {'name': 'One', 'mode': 'percent', 'value': 100 / 3},
+            {'name': 'Two', 'mode': 'percent', 'value': 100 / 3},
+            {'name': 'Three', 'mode': 'percent', 'value': 100 / 3},
+        ]
+        sched = quote.milestone_schedule(thirds, 100)
+        self.assertEqual(sched[0]['amount'], 33.33)
+        self.assertEqual(sched[1]['amount'], 33.33)
+        self.assertEqual(sched[2]['amount'], 33.34)
+        mixed = [
+            {'name': 'Deposit', 'mode': 'amount', 'value': 1000},
+            {'name': 'Mid', 'mode': 'percent', 'value': 40},
+            {'name': 'Final', 'mode': 'percent', 'value': 40},
+        ]
+        sched = quote.milestone_schedule(mixed, 5000)
+        self.assertEqual(sched[0]['amount'], 1000.00)
+        self.assertEqual(sched[1]['amount'], 2000.00)
+        self.assertEqual(sched[2]['amount'], 2000.00)
+
+    def test_archive_guard_restore_and_number_kept(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Archive Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Archive draft cameras', 'company_id': co['id'],
+            'lines': [{'name': 'Camera', 'qty': 1, 'sell': 1500, 'taxable': False}],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        qid = row['id']
+        number = quote.quote_number(row)
+        conn.commit(); conn.close()
+        # Direct archive of a draft works; signed quotes are tested below.
+        r = self.c.post('/quotes/%d' % qid, data={'action': 'archive'}, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        html = r.get_data(as_text=True)
+        self.assertIn('archived', html.lower())
+        conn = fo.get_db()
+        saved = conn.execute('SELECT * FROM quotes WHERE id=?', (qid,)).fetchone()
+        self.assertTrue(quote.quote_is_archived(saved))
+        self.assertEqual(quote.quote_number(saved), number)
+        conn.close()
+        active = self.c.get('/quote').get_data(as_text=True)
+        self.assertNotIn('Archive draft cameras', active)
+        found = self.c.get('/quote?q=' + number).get_data(as_text=True)
+        self.assertNotIn('Archive draft cameras', found)
+        search = self.c.get('/search?q=' + number).get_data(as_text=True)
+        self.assertNotIn('/quotes/%d' % qid, search)
+        archived = self.c.get('/quote?view=archived').get_data(as_text=True)
+        self.assertIn('Archive draft cameras', archived)
+        self.assertIn('Restore', archived)
+        # Q number is not reused after archive.
+        conn = fo.get_db()
+        newer, err = quote.save_quote(conn, {
+            'title': 'Next after archive', 'company_id': co['id'],
+            'lines': [{'name': 'Panel', 'qty': 1, 'sell': 200, 'taxable': False}],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        self.assertNotEqual(newer['id'], qid)
+        self.assertNotEqual(quote.quote_number(newer), number)
+        still = conn.execute('SELECT * FROM quotes WHERE id=?', (qid,)).fetchone()
+        self.assertTrue(quote.quote_is_archived(still))
+        self.assertEqual(quote.quote_number(still), number)
+        conn.commit(); conn.close()
+        # Restore brings it back to the active list.
+        r = self.c.post('/quotes/%d' % qid, data={'action': 'restore'}, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        active = self.c.get('/quote').get_data(as_text=True)
+        self.assertIn('Archive draft cameras', active)
+        # Signed / accepted quotes require typing DELETE.
+        conn = fo.get_db()
+        signed, err = quote.save_quote(conn, {
+            'title': 'Signed archive check', 'company_id': co['id'],
+            'lines': [{'name': 'Labor', 'qty': 1, 'sell': 2000, 'taxable': False}],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        conn.execute(
+            "UPDATE quotes SET status='accepted', accepted_at=?, accepted_name=? WHERE id=?",
+            ('2026-11-30T12:00:00', 'Test Client', signed['id']))
+        conn.commit()
+        sid = signed['id']
+        conn.close()
+        r = self.c.post('/quotes/%d' % sid, data={'action': 'archive'}, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('Type DELETE', r.get_data(as_text=True))
+        conn = fo.get_db()
+        self.assertFalse(quote.quote_is_archived(conn.execute('SELECT * FROM quotes WHERE id=?', (sid,)).fetchone()))
+        conn.close()
+        r = self.c.post('/quotes/%d' % sid, data={'action': 'archive', 'confirm': 'delete'}, follow_redirects=True)
+        self.assertIn('Type DELETE', r.get_data(as_text=True))
+        conn = fo.get_db()
+        self.assertFalse(quote.quote_is_archived(conn.execute('SELECT * FROM quotes WHERE id=?', (sid,)).fetchone()))
+        conn.close()
+        r = self.c.post('/quotes/%d' % sid, data={'action': 'archive', 'confirm': 'DELETE'}, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('archived', r.get_data(as_text=True).lower())
+        conn = fo.get_db()
+        self.assertTrue(quote.quote_is_archived(conn.execute('SELECT * FROM quotes WHERE id=?', (sid,)).fetchone()))
+        conn.close()
+
+    def test_estimator_cannot_archive_and_client_link_hides_archived(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Link Archive Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Client link archive', 'company_id': co['id'],
+            'lines': [{'name': 'Kit', 'qty': 1, 'sell': 2200, 'taxable': False}],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        qid = row['id']
+        conn.commit(); conn.close()
+        r = self.c.post('/quotes/%d' % qid, data={'action': 'link'}, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        editor = self.c.get('/quotes/%d' % qid).get_data(as_text=True)
+        self.assertIn(quote.quote_number(row), editor)
+        self.assertIn('Print / Save as PDF', editor)
+        self.assertIn('Payment schedule', editor)
+        self.assertIn('Archive quote', editor)
+        conn = fo.get_db()
+        token = conn.execute('SELECT token FROM quotes WHERE id=?', (qid,)).fetchone()['token']
+        conn.close()
+        self.assertTrue(token)
+        # Estimator cannot archive.
+        add = self.c.post('/users', data={
+            'name': 'Pat Estimator', 'role': 'estimator', 'password': 'Estimator9!p',
+        }, follow_redirects=True)
+        self.assertIn('User added', add.get_data(as_text=True))
+        self.c.get('/logout')
+        self.login('Pat Estimator', 'Estimator9!p')
+        page = self.c.get('/quotes/%d' % qid).get_data(as_text=True)
+        self.assertNotIn('Archive quote', page)
+        r = self.c.post('/quotes/%d' % qid, data={'action': 'archive'}, follow_redirects=False)
+        self.assertEqual(r.status_code, 403)
+        r = self.c.post('/quotes/%d' % qid, data={'action': 'restore'}, follow_redirects=False)
+        self.assertEqual(r.status_code, 403)
+        self.c.get('/logout')
+        self.login()
+        # Office archives; the client link goes away with branded copy.
+        r = self.c.post('/quotes/%d' % qid, data={'action': 'archive'}, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        gone = self.c.get('/q/' + token)
+        self.assertEqual(gone.status_code, 410)
+        body = gone.get_data(as_text=True)
+        self.assertIn('no longer available', body)
+        self.assertIn('True Sense', body)
+        printp = self.c.get('/q/' + token + '/print')
+        self.assertEqual(printp.status_code, 410)
+        accept = self.c.post('/q/' + token + '/accept', data={
+            'name': 'Nope', 'signature': SIG, 'agree': '1', 'agree_terms': '1',
+        }, follow_redirects=False)
+        self.assertEqual(accept.status_code, 410)
+        r = self.c.post('/quotes/%d' % qid, data={'action': 'restore'}, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        live = self.c.get('/q/' + token)
+        self.assertEqual(live.status_code, 200)
+        self.assertIn('Client link archive', live.get_data(as_text=True))
+        # Proposal and office print show the Q number, print button, and schedule.
+        html = live.get_data(as_text=True)
+        self.assertIn(quote.quote_number(row), html)
+        self.assertIn('Print / Save as PDF', html)
+        self.assertIn('Payment schedule', html)
+        self.assertIn('Deposit (50%)', html)
+        office_print = self.c.get('/quotes/%d/print' % qid).get_data(as_text=True)
+        self.assertIn('Print / Save as PDF', office_print)
+        self.assertIn(quote.quote_number(row), office_print)
+        self.assertIn('Payment schedule', office_print)
+        self.assertIn('@media print', office_print)
+
+    def test_datacom_archive_link_uses_datacom_brand(self):
+        self.login()
+        r = self.c.post('/org/switch', data={'org_id': 2, 'next': '/quote'}, follow_redirects=False)
+        self.assertIn(r.status_code, (302, 303))
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Datacom Archive Co')
+        conn.execute('UPDATE companies SET org_id=2 WHERE id=?', (co['id'],))
+        row, err = quote.save_quote(conn, {
+            'title': 'Datacom archive proposal', 'company_id': co['id'],
+            'lines': [{'name': 'Access panel', 'qty': 1, 'sell': 1800, 'taxable': False}],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        qid = row['id']
+        conn.execute('UPDATE quotes SET org_id=2 WHERE id=?', (qid,))
+        conn.commit(); conn.close()
+        self.c.post('/quotes/%d' % qid, data={'action': 'link'}, follow_redirects=True)
+        editor = self.c.get('/quotes/%d' % qid).get_data(as_text=True)
+        self.assertIn(quote.quote_number(row), editor)
+        preview = self.c.get('/quotes/%d/print' % qid).get_data(as_text=True)
+        self.assertIn('Datacom', preview)
+        self.assertIn('Payment schedule', preview)
+        self.assertIn(quote.quote_number(row), preview)
+        conn = fo.get_db()
+        token = conn.execute('SELECT token, org_id FROM quotes WHERE id=?', (qid,)).fetchone()
+        self.assertEqual(int(token['org_id']), 2)
+        tok = token['token']
+        conn.close()
+        self.c.post('/quotes/%d' % qid, data={'action': 'archive'}, follow_redirects=True)
+        gone = self.c.get('/q/' + tok)
+        self.assertEqual(gone.status_code, 410)
+        body = gone.get_data(as_text=True)
+        self.assertIn('no longer available', body)
+        self.assertIn('Datacom', body)
+        # Leave Roland in True Sense so later tests in this class stay on org 1.
+        self.c.post('/org/switch', data={'org_id': 1, 'next': '/quote'}, follow_redirects=False)
+
+    def test_custom_milestones_save_and_drive_deposit(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Milestone Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Custom schedule', 'company_id': co['id'],
+            'lines': [{'name': 'Job', 'qty': 1, 'sell': 1000, 'taxable': False}],
+            'milestones': [
+                {'name': 'Start', 'mode': 'percent', 'value': 40},
+                {'name': 'Finish', 'mode': 'percent', 'value': 60},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        conn.commit()
+        saved = conn.execute('SELECT * FROM quotes WHERE id=?', (row['id'],)).fetchone()
+        miles = quote.milestones_of(saved)
+        self.assertEqual(miles[0]['name'], 'Start')
+        self.assertEqual(miles[0]['value'], 40)
+        self.assertEqual(quote.deposit_of(saved['total'], milestones=miles), 400.00)
+        conn.close()
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        self.assertIn('Start', editor)
+        self.assertIn('Finish', editor)
+        self.assertIn('Start (40%)', editor)
+        self.c.post('/quotes/%d' % row['id'], data={'action': 'link'}, follow_redirects=True)
+        conn = fo.get_db()
+        token = conn.execute('SELECT token FROM quotes WHERE id=?', (row['id'],)).fetchone()['token']
+        conn.close()
+        prop = self.c.get('/q/' + token).get_data(as_text=True)
+        self.assertIn('Start (40%)', prop)
+        self.assertIn('$400.00', prop)
+        self.assertIn('Finish (60%)', prop)
+        self.assertIn('$600.00', prop)
+
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

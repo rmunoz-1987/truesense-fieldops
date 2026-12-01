@@ -152,7 +152,7 @@ class CrmTests(unittest.TestCase):
         self.c.get('/logout')
         page = self.c.get('/q/%s' % tok).get_data(as_text=True)
         self.assertIn('addon-tag', page)
-        self.assertIn('Add-on', page)
+        self.assertIn('Option', page)
         self.assertNotIn('(optional)', page)
         self.assertIn('white-space:nowrap', page)
 

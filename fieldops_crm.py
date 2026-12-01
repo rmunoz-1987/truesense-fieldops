@@ -365,10 +365,10 @@ def register(fo):
         quotes_won = 0
         try:
             quotes_sent = conn.execute(
-                "SELECT COUNT(*) FROM quotes WHERE org_id=? AND status IN ('sent','accepted') AND IFNULL(updated_at,'')>=?",
+                "SELECT COUNT(*) FROM quotes WHERE org_id=? AND IFNULL(archived,0)=0 AND status IN ('sent','accepted') AND IFNULL(updated_at,'')>=?",
                 (oid, month + '-01')).fetchone()[0]
             quotes_won = conn.execute(
-                "SELECT COUNT(*) FROM quotes WHERE org_id=? AND status='accepted' AND IFNULL(accepted_at,'')>=?",
+                "SELECT COUNT(*) FROM quotes WHERE org_id=? AND IFNULL(archived,0)=0 AND status='accepted' AND IFNULL(accepted_at,'')>=?",
                 (oid, month + '-01')).fetchone()[0]
         except Exception:
             pass

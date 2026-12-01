@@ -161,7 +161,72 @@
     set('.qe-sec-total', money(total));
     return { mat: mat, lab: lab, svc: svc, tax: tax, total: total, taxable: taxable, count: count };
   }
+  function readMilestones() {
+    var rows = qsa(document, '[data-mile]');
+    var out = [];
+    rows.forEach(function (row) {
+      var nameEl = qs(row, '[name="ms_name"]');
+      var modeEl = qs(row, '[name="ms_mode"]');
+      var valEl = qs(row, '[name="ms_value"]');
+      var name = ((nameEl && nameEl.value) || '').trim() || 'Payment';
+      var mode = (modeEl && modeEl.value) === 'amount' ? 'amount' : 'percent';
+      out.push({ name: name, mode: mode, value: n(valEl && valEl.value) });
+    });
+    if (!out.length) out = [{ name: 'Deposit', mode: 'percent', value: 50 }, { name: 'Completion', mode: 'percent', value: 50 }];
+    return out;
+  }
+  function scheduleAmounts(total) {
+    var miles = readMilestones();
+    var out = [];
+    var assigned = 0;
+    for (var i = 0; i < miles.length; i++) {
+      var amt;
+      if (i === miles.length - 1) amt = halfUp(total - assigned);
+      else if (miles[i].mode === 'amount') amt = halfUp(miles[i].value);
+      else amt = halfUp(total * (Number(miles[i].value) || 0) / 100);
+      out.push({ name: miles[i].name, mode: miles[i].mode, value: miles[i].value, amount: amt });
+      assigned = halfUp(assigned + amt);
+    }
+    return out;
+  }
+  function depositHeading() {
+    var miles = readMilestones();
+    var first = miles[0] || { name: 'Deposit', mode: 'percent', value: 50 };
+    if ((first.mode || 'percent') === 'percent' && first.value != null && first.value !== '') {
+      return first.name + ' (' + String(first.value) + '%)';
+    }
+    return first.name || 'Deposit';
+  }
+  function milestoneRowHtml(opts) {
+    opts = opts || {};
+    var name = (opts.name || 'Payment').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    var mode = opts.mode === 'amount' ? 'amount' : 'percent';
+    var val = opts.value == null ? '' : String(opts.value);
+    var amt = opts.amount == null ? '' : money(opts.amount);
+    return '<div class="qe-mile" data-mile>' +
+      '<input name="ms_name" value="' + name + '" placeholder="Name" maxlength="80">' +
+      '<select name="ms_mode"><option value="percent"' + (mode !== 'amount' ? ' selected' : '') + '>Percent</option>' +
+      '<option value="amount"' + (mode === 'amount' ? ' selected' : '') + '>Dollars</option></select>' +
+      '<input name="ms_value" type="number" step="0.01" min="0" value="' + val + '">' +
+      '<span class="qe-mile-amt muted" data-ms-amt>' + amt + '</span>' +
+      '<button type="button" class="plat-btn plat-btn-ghost" onclick="foRemoveMilestone(this)">Remove</button></div>';
+  }
+  window.foAddMilestone = function () {
+    var box = document.getElementById('qe-mile-rows');
+    if (!box) return;
+    box.insertAdjacentHTML('beforeend', milestoneRowHtml({ name: 'Payment', mode: 'percent', value: 0 }));
+    recalc();
+  };
+  window.foRemoveMilestone = function (btn) {
+    var row = btn && btn.closest ? btn.closest('[data-mile]') : null;
+    var box = document.getElementById('qe-mile-rows');
+    if (!row || !box) return;
+    if (qsa(box, '[data-mile]').length <= 1) return;
+    row.parentNode.removeChild(row);
+    recalc();
+  };
   function recalc() {
+
     var box = linesBox();
     if (!box) return;
     var subtotal = 0, tax = 0, cost = 0, sell = 0;
@@ -192,7 +257,8 @@
     sell = halfUp(sell);
     tax = halfUp(tax);
     var total = halfUp(sell + tax);
-    var deposit = (total >= depositMin && total > 0) ? halfUp(total * 0.5) : 0;
+    var sched = scheduleAmounts(total);
+    var deposit = (total >= depositMin && total > 0 && sched.length) ? sched[0].amount : 0;
     var margin = sell - cost;
     var mp = sell ? (margin / sell * 100) : 0;
     var up = cost ? (margin / cost * 100) : 0;
@@ -203,7 +269,10 @@
     el('qe-subtotal', money(sell));
     el('qe-tax', money(tax));
     el('qe-total', money(total));
-    el('qe-deposit', deposit ? ('Deposit (50%): ' + money(deposit)) : 'No deposit on this total');
+    el('qe-deposit', deposit ? (depositHeading() + ': ' + money(deposit)) : 'No deposit on this total');
+    qsa(document, '[data-ms-amt]').forEach(function (cell, i) {
+      if (i < sched.length) cell.textContent = money(sched[i].amount);
+    });
     el('qm-cost', money(cost));
     el('qm-sell', money(sell));
     el('qm-margin', money(margin));

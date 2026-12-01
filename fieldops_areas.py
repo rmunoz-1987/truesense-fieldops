@@ -196,7 +196,7 @@ def areas_payload(conn, row, fo=None, present=False, walk=False, plan_base=''):
     quote_id = None
     try:
         q = conn.execute(
-            "SELECT id FROM quotes WHERE job_id=? AND status!='accepted' ORDER BY id DESC",
+            "SELECT id FROM quotes WHERE job_id=? AND status!='accepted' AND IFNULL(archived,0)=0 ORDER BY id DESC",
             (job_id,)).fetchone()
         quote_id = q['id'] if q else None
     except Exception:
@@ -387,7 +387,7 @@ def count_into_quote(conn, job, scope, fn, who, fo):
     if not counts:
         return None, 'No devices to count on this area.'
     existing = conn.execute(
-        "SELECT * FROM quotes WHERE job_id=? AND status!='accepted' ORDER BY id DESC",
+        "SELECT * FROM quotes WHERE job_id=? AND status!='accepted' AND IFNULL(archived,0)=0 ORDER BY id DESC",
         (job['id'],)).fetchone()
     old_lines = quote.lines_of(existing) if existing else []
     kept = [ln for ln in old_lines

@@ -430,7 +430,7 @@ table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #eee;pad
             jobs.append({'id': j['id'], 'title': j['title'] or j['id'], 'job_type': j['job_type'] or '',
                          'status': j['status'] or '', 'when': when})
         quotes = []
-        qsql = "SELECT * FROM quotes WHERE company_id=? AND token IS NOT NULL AND token!='' AND status IN ('sent','accepted') ORDER BY id DESC"
+        qsql = "SELECT * FROM quotes WHERE company_id=? AND token IS NOT NULL AND token!='' AND status IN ('sent','accepted') AND IFNULL(archived,0)=0 ORDER BY id DESC"
         for q in conn.execute(qsql, (link['company_id'],)):
             if 'site_id' in q.keys() and link['site_id'] and q['site_id'] and q['site_id'] != link['site_id']:
                 continue

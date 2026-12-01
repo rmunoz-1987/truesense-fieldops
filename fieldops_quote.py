@@ -223,14 +223,255 @@ def deposit_applies(total, min_amount=None, conn=None):
     return total >= min_amount and total > 0
 
 
-def deposit_of(total, min_amount=None, conn=None):
+def deposit_of(total, min_amount=None, conn=None, milestones=None):
     try:
         total = float(total or 0)
     except (TypeError, ValueError):
         return 0.0
     if not deposit_applies(total, min_amount=min_amount, conn=conn):
         return 0.0
+    if milestones not in (None, ''):
+        sched = milestone_schedule(milestones, total)
+        if sched:
+            return sched[0]['amount']
     return money_tax(Decimal(str(total)) * Decimal('0.5'))
+
+
+
+def default_milestones():
+    return [
+        {'name': 'Deposit', 'mode': 'percent', 'value': 50},
+        {'name': 'Completion', 'mode': 'percent', 'value': 50},
+    ]
+
+
+def parse_milestones(raw):
+    """Normalize stored or posted milestone rows. Empty input means no schedule yet."""
+    if isinstance(raw, list):
+        data = raw
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            data = json.loads(raw)
+        except Exception:
+            data = []
+    else:
+        data = []
+    if not isinstance(data, list):
+        return []
+    out = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        name = (item.get('name') or '').strip()[:80]
+        mode = (item.get('mode') or item.get('kind') or 'percent')
+        mode = str(mode or 'percent').strip().lower()
+        if mode in ('$', 'amount', 'dollar', 'dollars', 'fixed', 'usd'):
+            mode = 'amount'
+        else:
+            mode = 'percent'
+        raw_val = item.get('value')
+        if raw_val is None:
+            raw_val = item.get('amount') if mode == 'amount' else item.get('percent')
+        try:
+            value = float(raw_val)
+        except (TypeError, ValueError):
+            continue
+        if not name:
+            name = 'Payment'
+        out.append({'name': name, 'mode': mode, 'value': value})
+    return out
+
+
+def milestones_of(row):
+    raw = ''
+    if row is not None:
+        try:
+            if 'milestones_json' in row.keys():
+                raw = row['milestones_json'] or ''
+        except Exception:
+            raw = ''
+    parsed = parse_milestones(raw)
+    return parsed if parsed else default_milestones()
+
+
+def parse_milestones_from_form(form):
+    """Return a list when the editor posted a schedule, or None if the form omitted it."""
+    if form is None or not hasattr(form, 'getlist'):
+        return None
+    keys = set(form.keys()) if hasattr(form, 'keys') else set()
+    if 'ms_name' not in keys and 'milestones_json' not in keys:
+        return None
+    if 'ms_name' not in keys:
+        parsed = parse_milestones(form.get('milestones_json') or '')
+        return parsed if parsed else default_milestones()
+    names = form.getlist('ms_name')
+    modes = form.getlist('ms_mode')
+    values = form.getlist('ms_value')
+    raw = []
+    for i, name in enumerate(names):
+        mode = modes[i] if i < len(modes) else 'percent'
+        val = values[i] if i < len(values) else ''
+        raw.append({'name': name, 'mode': mode, 'value': val})
+    parsed = parse_milestones(raw)
+    return parsed if parsed else default_milestones()
+
+
+def milestone_schedule(milestones, total):
+    """Compute dollar amounts from the accepted/current total.
+
+    Non-final milestones use half-up to the cent. The last milestone
+    absorbs leftover cents so the schedule always sums to the total.
+    """
+    miles = parse_milestones(milestones)
+    if not miles:
+        miles = default_milestones()
+    try:
+        total_amt = money_tax(total or 0)
+    except (TypeError, ValueError, Exception):
+        total_amt = 0.0
+    out = []
+    assigned = Decimal('0')
+    n = len(miles)
+    for i, m in enumerate(miles):
+        if i == n - 1:
+            amt = money_tax(Decimal(str(total_amt)) - assigned)
+        elif m.get('mode') == 'amount':
+            amt = money_tax(m.get('value') or 0)
+        else:
+            amt = money_tax(Decimal(str(total_amt)) * Decimal(str(m.get('value') or 0)) / Decimal('100'))
+        assigned += Decimal(str(amt))
+        try:
+            value_label = ('%g' % float(m.get('value'))) if m.get('value') is not None else ''
+        except (TypeError, ValueError):
+            value_label = ''
+        out.append({
+            'name': m.get('name') or 'Payment',
+            'mode': m.get('mode') or 'percent',
+            'value': m.get('value'),
+            'value_label': value_label,
+            'amount': amt,
+        })
+    return out
+
+
+def deposit_heading(milestones=None):
+    miles = parse_milestones(milestones) if milestones not in (None, '') else []
+    if not miles:
+        miles = default_milestones()
+    first = miles[0]
+    name = first.get('name') or 'Deposit'
+    if (first.get('mode') or 'percent') == 'percent':
+        val = first.get('value')
+        try:
+            label = ('%g' % float(val)) if val is not None else ''
+        except (TypeError, ValueError):
+            label = ''
+        if label:
+            return '%s (%s%%)' % (name, label)
+    return name
+
+
+def deposit_due_phrase(milestones=None):
+    """Client/print sentence for the first milestone (the deposit)."""
+    miles = parse_milestones(milestones) if milestones not in (None, '') else []
+    if not miles:
+        miles = default_milestones()
+    first = miles[0]
+    name = first.get('name') or 'Deposit'
+    mode = first.get('mode') or 'percent'
+    label = ''
+    if mode == 'percent':
+        try:
+            if first.get('value') is not None:
+                label = '%g' % float(first.get('value'))
+        except (TypeError, ValueError):
+            label = ''
+        if name.strip().lower() == 'deposit' and label:
+            return 'Deposit due to schedule (%s%%)' % label
+        if label:
+            return '%s due to schedule (%s%%)' % (name, label)
+    return '%s due to schedule' % name
+
+
+def quote_is_archived(row):
+    if not row:
+        return False
+    try:
+        if 'archived' not in row.keys():
+            return False
+        return bool(int(row['archived'] or 0))
+    except Exception:
+        try:
+            return bool(row['archived'])
+        except Exception:
+            return False
+
+
+def quote_is_signed(row):
+    if not row:
+        return False
+    if (row['status'] or '') == 'accepted':
+        return True
+    for key in ('accepted_at', 'signature', 'accepted_name'):
+        try:
+            if key in row.keys() and (row[key] or ''):
+                return True
+        except Exception:
+            pass
+    try:
+        if is_approved_estimate(row):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def archive_quote(conn, row, by='', confirm=''):
+    """Office soft-delete. The row and quote number are kept and never reused."""
+    if not row:
+        return None, 'Estimate not found.'
+    if quote_is_archived(row):
+        return row, None
+    if quote_is_signed(row) and (confirm or '') != 'DELETE':
+        return row, 'Type DELETE to archive a signed quote.'
+    when = now_iso()
+    conn.execute(
+        'UPDATE quotes SET archived=1, archived_at=?, archived_by=?, updated_at=? WHERE id=?',
+        (when, (by or '')[:80], when, row['id']))
+    return conn.execute('SELECT * FROM quotes WHERE id=?', (row['id'],)).fetchone(), None
+
+
+def restore_quote(conn, row, by=''):
+    if not row:
+        return None, 'Estimate not found.'
+    if not quote_is_archived(row):
+        return row, None
+    when = now_iso()
+    conn.execute(
+        'UPDATE quotes SET archived=0, archived_at=NULL, archived_by=NULL, updated_at=? WHERE id=?',
+        (when, row['id']))
+    return conn.execute('SELECT * FROM quotes WHERE id=?', (row['id'],)).fetchone(), None
+
+
+def estimate_unavailable_html(brand=None):
+    """Polite client page when an archived estimate's link is opened."""
+    brand = brand or {}
+    def _esc(v):
+        return (str(v or '')).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
+    name = _esc(brand.get('name') or 'True Sense Security')
+    logo = _esc(brand.get('logo_url') or '/static/logo.png')
+    phone = _esc((brand.get('phone') or '').strip())
+    contact = (name + ' at ' + phone) if phone else name
+    return (
+        '<!DOCTYPE html><html><head><meta charset="UTF-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<title>Estimate not available</title></head>'
+        '<body style="font-family:Arial,sans-serif;max-width:560px;margin:40px auto;padding:14px;text-align:center">'
+        '<img src="%s" alt="%s" style="height:48px">'
+        '<h2>This estimate is no longer available</h2>'
+        '<p style="color:#666">This proposal is no longer available. '
+        'Please contact %s if you have questions.</p></body></html>'
+    ) % (logo, name, contact)
 
 
 def terms_of(row):
@@ -868,7 +1109,9 @@ def init_schema(conn):
                 'qbo_tax_rate REAL', 'qbo_tax_amount REAL', 'qbo_discount_amount REAL', 'qbo_subtotal REAL',
                 'qbo_import_hash TEXT', 'qbo_imported_at TEXT',
                 'quote_date TEXT', 'valid_until_manual INTEGER DEFAULT 0',
-                'accepted_selected_json TEXT'):
+                'accepted_selected_json TEXT',
+                'archived INTEGER DEFAULT 0', 'archived_at TEXT', 'archived_by TEXT',
+                'milestones_json TEXT'):
         _add_col(conn, 'quotes', col)
     try:
         seed_default_terms(conn)
@@ -1175,6 +1418,9 @@ def _apply_quote_meta(conn, quote_id, data):
         if rate is not None and rate > 1:
             rate = rate / 100.0
         sets.append('qbo_tax_rate=?'); args.append(rate)
+    if 'milestones' in data and 'milestones_json' in cols:
+        miles = parse_milestones(data.get('milestones')) or default_milestones()
+        sets.append('milestones_json=?'); args.append(json.dumps(miles))
     if not sets:
         return
     args.append(quote_id)
@@ -1223,6 +1469,8 @@ def save_quote(conn, data, quote_id=None, created_by=''):
             row = conn.execute('SELECT * FROM quotes WHERE id=?', (quote_id,)).fetchone()
         if not row:
             return None, 'Quote not found.'
+        if quote_is_archived(row):
+            return None, 'Restore this quote before editing.'
         if row['status'] == 'accepted':
             return None, 'This quote is accepted. Start a new version to change it.'
         conn.execute(
@@ -1503,6 +1751,7 @@ def list_schedulable_estimates(conn, org_id=None, q=''):
         "FROM quotes q LEFT JOIN companies c ON c.id=q.company_id "
         "LEFT JOIN sites s ON s.id=q.site_id "
         "WHERE q.org_id=? "
+        "AND IFNULL(q.archived,0)=0 "
         "AND (q.status='accepted' OR LOWER(IFNULL(q.qbo_txn_status,''))='accepted') "
         "ORDER BY COALESCE(q.accepted_at, q.sent_at, q.created_at) DESC, q.id DESC",
         (oid,)).fetchall()
@@ -1983,6 +2232,9 @@ def quote_fields_from_form(form):
             data['tax_rate'] = float(rate)
         except (TypeError, ValueError):
             pass
+    miles = parse_milestones_from_form(form)
+    if miles is not None:
+        data['milestones'] = miles
     return data
 
 
@@ -2039,24 +2291,43 @@ def register(fo):
 
     def quote_home_extra(conn):
         q = ''
+        view = 'active'
         try:
             q = (request.args.get('q') or '').strip()
+            view = (request.args.get('view') or 'active').strip().lower()
         except Exception:
             q = ''
+            view = 'active'
+        if view != 'archived':
+            view = 'active'
         needle = ' '.join(q.lower().split())
+        arch_sql = 'AND IFNULL(q.archived,0)=1' if view == 'archived' else 'AND IFNULL(q.archived,0)=0'
         rows = conn.execute(
             "SELECT q.*, c.name AS company FROM quotes q "
             "LEFT JOIN companies c ON c.id=q.company_id "
-            "WHERE q.org_id=? "
+            "WHERE q.org_id=? " + arch_sql + " "
             "ORDER BY q.updated_at DESC LIMIT 300",
             (_quote_org(),)
         ).fetchall()
+        path = h(request.path or '/quote')
         body = '<div class="plat-panel-h" style="margin:0 0 10px"><h2 style="margin:0">Quotes</h2></div>'
+        active_cls = 'plat-btn' + ('' if view == 'archived' else ' plat-btn-gold')
+        arch_cls = 'plat-btn' + (' plat-btn-gold' if view == 'archived' else ' plat-btn-ghost')
+        if view != 'archived':
+            active_cls = 'plat-btn plat-btn-gold'
+            arch_cls = 'plat-btn plat-btn-ghost'
+        else:
+            active_cls = 'plat-btn plat-btn-ghost'
+            arch_cls = 'plat-btn plat-btn-gold'
+        qs_q = ('&q=' + h(q)) if q else ''
         body += (
             '<form method="get" action="%s" class="plat-form" style="margin:0 0 14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">'
+            '<input type="hidden" name="view" value="%s">'
             '<input type="search" name="q" value="%s" placeholder="Search by number, title or customer" style="flex:1;min-width:180px">'
-            '<button class="plat-btn plat-btn-ghost" type="submit">Search</button></form>' % (
-                h(request.path or '/quote'), h(q))
+            '<button class="plat-btn plat-btn-ghost" type="submit">Search</button>'
+            '<a class="%s" href="%s">Active</a>'
+            '<a class="%s" href="%s?view=archived%s">Archived</a></form>' % (
+                path, h(view), h(q), active_cls, path, arch_cls, path, qs_q)
         )
         shown = []
         for r in rows:
@@ -2066,6 +2337,8 @@ def register(fo):
         if not shown:
             if needle:
                 body += '<div class="muted" style="margin-bottom:16px">No quotes match "%s".</div>' % h(q)
+            elif view == 'archived':
+                body += '<div class="muted" style="margin-bottom:16px">No archived quotes.</div>'
             else:
                 body += '<div class="muted" style="margin-bottom:16px">No quotes yet. Start one from an opportunity, or add a catalog and write a quote here.</div>'
         else:
@@ -2074,15 +2347,30 @@ def register(fo):
                 lab = {'draft': 'Draft', 'ready': 'Ready for Roland', 'sent': 'Link ready', 'accepted': 'Accepted'}.get(r['status'] or 'draft', r['status'])
                 if is_approved_estimate(r) and (r['status'] or '') != 'accepted':
                     lab = 'Approved'
+                if view == 'archived':
+                    lab = 'Archived'
                 opened = ''
                 if r['open_count']:
                     opened = ' · Opened %d time%s' % (r['open_count'], '' if r['open_count'] == 1 else 's')
                 number = quote_number(r)
-                body += (
-                    '<a class="plat-card" href="/quotes/%d"><b>%s</b> <span class="plat-pill">%s</span>'
-                    '<div>%s</div><div class="muted">Version %d · %s · %s%s</div></a>' % (
-                        r['id'], h(number), h(lab), h(r['title'] or 'Quote'), r['version'] or 1,
-                        h(company or ''), money(r['total'] or 0), opened))
+                restore = ''
+                if view == 'archived' and fo.is_office() and not fo.is_estimator():
+                    restore = (
+                        '<form method="post" action="/quotes/%d" style="margin:8px 0 0">'
+                        '<input type="hidden" name="action" value="restore">'
+                        '<button class="plat-btn plat-btn-ghost" type="submit">Restore</button></form>' % r['id']
+                    )
+                    body += (
+                        '<div class="plat-card"><a href="/quotes/%d"><b>%s</b> <span class="plat-pill">%s</span>'
+                        '<div>%s</div><div class="muted">Version %d · %s · %s%s</div></a>%s</div>' % (
+                            r['id'], h(number), h(lab), h(r['title'] or 'Quote'), r['version'] or 1,
+                            h(company or ''), money(r['total'] or 0), opened, restore))
+                else:
+                    body += (
+                        '<a class="plat-card" href="/quotes/%d"><b>%s</b> <span class="plat-pill">%s</span>'
+                        '<div>%s</div><div class="muted">Version %d · %s · %s%s</div></a>' % (
+                            r['id'], h(number), h(lab), h(r['title'] or 'Quote'), r['version'] or 1,
+                            h(company or ''), money(r['total'] or 0), opened))
             body += '</div>'
         return body
 
@@ -2501,14 +2789,40 @@ def register(fo):
         sticky = quote_totals(
             lines, tax_rate=(trate / 100.0 if trate > 1 else trate),
             tax_amount=tax_amt, discount_amount=disc_amt)
-        sticky_dep = deposit_of(sticky['total'], min_amount=dep_min)
-        sticky_dep_l = ('Deposit (50%): ' + money(sticky_dep)) if sticky_dep else 'No deposit on this total'
+        miles = parse_milestones(vals.get('milestones')) or default_milestones()
+        sticky_dep = deposit_of(sticky['total'], min_amount=dep_min, milestones=miles)
+        sticky_dep_l = (deposit_heading(miles) + ': ' + money(sticky_dep)) if sticky_dep else 'No deposit on this total'
+        mile_rows = []
+        for m in milestone_schedule(miles, sticky['total']):
+            pct_sel = '' if m['mode'] == 'amount' else ' selected'
+            amt_sel = ' selected' if m['mode'] == 'amount' else ''
+            try:
+                val_s = ('%g' % float(m['value'])) if m.get('value') is not None else ''
+            except (TypeError, ValueError):
+                val_s = ''
+            mile_rows.append(
+                '<div class="qe-mile" data-mile>'
+                '<input name="ms_name" value="%s" placeholder="Name" maxlength="80">'
+                '<select name="ms_mode"><option value="percent"%s>Percent</option>'
+                '<option value="amount"%s>Dollars</option></select>'
+                '<input name="ms_value" type="number" step="0.01" min="0" value="%s">'
+                '<span class="qe-mile-amt muted" data-ms-amt>%s</span>'
+                '<button type="button" class="plat-btn plat-btn-ghost" onclick="foRemoveMilestone(this)">Remove</button></div>' % (
+                    h(m['name']), pct_sel, amt_sel, h(val_s), money(m['amount'])))
+        miles_html = (
+            '<div class="qe-miles" id="qe-milestones">'
+            '<h2>Payment schedule</h2>'
+            '<p class="muted">The first milestone is the deposit. Amounts use the job total, rounded half-up to the cent. The last milestone absorbs leftover cents.</p>'
+            '<div class="qe-mile-rows" id="qe-mile-rows">' + ''.join(mile_rows) + '</div>'
+            '<button type="button" class="plat-btn plat-btn-ghost" onclick="foAddMilestone()">Add milestone</button></div>'
+        )
         cfg = json.dumps({
             'markup': DEFAULT_MARKUP,
             'taxRate': (trate / 100.0) if trate > 1 else trate,
             'depositMin': dep_min,
             'validDays': VALID_DAYS,
             'showCost': show_cost,
+            'milestones': miles,
         })
         form = (
             '<link rel="stylesheet" href="/static/quote-editor.css">'
@@ -2546,6 +2860,7 @@ def register(fo):
             '</details>'
             '<div id="quote-lines">%s%s</div>'
             '%s'
+            '%s'
             '<button class="plat-btn plat-btn-gold" type="submit">%s</button>'
             '<div class="qe-sticky" id="qe-totals">'
             '<div class="qe-tot-grid">'
@@ -2573,7 +2888,7 @@ def register(fo):
                 '1' if vu_manual else '0',
                 h(strip_import_scope_note(vals.get('notes') or '')),
                 qbo_banner, tmpl_btns, h(vals.get('clarifications') or ''),
-                cat_opts, sec_html, after_html, fav_block, h(submit),
+                cat_opts, sec_html, after_html, fav_block, miles_html, h(submit),
                 money(sticky['subtotal']), money(sticky['tax']), money(sticky['total']), sticky_dep_l,
                 money(ct['cost']), money(ct['sell']), money(ct['margin']), ct['margin_pct'], ct['markup_pct'],
                 h(terms), cfg.replace('<', r'\\u003c'))
@@ -2621,6 +2936,7 @@ def register(fo):
             'valid_until': request.form.get('valid_until') or '',
             'valid_until_manual': request.form.get('valid_until_manual') or '0',
             'tax_rate': request.form.get('tax_rate') or '',
+            'milestones': parse_milestones_from_form(request.form) or default_milestones(),
         }
         form = _editor(conn, vals, '/quotes/new', 'Save quote', companies, catalog)
         conn.close()
@@ -2652,12 +2968,40 @@ def register(fo):
                     conn.execute("UPDATE quotes SET status='draft', updated_at=? WHERE id=?", (now_iso(), qid))
                 conn.commit(); msg = 'Saved. Prices on this quote stay as you saved them.'
                 row = _office_quote(conn, qid)
-        elif request.method == 'POST' and request.form.get('action') in ('link', 'revoke_link') and fo.is_estimator():
+        elif request.method == 'POST' and request.form.get('action') in ('link', 'revoke_link', 'archive', 'restore') and fo.is_estimator():
             conn.close()
             import fieldops_estimator as _est
             return _est.forbidden_response()
+        elif request.method == 'POST' and request.form.get('action') in ('archive', 'restore'):
+            if not fo.is_office() or fo.is_estimator():
+                conn.close()
+                try:
+                    import fieldops_estimator as _est
+                    return _est.forbidden_response()
+                except Exception:
+                    return ('Office only', 403)
+            if request.form.get('action') == 'restore':
+                row, err = restore_quote(conn, row, by=fo.me())
+                if err:
+                    msg = err
+                else:
+                    conn.commit()
+                    msg = 'Quote restored. It is back in the active list and the client link works again if it was still on.'
+                    row = _office_quote(conn, qid)
+            else:
+                row, err = archive_quote(conn, row, by=fo.me(), confirm=(request.form.get('confirm') or ''))
+                if err:
+                    msg = err
+                else:
+                    conn.commit()
+                    msg = 'Quote archived. It is hidden from lists and search, and the client link is no longer available. The quote number is kept and will not be reused.'
+                    row = _office_quote(conn, qid)
+                    if not row:
+                        row = conn.execute('SELECT * FROM quotes WHERE id=?', (qid,)).fetchone()
         elif request.method == 'POST' and request.form.get('action') == 'ready_for_roland':
-            if (row['status'] or '') == 'accepted':
+            if quote_is_archived(row):
+                msg = 'Restore this quote before marking it ready.'
+            elif (row['status'] or '') == 'accepted':
                 msg = 'This quote was already accepted.'
             else:
                 conn.execute("UPDATE quotes SET status='ready', updated_at=? WHERE id=?", (now_iso(), qid))
@@ -2665,8 +3009,11 @@ def register(fo):
                 msg = 'Marked Ready for Roland. Nothing was sent to the client.'
                 row = _office_quote(conn, qid)
         elif request.method == 'POST' and request.form.get('action') == 'link':
-            row = ensure_token(conn, qid)
-            conn.commit(); msg = 'Client link is ready. Copy it and send it yourself. The app does not send anything.'
+            if quote_is_archived(row):
+                msg = 'Restore this quote before making a client link.'
+            else:
+                row = ensure_token(conn, qid)
+                conn.commit(); msg = 'Client link is ready. Copy it and send it yourself. The app does not send anything.'
         elif request.method == 'POST' and request.form.get('action') == 'revoke_link':
             conn.execute(
                 'UPDATE quotes SET token_revoked_at=?, token_revoked_by=?, updated_at=? WHERE id=? AND IFNULL(token,"")!=""',
@@ -2692,9 +3039,16 @@ def register(fo):
         companies = conn.execute('SELECT id,name FROM companies WHERE IFNULL(archived,0)=0 ORDER BY name').fetchall()
         catalog = conn.execute('SELECT * FROM catalog_items WHERE active=1 ORDER BY name COLLATE NOCASE').fetchall()
         versions = []
+        if not row:
+            conn.close()
+            try:
+                import fieldops_orgs as _orgs
+                return _orgs.not_found()
+            except Exception:
+                return ('', 404)
         if row['opportunity_id']:
             versions = conn.execute(
-                'SELECT id,version,status,total,updated_at FROM quotes WHERE opportunity_id=? ORDER BY version',
+                'SELECT * FROM quotes WHERE opportunity_id=? ORDER BY version',
                 (row['opportunity_id'],)).fetchall()
         vals = {
             'title': row['title'], 'notes': row['notes'] or '', 'clarifications': clarifications_of(row),
@@ -2705,11 +3059,21 @@ def register(fo):
             'valid_until': valid_until(row),
             'valid_until_manual': _rowcol(row, 'valid_until_manual', 0) or 0,
             'tax_rate': tax_rate_percent(quote_tax_rate(row)),
+            'milestones': milestones_of(row),
         }
         body = ''
+        archived = quote_is_archived(row)
+        if archived:
+            body += '<div class="plat-panel"><h2>Archived</h2>'
+            body += ('<p>This quote is hidden from lists and search. The client link is no longer available. '
+                     'The quote number %s is kept and will not be reused.</p>' % h(quote_number(row)))
+            if fo.is_office() and not fo.is_estimator():
+                body += ('<form method="post"><input type="hidden" name="action" value="restore">'
+                         '<button class="plat-btn plat-btn-gold" type="submit">Restore</button></form>')
+            body += '</div>'
         approved = is_approved_estimate(row)
         live_job = _quote_job_exists(conn, row)
-        if fo.is_office() and (approved or (row['status'] or '') != 'accepted'):
+        if (not archived) and fo.is_office() and (approved or (row['status'] or '') != 'accepted'):
             body += '<div class="plat-panel"><h2>Schedule this job</h2>'
             if approved:
                 body += '<p>%s. Total %s.</p>' % (h(approved_label(row) or 'Approved'), money(row['total']))
@@ -2733,7 +3097,7 @@ def register(fo):
                 if row['job_id']:
                     body += '<p>Job: <a href="/?job=%s">%s</a></p>' % (urllib.parse.quote(row['job_id']), h(row['job_id']))
                 body += '</div>'
-        else:
+        elif not archived:
             body += _editor(conn, vals, '/quotes/%d' % qid, 'Save quote', companies, catalog)
             # The edit form posts action=save.
             body = re.sub(r'(<form class="plat-form[^"]*" method="post" action="/quotes/%d" id="quote-form">)' % qid,
@@ -2775,25 +3139,57 @@ def register(fo):
                 if row['token'] and not revoked:
                     body += ('<form method="post" style="display:inline"><input type="hidden" name="action" value="revoke_link">'
                              '<button class="plat-btn plat-btn-ghost" type="submit">Turn off link</button></form>')
-            if row['status'] != 'accepted':
+            if archived:
+                body += '<p class="muted">The client link is no longer available while this quote is archived.</p>'
+            elif row['status'] != 'accepted':
                 body += ('<form method="post"><input type="hidden" name="action" value="link">'
                          '<button class="plat-btn plat-btn-gold" type="submit">%s</button></form>' % (
-                             'Make client link' if not row['token'] else 'Refresh link status')) + (' <a class="plat-btn plat-btn-ghost" href="/quotes/%d/print" target="_blank">Print</a>' % qid)
+                             'Make client link' if not row['token'] else 'Refresh link status'))
+            body += (' <a class="plat-btn plat-btn-ghost" href="/quotes/%d/print" target="_blank">Print / Save as PDF</a>' % qid)
+            body += '</div>'
+        if fo.is_office() and not fo.is_estimator() and not archived:
+            body += '<div class="plat-panel" id="quote-archive"><h2>Archive</h2>'
+            body += ('<p class="muted">Archive hides this quote from lists and search and turns off the client link. '
+                     'The quote number is kept and is never reused.</p>')
+            confirm_archive = False
+            try:
+                confirm_archive = (request.args.get('confirm_archive') or '') == '1' or (msg or '').startswith('Type DELETE')
+            except Exception:
+                confirm_archive = False
+            if not confirm_archive:
+                body += '<p><a class="plat-btn plat-btn-ghost" href="/quotes/%d?confirm_archive=1#quote-archive">Archive quote</a></p>' % qid
+            else:
+                body += '<form method="post"><input type="hidden" name="action" value="archive">'
+                if quote_is_signed(row):
+                    body += '<label>Type DELETE to archive this signed quote</label>'
+                    body += '<input name="confirm" autocomplete="off" required placeholder="DELETE">'
+                else:
+                    body += '<p>You can restore it later from the Archived list.</p>'
+                body += '<button class="plat-btn" type="submit">Yes, archive this quote</button> '
+                body += '<a class="plat-btn plat-btn-ghost" href="/quotes/%d">Cancel</a></form>' % qid
             body += '</div>'
         body += '<div class="plat-panel"><h2>Versions</h2>'
         if versions:
-            body += '<ul class="plat-list">' + ''.join(
-                '<li><a href="/quotes/%d"><b>Version %d</b></a> <span class="plat-pill">%s</span> %s</li>' % (
-                    v['id'], v['version'] or 1, h(v['status'] or 'draft'), money(v['total'] or 0))
-                for v in versions) + '</ul>'
+            items = []
+            for v in versions:
+                lab = 'Archived' if quote_is_archived(v) else (v['status'] or 'draft')
+                items.append(
+                    '<li><a href="/quotes/%d"><b>Version %d</b></a> <span class="plat-pill">%s</span> %s</li>' % (
+                        v['id'], v['version'] or 1, h(lab), money(v['total'] or 0)))
+            body += '<ul class="plat-list">' + ''.join(items) + '</ul>'
         else:
             body += '<p class="muted">This is version %d.</p>' % (row['version'] or 1)
-        if row['status'] == 'accepted' or True:
+        if (not archived) and (row['status'] == 'accepted' or True):
             body += '<a class="plat-btn plat-btn-ghost" href="/quotes/%d/version">New version</a>' % qid
         body += '</div>'
         conn.close()
         back = '/opportunities/%d' % row['opportunity_id'] if row['opportunity_id'] else '/quote'
-        return page(row['title'] or 'Quote', body, back=back, kicker='Version %d' % (row['version'] or 1), msg=msg)
+        qnum = quote_number(row)
+        kicker = ('%s · Archived' % qnum) if archived else ('%s · Version %d' % (qnum, row['version'] or 1))
+        actions = ''
+        if fo.is_office() and not fo.is_estimator():
+            actions = '<a class="plat-btn plat-btn-ghost" href="/quotes/%d/print" target="_blank">Print / Save as PDF</a>' % qid
+        return page(row['title'] or 'Quote', body, back=back, kicker=kicker, actions=actions, msg=msg)
 
     @app.route('/quotes/<int:qid>/version')
     def quote_new_version(qid):
@@ -2825,7 +3221,7 @@ def register(fo):
         pass
 
     # Client-facing one estimate
-    CLIENT_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>{{ brand_name }}: {{ q.title }}</title>
+    CLIENT_HTML = '''<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>{{ brand_name }}: {{ number }} {{ q.title }}</title>
 {{ theme_css|safe }}
 <style>
 *{box-sizing:border-box}
@@ -2920,12 +3316,16 @@ details.terms[open] summary:after{content:"Hide"}
   .deposit b{white-space:nowrap;margin-left:auto}
 }
 @media print{
-  body{background:#fff}
-  .noprint{display:none !important}
-  .wrap{max-width:none;padding:0}
+  @page{margin:0.6in}
+  body{background:#fff;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .noprint,.print-hint,.prop-sticky,#est-form,.btn-print{display:none !important}
+  .wrap{max-width:none;padding:0;margin:0}
+  a[href]:after{content:none !important}
+  header.hdr,.prop-sec,.est-block,.card{break-inside:avoid}
   details.terms{border:0}
   details.terms summary:after{display:none}
   .ln-foot{display:none !important}
+  .pay-table{width:100%;border-collapse:collapse}
 }
 
 .prop-sticky{position:sticky;top:0;z-index:30;background:var(--accent,#14332a);color:#fff;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 16px;border-radius:0 0 12px 12px;margin:0 0 16px;flex-wrap:wrap}
@@ -2940,6 +3340,10 @@ details.terms[open] summary:after{content:"Hide"}
 .prop-opt{border:1px dashed #ccc;border-radius:12px;padding:12px 14px;background:#fafaf6}
 .prop-opt-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
 .prop-sec h2{margin:0 0 6px}
+.btn-print{background:var(--accent,#14332a);color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer}
+.pay-table{width:100%;border-collapse:collapse;margin:0}
+.pay-table th,.pay-table td{text-align:left;padding:8px 0;border-bottom:1px solid #eee}
+.pay-table .amt{text-align:right;white-space:nowrap}
 @media print{.prop-sticky{display:none !important}}
 </style></head><body>
 <div class="wrap">
@@ -2950,7 +3354,7 @@ details.terms[open] summary:after{content:"Hide"}
   <div><b>{{ number }}</b>{% if q.version %} &middot; Version {{ q.version }}{% endif %}</div>
   <div>Date {{ est_date }}</div>
   {% if valid_until %}<div>Valid until {{ valid_until }}</div>{% endif %}
-  <div class="noprint"><a href="/q/{{ q.token }}/print">Print</a></div>
+  <div class="noprint"><button type="button" class="btn-print" onclick="window.print()">Print / Save as PDF</button></div>
 </div>
 </header>
 <h1>{{ q.title }}</h1>
@@ -2970,7 +3374,7 @@ details.terms[open] summary:after{content:"Hide"}
 <aside class="prop-sticky noprint" id="prop-sticky">
   <div class="prop-sticky-tot">
     <div>Total <b id="sticky-tot">{{ money(totals.total) }}</b></div>
-    <div class="prop-sticky-dep" id="sticky-dep-wrap"{% if not deposit %} style="display:none"{% endif %}>Deposit (50%) <b id="sticky-dep">{{ money(deposit) if deposit else "$0.00" }}</b></div>
+    <div class="prop-sticky-dep" id="sticky-dep-wrap"{% if not deposit %} style="display:none"{% endif %}><span id="sticky-dep-label">{{ deposit_label }}</span> <b id="sticky-dep">{{ money(deposit) if deposit else "$0.00" }}</b></div>
   </div>
   <a href="#est-form">Accept and Sign</a>
 </aside>
@@ -3046,11 +3450,26 @@ details.terms[open] summary:after{content:"Hide"}
     {% if totals.tax or tax_rate %}<span>Sales tax{% if tax_rate %} ({{ tax_rate }}){% endif %}</span><b id="tax">{{ money(totals.tax) }}</b>{% endif %}
   </div>
   <div class="total" id="tot">{{ money(totals.total) }}</div>
-  {% if deposit %}<div class="deposit">Deposit due to schedule (50%): <b id="dep">{{ money(deposit) }}</b></div>{% endif %}
-  <div class="muted" id="tot-note">This is the total for the items above. Options and monthly items listed separately are not included{% if has_addons and not accepted %} unless you tick the options{% endif %}. The balance is due upon completion, net 15.</div>
+  {% if deposit %}<div class="deposit"><span id="dep-label">{{ deposit_due_label }}:</span> <b id="dep">{{ money(deposit) }}</b></div>{% endif %}
+  <div class="muted" id="tot-note">This is the total for the items above. Options and monthly items listed separately are not included{% if has_addons and not accepted %} unless you tick the options{% endif %}. Payments follow the schedule below.</div>
 </div>
 </div>
 </section>
+{% if schedule %}
+<section class="est-block prop-pay" id="prop-pay">
+<h2>Payment schedule</h2>
+<div class="card est-card">
+<table class="pay-table">
+<thead><tr><th>Milestone</th><th class="amt">Amount</th></tr></thead>
+<tbody>
+{% for m in schedule %}
+<tr data-ms-row><td>{{ m.name }}{% if m.mode == 'percent' and m.value_label %} ({{ m.value_label }}%){% endif %}</td><td class="amt" data-ms-amt>{{ money(m.amount) }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</section>
+{% endif %}
 {% if monthly_lines or after_notes %}
 <section class="est-block est-after">
 <h2>Monthly</h2>
@@ -3089,6 +3508,7 @@ details.terms[open] summary:after{content:"Hide"}
 <label class="check"><input type="checkbox" name="agree" value="1" required> I approve this estimate and price.</label>
 <button class="btn" type="submit">Accept and Sign</button>
 </form>
+<script type="application/json" id="prop-milestones">{{ milestones_json }}</script>
 <script>
 var estDrawn=false;
 (function(){var c=document.getElementById("est-pad"),x=c.getContext("2d"),on=false;x.lineWidth=4;x.lineCap="round";x.strokeStyle="#111";
@@ -3100,7 +3520,7 @@ function estClear(){var c=document.getElementById("est-pad");c.getContext("2d").
 function estSubmit(){var terms=document.querySelector("input[name=agree_terms]");if(terms&&!terms.checked){alert("Please agree to the terms and conditions");return false}if(!estDrawn){alert("Please sign in the box");return false}document.getElementById("est-sig").value=document.getElementById("est-pad").toDataURL("image/png");return true}
 function foMoney(v){return "$"+(Number(v)||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}
 function foHalfUp(v){var sign=v<0?-1:1;var parts=Math.abs(Number(v)||0).toFixed(8).split(".");var whole=parseInt(parts[0],10);var frac=(parts[1]||"0")+"00000000";var cents=whole*100+parseInt(frac.slice(0,2),10);if(parseInt(frac.slice(2),10)>=500000)cents+=1;return sign*(cents/100)}
-function foTot(){var t=0,taxable=0;document.querySelectorAll("[data-amt]").forEach(function(cell){if((cell.getAttribute("data-kind")||"item")!=="item")return;if(cell.getAttribute("data-monthly")==="1")return;var sec=cell.closest(".prop-sec, .prop-opt");var secBox=sec&&sec.querySelector("input[data-section-toggle]");if(secBox&&!secBox.checked)return;var box=cell.closest("tr");var itemBox=box&&box.querySelector("input[name=addon]:not([data-section-toggle])");if(itemBox&&!itemBox.checked)return;var amt=parseFloat(cell.getAttribute("data-amt")||0);t+=amt;if(cell.getAttribute("data-taxable")==="1")taxable+=amt});var box=document.querySelector(".totals");var mode=(box&&box.getAttribute("data-tax-mode"))||"manual";var rate=parseFloat((box&&box.getAttribute("data-tax-rate"))||0);var tax=parseFloat((box&&box.getAttribute("data-tax"))||0);var disc=parseFloat((box&&box.getAttribute("data-discount"))||0);var min=parseFloat((box&&box.getAttribute("data-deposit-min"))||0);if(mode==="auto"){tax=Math.round(taxable*rate*100)/100;var taxEl=document.getElementById("tax");if(taxEl)taxEl.textContent=foMoney(tax)}var sub=document.getElementById("sub");if(sub)sub.textContent=foMoney(t);t=t-disc+tax;var tot=document.getElementById("tot");if(tot)tot.textContent=foMoney(t);var sticky=document.getElementById("sticky-tot");if(sticky)sticky.textContent=foMoney(t);var row=document.querySelector(".deposit");var dep=document.getElementById("dep");var depWrap=document.getElementById("sticky-dep-wrap");var stickyDep=document.getElementById("sticky-dep");var show=t>=min&&t>0;var depAmt=show?foHalfUp(t*0.5):0;if(row&&dep){if(show){row.style.display="";dep.textContent=foMoney(depAmt)}else{row.style.display="none"}}if(depWrap&&stickyDep){if(show){depWrap.style.display="";stickyDep.textContent=foMoney(depAmt)}else{depWrap.style.display="none"}}}
+function foMiles(){try{var el=document.getElementById("prop-milestones");return el?JSON.parse(el.textContent||"[]"):[]}catch(e){return []}}function foSchedule(total){var miles=foMiles();if(!miles.length)miles=[{name:"Deposit",mode:"percent",value:50},{name:"Completion",mode:"percent",value:50}];var out=[],assigned=0;for(var i=0;i<miles.length;i++){var amt;if(i===miles.length-1)amt=foHalfUp(total-assigned);else if((miles[i].mode||"percent")==="amount")amt=foHalfUp(miles[i].value);else amt=foHalfUp(total*(Number(miles[i].value)||0)/100);out.push(amt);assigned+=amt}return out}function foTot(){var t=0,taxable=0;document.querySelectorAll("[data-amt]").forEach(function(cell){if((cell.getAttribute("data-kind")||"item")!=="item")return;if(cell.getAttribute("data-monthly")==="1")return;var sec=cell.closest(".prop-sec, .prop-opt");var secBox=sec&&sec.querySelector("input[data-section-toggle]");if(secBox&&!secBox.checked)return;var box=cell.closest("tr");var itemBox=box&&box.querySelector("input[name=addon]:not([data-section-toggle])");if(itemBox&&!itemBox.checked)return;var amt=parseFloat(cell.getAttribute("data-amt")||0);t+=amt;if(cell.getAttribute("data-taxable")==="1")taxable+=amt});var box=document.querySelector(".totals");var mode=(box&&box.getAttribute("data-tax-mode"))||"manual";var rate=parseFloat((box&&box.getAttribute("data-tax-rate"))||0);var tax=parseFloat((box&&box.getAttribute("data-tax"))||0);var disc=parseFloat((box&&box.getAttribute("data-discount"))||0);var min=parseFloat((box&&box.getAttribute("data-deposit-min"))||0);if(mode==="auto"){tax=Math.round(taxable*rate*100)/100;var taxEl=document.getElementById("tax");if(taxEl)taxEl.textContent=foMoney(tax)}var sub=document.getElementById("sub");if(sub)sub.textContent=foMoney(t);t=t-disc+tax;var tot=document.getElementById("tot");if(tot)tot.textContent=foMoney(t);var sticky=document.getElementById("sticky-tot");if(sticky)sticky.textContent=foMoney(t);var row=document.querySelector(".deposit");var dep=document.getElementById("dep");var depWrap=document.getElementById("sticky-dep-wrap");var stickyDep=document.getElementById("sticky-dep");var sched=foSchedule(t);var show=t>=min&&t>0;var depAmt=show&&sched.length?sched[0]:0;if(row&&dep){if(show){row.style.display="";dep.textContent=foMoney(depAmt)}else{row.style.display="none"}}if(depWrap&&stickyDep){if(show){depWrap.style.display="";stickyDep.textContent=foMoney(depAmt)}else{depWrap.style.display="none"}}document.querySelectorAll("[data-ms-amt]").forEach(function(cell,i){if(i<sched.length)cell.textContent=foMoney(sched[i])});
 </script>
 {% endif %}
 <div class="foot">{{ brand_name }} &middot; License {{ license }}</div>
@@ -3109,6 +3529,8 @@ function foTot(){var t=0,taxable=0;document.querySelectorAll("[data-amt]").forEa
 '''
 
     def _quote_link_gone(row):
+        if quote_is_archived(row):
+            return (estimate_unavailable_html(quote_brand(row)), 410)
         try:
             import fieldops_security as _sec
             if _sec.token_block_reason(row):
@@ -3178,6 +3600,12 @@ function foTot(){var t=0,taxable=0;document.querySelectorAll("[data-amt]").forEa
         required_sections, option_sections, option_lines, monthly_lines, after_notes = proposal_model(
             row, lines, sel_for_totals)
         manual_tax = has_manual_tax_lines(lines_of(row), sel_for_totals)
+        miles = milestones_of(row)
+        schedule = milestone_schedule(miles, totals['total'])
+        dep_amt = deposit_of(totals['total'], min_amount=dep_min, milestones=miles)
+        dep_label = deposit_heading(miles)
+        dep_due = deposit_due_phrase(miles)
+        ms_json = json.dumps(miles).replace('<', r'\u003c')
         html = render_template_string(
             CLIENT_HTML, q=row, company=company, lines=main_lines, after_lines=after_lines, money=money,
             totals=totals, accepted=row['status'] == 'accepted',
@@ -3188,7 +3616,8 @@ function foTot(){var t=0,taxable=0;document.querySelectorAll("[data-amt]").forEa
             tax_rate_value=quote_tax_rate(row),
             terms=terms, clarifications=clarifications_of(row),
             est_date=estimate_date(row), valid_until=valid_until(row),
-            deposit=deposit_of(totals['total'], min_amount=dep_min), deposit_min=dep_min,
+            deposit=dep_amt, deposit_min=dep_min, deposit_label=dep_label, deposit_due_label=dep_due,
+            schedule=schedule, milestones_json=ms_json,
             scope=client_scope_of(row), number=quote_number(row),
             license=_qb['license'],
             brand_name=_qb['name'], logo_url=_qb['logo_url'],
@@ -3197,7 +3626,7 @@ function foTot(){var t=0,taxable=0;document.querySelectorAll("[data-amt]").forEa
             customer_memo=customer_memo_of(row), tax_rate=rate_label)
         if print_mode:
             html = html.replace('</style>', '@media screen{.print-hint{display:block;text-align:center;margin:8px 0 16px}}@media print{.print-hint{display:none}}</style>')
-            html = html.replace('<div class="wrap">', '<div class="wrap"><p class="print-hint noprint"><button class="btn" type="button" onclick="window.print()" style="max-width:280px;margin:0 auto;display:block">Print this estimate</button></p>')
+            html = html.replace('<div class="wrap">', '<div class="wrap"><p class="print-hint noprint"><button class="btn" type="button" onclick="window.print()" style="max-width:280px;margin:0 auto;display:block">Print / Save as PDF</button></p>')
         return html
 
     @app.route('/q/<token>/print')
@@ -3415,7 +3844,8 @@ function foTot(){var t=0,taxable=0;document.querySelectorAll("[data-amt]").forEa
         rows = conn.execute(
             "SELECT q.*, c.name AS company FROM quotes q "
             "LEFT JOIN companies c ON c.id=q.company_id "
-            "WHERE q.org_id=? ORDER BY q.updated_at DESC LIMIT 200",
+            "WHERE q.org_id=? AND IFNULL(q.archived,0)=0 "
+            "ORDER BY q.updated_at DESC LIMIT 200",
             (_quote_org(),)).fetchall()
         found = []
         for r in rows:
