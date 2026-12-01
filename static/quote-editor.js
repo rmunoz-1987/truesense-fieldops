@@ -401,7 +401,7 @@
     opts = opts || {};
     var pkg = esc(opts.package_group);
     var tier = opts.package_tier || '';
-    return '<div class="qe-sec-tools" onclick="event.stopPropagation()">' +
+    return '<details class="qe-sec-opts" onclick="event.stopPropagation()"><summary>Section options</summary><div class="qe-sec-tools">' +
       '<label>Package <input data-pkg-group-box value="' + pkg + '" placeholder="Name to group Good / Better / Best"></label>' +
       '<label>Tier <select data-pkg-tier-box>' +
       opt('', tier, 'None') + opt('good', tier, 'Good') + opt('better', tier, 'Better') + opt('best', tier, 'Best') +
@@ -410,7 +410,7 @@
       '<label class="qe-check"><input type="checkbox" data-hide-qty-box value="1"' + (opts.hide_qty ? ' checked' : '') + '> Hide qty</label>' +
       '<label class="qe-check"><input type="checkbox" data-hide-price-box value="1"' + (opts.hide_price ? ' checked' : '') + '> Hide unit price</label>' +
       '<label class="qe-check"><input type="checkbox" data-total-only-box value="1"' + (opts.section_total_only || opts.hide_lines ? ' checked' : '') + '> Show section total only</label>' +
-      '</div>';
+      '</div></details>';
   }
   function makeSection(name, rows, hiddenExtras, optional, opts) {
     opts = opts || {};
@@ -493,7 +493,7 @@
     after.className = 'qe-sec';
     after.id = 'qe-after';
     after.open = true;
-    after.innerHTML = '<summary class="qe-sec-head"><div class="qe-sec-title"><b>Options</b></div>' +
+    after.innerHTML = '<summary class="qe-sec-head"><span class="qe-sec-slot" aria-hidden="true"></span><div class="qe-sec-title"><b>Options</b></div>' +
       '<div class="qe-sec-meta"><span class="muted">Not included in the total unless the client ticks them</span></div></summary>' +
       '<div class="qe-sec-body"><table class="qe-table">' + tableHead() + '</table><button type="button" class="qe-add-line">+ Add line</button></div>';
     var monthly = qs(box, '#qe-monthly');
@@ -509,7 +509,7 @@
     monthly.className = 'qe-sec';
     monthly.id = 'qe-monthly';
     monthly.open = true;
-    monthly.innerHTML = '<summary class="qe-sec-head"><div class="qe-sec-title"><b>Monthly</b></div>' +
+    monthly.innerHTML = '<summary class="qe-sec-head"><span class="qe-sec-slot" aria-hidden="true"></span><div class="qe-sec-title"><b>Monthly</b></div>' +
       '<div class="qe-sec-meta"><span class="muted">Billed separately. Not included in the job total or deposit</span></div></summary>' +
       '<div class="qe-sec-body"><table class="qe-table">' + tableHead() + '</table><button type="button" class="qe-add-line">+ Add line</button></div>';
     box.appendChild(monthly);
@@ -726,7 +726,9 @@
     });
     if (area) area.value = '';
     var wrap = document.getElementById('qe-import');
-    if (wrap) wrap.open = false;
+    if (wrap) wrap.hidden = true;
+    var menu = document.getElementById('qe-add-menu');
+    if (menu) menu.hidden = true;
     recalc();
   };
   function addDays(iso, days) {
@@ -972,6 +974,31 @@
   if (tbox) tbox.addEventListener('click', onTemplate);
   var file = document.getElementById('qe-import-file');
   if (file) file.addEventListener('change', fileImport);
+
+  window.foShowImport = function () {
+    var box = document.getElementById('qe-import');
+    if (box) box.hidden = !box.hidden;
+    var menu = document.getElementById('qe-add-menu');
+    if (menu && box && !box.hidden) menu.hidden = false;
+  };
+  (function bindAddMenu() {
+    var btn = document.getElementById('qe-add-toggle');
+    var menu = document.getElementById('qe-add-menu');
+    if (!btn || !menu) return;
+    btn.addEventListener('click', function (e) {
+      e.preventDefault();
+      var on = menu.hidden;
+      menu.hidden = !on;
+      btn.setAttribute('aria-expanded', on ? 'true' : 'false');
+    });
+    document.addEventListener('click', function (e) {
+      if (menu.hidden) return;
+      if (btn.contains(e.target) || menu.contains(e.target)) return;
+      menu.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+    });
+  })();
+
   bindDnD();
   recalc();
 

@@ -1048,6 +1048,43 @@ class QuoteTests(unittest.TestCase):
         self.assertEqual(lines[1]['area'], 'Lobby')
 
 
+    def test_editor_is_compact_and_proposal_folds_terms(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Compact Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Compact editor job', 'company_id': co['id'],
+            'notes': 'Shown on the link.',
+            'clarifications': 'Owner supplies power.',
+            'lines': [
+                {'name': 'Cameras', 'kind': 'group', 'scope': 'Cover the lobby.'},
+                {'name': 'Dome', 'qty': 2, 'sell': 300, 'taxable': False, 'item_type': 'material'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        row = quote.ensure_token(conn, row['id'])
+        conn.commit(); conn.close()
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        self.assertIn('class="plat-form qe-form"', editor)
+        self.assertIn('id="quote-form"', editor)
+        self.assertIn('name="action" value="save"', editor)
+        self.assertLess(editor.find('class="qe-header"'), editor.find('id="quote-lines"'))
+        self.assertLess(editor.find('id="quote-lines"'), editor.find('Clarifications and exclusions'))
+        self.assertLess(editor.find('id="quote-lines"'), editor.find('Payment schedule'))
+        self.assertLess(editor.find('id="quote-lines"'), editor.find('Cost, markup and margin'))
+        self.assertLess(editor.find('id="quote-lines"'), editor.find('Versions'))
+        self.assertLess(editor.find('id="quote-lines"'), editor.find('Schedule this job'))
+        self.assertIn('+ Add', editor)
+        self.assertIn('Add optional section', editor)
+        self.assertIn('id="qe-notes-panel"', editor)
+        self.assertNotIn('id="qe-notes-panel" open', editor)
+        self.assertNotIn('aria-expanded="true"', editor)
+        client = self.c.get('/q/' + row['token']).get_data(as_text=True)
+        self.assertIn('View full terms', client)
+        self.assertNotIn('class="terms" open', client)
+        self.assertIn('I agree to the terms and conditions', client)
+
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

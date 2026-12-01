@@ -3171,14 +3171,16 @@ def register(fo):
                 '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate</button>'
                 '</span></div></summary>'
                 '<div class="qe-sec-body">'
-                '<div class="qe-sec-tools" onclick="event.stopPropagation()">'
+                '<details class="qe-sec-opts" onclick="event.stopPropagation()">'
+                '<summary>Section options</summary>'
+                '<div class="qe-sec-tools">'
                 '<label>Package <input data-pkg-group-box value="%s" placeholder="Name to group Good / Better / Best"></label>'
                 '<label>Tier <select data-pkg-tier-box>%s%s%s%s</select></label>'
                 '<label class="qe-check"><input type="checkbox" data-pkg-rec-box value="1"%s> Recommended</label>'
                 '<label class="qe-check"><input type="checkbox" data-hide-qty-box value="1"%s> Hide qty</label>'
                 '<label class="qe-check"><input type="checkbox" data-hide-price-box value="1"%s> Hide unit price</label>'
                 '<label class="qe-check"><input type="checkbox" data-total-only-box value="1"%s> Show section total only</label>'
-                '</div>'
+                '</div></details>'
                 '<table class="qe-table">%s<tbody>%s</tbody></table>'
                 '<button type="button" class="qe-add-line">+ Add line</button>'
                 '<div class="qe-hidden-lines">%s%s</div></div></details>' % (
@@ -3215,7 +3217,7 @@ def register(fo):
                 for e in rows)
             return (
                 '<details class="qe-sec" id="%s"%s>'
-                '<summary class="qe-sec-head"><div class="qe-sec-title"><b>%s</b></div>'
+                '<summary class="qe-sec-head"><span class="qe-sec-slot" aria-hidden="true"></span><div class="qe-sec-title"><b>%s</b></div>'
                 '<div class="qe-sec-meta"><span class="muted">%s</span></div></summary>'
                 '<div class="qe-sec-body"><table class="qe-table">%s<tbody>%s</tbody></table>'
                 '<button type="button" class="qe-add-line">+ Add line</button></div></details>' % (
@@ -3286,8 +3288,8 @@ def register(fo):
                 '<button type="button" class="plat-btn plat-btn-ghost" onclick="foRemoveMilestone(this)">Remove</button></div>' % (
                     h(m['name']), pct_sel, amt_sel, h(val_s), money(m['amount'])))
         miles_html = (
+            '<summary>Payment schedule</summary>'
             '<div class="qe-miles" id="qe-milestones">'
-            '<h2>Payment schedule</h2>'
             '<p class="muted">The first milestone is the deposit. Amounts use the job total, rounded half-up to the cent. The last milestone absorbs leftover cents.</p>'
             '<div class="qe-mile-rows" id="qe-mile-rows">' + ''.join(mile_rows) + '</div>'
             '<button type="button" class="plat-btn plat-btn-ghost" onclick="foAddMilestone()">Add milestone</button></div>'
@@ -3303,41 +3305,46 @@ def register(fo):
         form = (
             '<link rel="stylesheet" href="/static/quote-editor.css">'
             '<form class="plat-form qe-form" method="post" action="%s" id="quote-form">'
-            '<label>Title</label><input name="title" required maxlength="200" value="%s">'
-            '<label>Company</label><select name="company_id" required><option value="">Pick a company</option>%s</select>'
+            '<div class="qe-header">'
+            '<div class="qe-header-row">'
+            '<label class="qe-h-title">Title<input name="title" required maxlength="200" value="%s"></label>'
+            '<label class="qe-h-company">Company<select name="company_id" required><option value="">Pick a company</option>%s</select></label>'
+            '</div>'
             '<input type="hidden" name="opportunity_id" value="%s">'
             '<input type="hidden" name="job_id" value="%s">'
             '<input type="hidden" name="parent_id" value="%s">'
-            '<div class="qe-dates">'
+            '<div class="qe-header-row qe-header-meta">'
             '<label>Quote date<input type="date" name="quote_date" id="quote_date" value="%s"></label>'
             '<label>Valid until<input type="date" name="valid_until" id="valid_until" value="%s"></label>'
             '<label>Tax rate (%%)<input type="number" name="tax_rate" id="tax_rate" step="0.01" min="0" value="%s"></label>'
             '<label>Client view<select name="proposal_group_by">%s</select></label>'
             '</div>'
             '<input type="hidden" name="valid_until_manual" id="valid_until_manual" value="%s">'
-            '<label>Notes (shown on the client link)</label><textarea name="notes" rows="3">%s</textarea>%s'
-            '<label>Clarifications and exclusions</label>'
-            '<div id="qe-template-box" class="qe-templates">%s</div>'
-            '<textarea name="clarifications" id="clarifications" rows="5" placeholder="Job-specific clarifications and exclusions.">%s</textarea>'
-            '<div class="qe-toolbar">'
-            '<div class="qe-search"><label>Find an item<input type="search" id="qe-search" placeholder="Search items"></label></div>'
-            '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddSection()">Add section</button>'
-            '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddOptionalSection()">Add optional section</button>'
-            '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddMonthly()">Add monthly item</button>'
             '</div>'
-            '<div class="plat-row" style="align-items:flex-end"><div style="flex:2"><label>Add from catalog</label>'
-            '<select id="cat-pick"><option value="">Pick an item</option>%s</select></div>'
-            '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddCat()">Add item</button></div>'
-            '<details class="qe-import" id="qe-import"><summary>Paste or import line items</summary>'
+            '%s'
+            '<div class="qe-toolbar">'
+            '<input type="search" id="qe-search" placeholder="Find an item" aria-label="Find an item">'
+            '<select id="cat-pick" aria-label="Catalog"><option value="">Catalog and bundles</option>%s</select>'
+            '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddCat()">Add item</button>'
+            '<div class="qe-add-wrap">'
+            '<button class="plat-btn plat-btn-ghost" type="button" id="qe-add-toggle" aria-expanded="false" aria-haspopup="true">+ Add</button>'
+            '<div class="qe-add-menu" id="qe-add-menu" hidden>'
+            '<button type="button" onclick="foAddSection()">Add section</button>'
+            '<button type="button" onclick="foAddOptionalSection()">Add optional section</button>'
+            '<button type="button" onclick="foAddMonthly()">Add monthly item</button>'
+            '<button type="button" onclick="foShowImport()">Paste or import lines</button>'
+            '<button type="button" onclick="foStarPicked()">Star selected item</button>'
+            '%s'
+            '<div class="qe-import" id="qe-import" hidden>'
             '<p class="muted">Columns: qty, desc, unit, sell, taxable, section. Cost is optional and stays in the office.</p>'
             '<textarea id="qe-import-text" placeholder="qty,desc,unit,sell,taxable,section"></textarea>'
             '<p><input type="file" id="qe-import-file" accept=".csv,text/csv,text/plain">'
             '<button class="plat-btn plat-btn-ghost" type="button" onclick="foImportLines()">Add lines</button></p>'
-            '</details>'
+            '</div>'
+            '</div></div>'
+            '</div>'
             '<div id="quote-lines">%s%s</div>'
-            '%s'
-            '%s'
-            '<button class="plat-btn plat-btn-gold" type="submit">%s</button>'
+            '<div class="qe-save-row"><button class="plat-btn plat-btn-gold" type="submit">%s</button></div>'
             '<div class="qe-sticky" id="qe-totals">'
             '<div class="qe-tot-grid">'
             '<span>Subtotal</span><b id="qe-subtotal">%s</b>'
@@ -3346,15 +3353,24 @@ def register(fo):
             '<div><div class="qe-grand" id="qe-total">%s</div>'
             '<div class="muted" id="qe-deposit">%s</div></div>'
             '</div>'
+            '<details class="qe-panel" id="qe-notes-panel">'
+            '<summary>Notes and clarifications</summary>'
+            '<label>Notes (shown on the client link)</label><textarea name="notes" rows="3">%s</textarea>'
+            '<label>Clarifications and exclusions</label>'
+            '<div id="qe-template-box" class="qe-templates">%s</div>'
+            '<textarea name="clarifications" id="clarifications" rows="5" placeholder="Job-specific clarifications and exclusions.">%s</textarea>'
+            '</details>'
+            '<details class="qe-panel" id="qe-miles-panel">%s</details>'
             '</form>'
-            '<div class="plat-panel" id="quote-margin">'
-            '<h2>Cost, markup and margin</h2>'
+            '<details class="qe-panel" id="quote-margin">'
+            '<summary>Cost, markup and margin</summary>'
             '<p>Cost <b id="qm-cost">%s</b> · Sell <b id="qm-sell">%s</b> · Margin <b id="qm-margin">%s</b> '
-            '(<span id="qm-mpct">%s</span>%% of sell) · Markup <span id="qm-upct">%s</span>%% on cost</p></div>'
-            '<div class="plat-panel"><h2>Terms</h2>'
+            '(<span id="qm-mpct">%s</span>%% of sell) · Markup <span id="qm-upct">%s</span>%% on cost</p></details>'
+            '<details class="qe-panel" id="qe-terms-panel">'
+            '<summary>Terms</summary>'
             '<p class="muted">Default terms are copied onto a client link when the office sends it. '
             '<a href="/quote/terms">View or edit default terms</a>. They are read-only here.</p>'
-            '<div style="white-space:pre-wrap;max-height:240px;overflow:auto">%s</div></div>'
+            '<div style="white-space:pre-wrap;max-height:240px;overflow:auto">%s</div></details>'
             '<script type="application/json" id="qe-config">%s</script>'
             '<script src="/static/quote-editor.js"></script>' % (
                 h(action), h(vals.get('title') or ''), co_opts,
@@ -3363,12 +3379,15 @@ def register(fo):
                 h(qdate), h(vuntil), h(('%g' % trate)),
                 group_by_opts,
                 '1' if vu_manual else '0',
-                h(strip_import_scope_note(vals.get('notes') or '')),
-                qbo_banner, tmpl_btns, h(vals.get('clarifications') or ''),
-                cat_opts, sec_html, after_html, fav_block, miles_html, h(submit),
+                qbo_banner,
+                cat_opts, fav_block,
+                sec_html, after_html, h(submit),
                 money(sticky['subtotal']), money(sticky['tax']), money(sticky['total']), sticky_dep_l,
+                h(strip_import_scope_note(vals.get('notes') or '')),
+                tmpl_btns, h(vals.get('clarifications') or ''),
+                miles_html,
                 money(ct['cost']), money(ct['sell']), money(ct['margin']), ct['margin_pct'], ct['markup_pct'],
-                h(terms), cfg.replace('<', r'\\u003c'))
+                h(terms), cfg.replace('<', r'\u003c'))
         )
         return form
 
@@ -3543,41 +3562,52 @@ def register(fo):
             'proposal_group_by': proposal_group_by_of(row),
         }
         body = ''
+        below = []
         archived = quote_is_archived(row)
+        fold_below = (not archived) and ((row['status'] or '') != 'accepted')
+
+        def fold_panel(title, inner, panel_id='', opened=False):
+            if not (inner or '').strip():
+                return ''
+            id_attr = (' id="%s"' % panel_id) if panel_id else ''
+            if fold_below:
+                return '<details class="qe-panel plat-panel"%s%s><summary>%s</summary>%s</details>' % (
+                    id_attr, ' open' if opened else '', title, inner)
+            return '<div class="plat-panel"%s><h2>%s</h2>%s</div>' % (id_attr, title, inner)
+
         if archived:
-            body += '<div class="plat-panel"><h2>Archived</h2>'
-            body += ('<p>This quote is hidden from lists and search. The client link is no longer available. '
+            inner = ('<p>This quote is hidden from lists and search. The client link is no longer available. '
                      'The quote number %s is kept and will not be reused.</p>' % h(quote_number(row)))
             if fo.is_office() and not fo.is_estimator():
-                body += ('<form method="post"><input type="hidden" name="action" value="restore">'
-                         '<button class="plat-btn plat-btn-gold" type="submit">Restore</button></form>')
-            body += '</div>'
+                inner += ('<form method="post"><input type="hidden" name="action" value="restore">'
+                          '<button class="plat-btn plat-btn-gold" type="submit">Restore</button></form>')
+            body += '<div class="plat-panel"><h2>Archived</h2>' + inner + '</div>'
         approved = is_approved_estimate(row)
         live_job = _quote_job_exists(conn, row)
         if (not archived) and fo.is_office() and (approved or (row['status'] or '') != 'accepted'):
-            body += '<div class="plat-panel"><h2>Schedule this job</h2>'
+            inner = ''
             if approved:
-                body += '<p>%s. Total %s.</p>' % (h(approved_label(row) or 'Approved'), money(row['total']))
+                inner += '<p>%s. Total %s.</p>' % (h(approved_label(row) or 'Approved'), money(row['total']))
                 if live_job:
-                    body += '<p>Job: <a href="/?job=%s">%s</a></p>' % (urllib.parse.quote(live_job['id']), h(live_job['id']))
-                body += ('<p class="muted">This fills in the customer, address, scope, and materials from the estimate. '
-                         'Nothing is sent to the client or the sub.</p>'
-                         '<p><a class="plat-btn plat-btn-gold" href="/schedule?from_quote=%d">Schedule this job</a></p>' % row['id'])
+                    inner += '<p>Job: <a href="/?job=%s">%s</a></p>' % (urllib.parse.quote(live_job['id']), h(live_job['id']))
+                inner += ('<p class="muted">This fills in the customer, address, scope, and materials from the estimate. '
+                          'Nothing is sent to the client or the sub.</p>'
+                          '<p><a class="plat-btn plat-btn-gold" href="/schedule?from_quote=%d">Schedule this job</a></p>' % row['id'])
                 if (row['status'] or '') == 'accepted':
-                    body += '<p class="muted">Start a new version if you need to change the price or scope.</p>'
+                    inner += '<p class="muted">Start a new version if you need to change the price or scope.</p>'
             else:
-                body += ('<p class="muted">If the client said yes outside the portal, mark this approved and then schedule the job. '
-                         'Nothing is sent.</p>'
-                         '<form method="post"><input type="hidden" name="action" value="mark_approved">'
-                         '<button class="plat-btn plat-btn-gold" type="submit">Mark as Approved</button></form>')
-            body += '</div>'
+                inner += ('<p class="muted">If the client said yes outside the portal, mark this approved and then schedule the job. '
+                          'Nothing is sent.</p>'
+                          '<form method="post"><input type="hidden" name="action" value="mark_approved">'
+                          '<button class="plat-btn plat-btn-gold" type="submit">Mark as Approved</button></form>')
+            below.append(fold_panel('Schedule this job', inner))
         if (row['status'] or '') == 'accepted':
             if not fo.is_office():
-                body += '<div class="plat-panel"><p><b>Accepted</b> by %s on %s. Total %s.</p>' % (
+                inner = '<p><b>Accepted</b> by %s on %s. Total %s.</p>' % (
                     h(row['accepted_name'] or 'client'), h((row['accepted_at'] or '')[:19].replace('T', ' ')), money(row['total']))
                 if row['job_id']:
-                    body += '<p>Job: <a href="/?job=%s">%s</a></p>' % (urllib.parse.quote(row['job_id']), h(row['job_id']))
-                body += '</div>'
+                    inner += '<p>Job: <a href="/?job=%s">%s</a></p>' % (urllib.parse.quote(row['job_id']), h(row['job_id']))
+                body += '<div class="plat-panel">' + inner + '</div>'
         elif not archived:
             body += _editor(conn, vals, '/quotes/%d' % qid, 'Save quote', companies, catalog)
             # The edit form posts action=save.
@@ -3585,27 +3615,27 @@ def register(fo):
                           lambda m: m.group(1) + '<input type="hidden" name="action" value="save">', body, count=1)
         # Link + tracking. Estimators cannot send a client link.
         if fo.is_estimator():
-            body += '<div class="plat-panel"><h2>Ready for Roland</h2>'
+            inner = ''
             if (row['status'] or '')=='ready':
-                body += '<p>This quote is marked Ready for Roland and will show in office Needs you. Nothing was sent to the client. Saving again will put it back to Draft.</p>'
+                inner += '<p>This quote is marked Ready for Roland and will show in office Needs you. Nothing was sent to the client. Saving again will put it back to Draft.</p>'
             else:
-                body += '<p>Sending a client link is office-only. Mark this Ready for Roland when the quote is done so it shows in office Needs you.</p>'
+                inner += '<p>Sending a client link is office-only. Mark this Ready for Roland when the quote is done so it shows in office Needs you.</p>'
             if (row['status'] or '')!='accepted':
-                body += ('<form method="post"><input type="hidden" name="action" value="ready_for_roland">'
-                         '<button class="plat-btn plat-btn-gold" type="submit">Ready for Roland</button></form>')
-            body += '</div>'
+                inner += ('<form method="post"><input type="hidden" name="action" value="ready_for_roland">'
+                          '<button class="plat-btn plat-btn-gold" type="submit">Ready for Roland</button></form>')
+            below.append(fold_panel('Ready for Roland', inner))
         if not fo.is_estimator():
-            body += '<div class="plat-panel"><h2>Client link</h2>'
+            inner = ''
             if row['token']:
                 url = request.host_url.rstrip('/') + '/q/' + row['token']
-                body += '<p>Copy this link and send it yourself. The app never emails or texts the client.</p>'
-                body += '<input readonly value="%s" onclick="this.select()">' % h(url)
+                inner += '<p>Copy this link and send it yourself. The app never emails or texts the client.</p>'
+                inner += '<input readonly value="%s" onclick="this.select()">' % h(url)
                 if row['open_count']:
-                    body += '<p>Opened %d time%s. First opened %s.</p>' % (
+                    inner += '<p>Opened %d time%s. First opened %s.</p>' % (
                         row['open_count'], '' if row['open_count'] == 1 else 's',
                         h((row['opened_at'] or '')[:19].replace('T', ' ')))
                 else:
-                    body += '<p class="muted">Not opened yet.</p>'
+                    inner += '<p class="muted">Not opened yet.</p>'
                 revoked = ''
                 exp = ''
                 try:
@@ -3614,23 +3644,22 @@ def register(fo):
                 except Exception:
                     pass
                 if revoked:
-                    body += '<p class="muted">This link was turned off on %s.</p>' % h(revoked[:19].replace('T', ' '))
+                    inner += '<p class="muted">This link was turned off on %s.</p>' % h(revoked[:19].replace('T', ' '))
                 elif exp:
-                    body += '<p class="muted">Link expires %s.</p>' % h(exp[:10])
+                    inner += '<p class="muted">Link expires %s.</p>' % h(exp[:10])
                 if row['token'] and not revoked:
-                    body += ('<form method="post" style="display:inline"><input type="hidden" name="action" value="revoke_link">'
-                             '<button class="plat-btn plat-btn-ghost" type="submit">Turn off link</button></form>')
+                    inner += ('<form method="post" style="display:inline"><input type="hidden" name="action" value="revoke_link">'
+                              '<button class="plat-btn plat-btn-ghost" type="submit">Turn off link</button></form>')
             if archived:
-                body += '<p class="muted">The client link is no longer available while this quote is archived.</p>'
+                inner += '<p class="muted">The client link is no longer available while this quote is archived.</p>'
             elif row['status'] != 'accepted':
-                body += ('<form method="post"><input type="hidden" name="action" value="link">'
-                         '<button class="plat-btn plat-btn-gold" type="submit">%s</button></form>' % (
-                             'Make client link' if not row['token'] else 'Refresh link status'))
-            body += (' <a class="plat-btn plat-btn-ghost" href="/quotes/%d/print" target="_blank">Print / Save as PDF</a>' % qid)
-            body += '</div>'
+                inner += ('<form method="post"><input type="hidden" name="action" value="link">'
+                          '<button class="plat-btn plat-btn-gold" type="submit">%s</button></form>' % (
+                              'Make client link' if not row['token'] else 'Refresh link status'))
+            inner += (' <a class="plat-btn plat-btn-ghost" href="/quotes/%d/print" target="_blank">Print / Save as PDF</a>' % qid)
+            below.append(fold_panel('Client link', inner))
         if fo.is_office() and not fo.is_estimator() and not archived:
-            body += '<div class="plat-panel" id="quote-archive"><h2>Archive</h2>'
-            body += ('<p class="muted">Archive hides this quote from lists and search and turns off the client link. '
+            inner = ('<p class="muted">Archive hides this quote from lists and search and turns off the client link. '
                      'The quote number is kept and is never reused.</p>')
             confirm_archive = False
             try:
@@ -3638,18 +3667,18 @@ def register(fo):
             except Exception:
                 confirm_archive = False
             if not confirm_archive:
-                body += '<p><a class="plat-btn plat-btn-ghost" href="/quotes/%d?confirm_archive=1#quote-archive">Archive quote</a></p>' % qid
+                inner += '<p><a class="plat-btn plat-btn-ghost" href="/quotes/%d?confirm_archive=1#quote-archive">Archive quote</a></p>' % qid
             else:
-                body += '<form method="post"><input type="hidden" name="action" value="archive">'
+                inner += '<form method="post"><input type="hidden" name="action" value="archive">'
                 if quote_is_signed(row):
-                    body += '<label>Type DELETE to archive this signed quote</label>'
-                    body += '<input name="confirm" autocomplete="off" required placeholder="DELETE">'
+                    inner += '<label>Type DELETE to archive this signed quote</label>'
+                    inner += '<input name="confirm" autocomplete="off" required placeholder="DELETE">'
                 else:
-                    body += '<p>You can restore it later from the Archived list.</p>'
-                body += '<button class="plat-btn" type="submit">Yes, archive this quote</button> '
-                body += '<a class="plat-btn plat-btn-ghost" href="/quotes/%d">Cancel</a></form>' % qid
-            body += '</div>'
-        body += '<div class="plat-panel"><h2>Versions</h2>'
+                    inner += '<p>You can restore it later from the Archived list.</p>'
+                inner += '<button class="plat-btn" type="submit">Yes, archive this quote</button> '
+                inner += '<a class="plat-btn plat-btn-ghost" href="/quotes/%d">Cancel</a></form>' % qid
+            below.append(fold_panel('Archive', inner, 'quote-archive', opened=confirm_archive))
+        inner = ''
         if versions:
             items = []
             for v in versions:
@@ -3657,12 +3686,13 @@ def register(fo):
                 items.append(
                     '<li><a href="/quotes/%d"><b>Version %d</b></a> <span class="plat-pill">%s</span> %s</li>' % (
                         v['id'], v['version'] or 1, h(lab), money(quote_list_total(v))))
-            body += '<ul class="plat-list">' + ''.join(items) + '</ul>'
+            inner += '<ul class="plat-list">' + ''.join(items) + '</ul>'
         else:
-            body += '<p class="muted">This is version %d.</p>' % (row['version'] or 1)
+            inner += '<p class="muted">This is version %d.</p>' % (row['version'] or 1)
         if (not archived) and (row['status'] == 'accepted' or True):
-            body += '<a class="plat-btn plat-btn-ghost" href="/quotes/%d/version">New version</a>' % qid
-        body += '</div>'
+            inner += '<a class="plat-btn plat-btn-ghost" href="/quotes/%d/version">New version</a>' % qid
+        below.append(fold_panel('Versions', inner))
+        body += ''.join(below)
         conn.close()
         back = '/opportunities/%d' % row['opportunity_id'] if row['opportunity_id'] else '/quote'
         qnum = quote_number(row)
@@ -3746,8 +3776,6 @@ input[type=text]{width:100%;padding:14px;border:1px solid #ddd;border-radius:10p
 details.terms{background:#fff;border:1px solid #ecece6;border-radius:14px;padding:0;margin:10px 0}
 details.terms summary{cursor:pointer;font-weight:700;padding:14px 18px;list-style:none}
 details.terms summary::-webkit-details-marker{display:none}
-details.terms summary:after{content:"Show";float:right;color:#6b6d60;font-weight:600;font-size:.9rem}
-details.terms[open] summary:after{content:"Hide"}
 .terms-body{padding:0 18px 16px;white-space:pre-wrap;line-height:1.5;font-size:.98rem}
 .check{display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-size:1.05rem}
 .check input{width:28px;height:28px;margin:0;flex:0 0 28px}
@@ -3803,8 +3831,9 @@ details.terms[open] summary:after{content:"Hide"}
   .wrap{max-width:none;padding:0;margin:0}
   a[href]:after{content:none !important}
   header.hdr,.prop-sec,.est-block,.card{break-inside:avoid}
-  details.terms{border:0}
-  details.terms summary:after{display:none}
+  details.terms{border:0;display:block !important}
+  details.terms summary{display:none !important}
+  details.terms .terms-body{display:block !important}
   .ln-foot{display:none !important}
   .pay-table{width:100%;border-collapse:collapse}
 }
@@ -4024,8 +4053,8 @@ details.terms[open] summary:after{content:"Hide"}
 {% endif %}
 {% if terms %}
 <h2>Terms and conditions</h2>
-<details class="terms" open>
-<summary>Terms and conditions</summary>
+<details class="terms"{% if print_mode %} open{% endif %}>
+<summary>View full terms</summary>
 <div class="terms-body">{{ terms }}</div>
 </details>
 {% endif %}
@@ -4170,7 +4199,7 @@ function foMiles(){try{var el=document.getElementById("prop-milestones");return 
             brand_name=_qb['name'], logo_url=_qb['logo_url'],
             theme_css=fo.theme_style_tag(_qb) if hasattr(fo, 'theme_style_tag') else '',
             bill_to=bill_to_of(row), ship_to=ship_to_of(row),
-            customer_memo=customer_memo_of(row), tax_rate=rate_label)
+            customer_memo=customer_memo_of(row), tax_rate=rate_label, print_mode=print_mode)
         if print_mode:
             html = html.replace('</style>', '@media screen{.print-hint{display:block;text-align:center;margin:8px 0 16px}}@media print{.print-hint{display:none}}</style>')
             html = html.replace('<div class="wrap">', '<div class="wrap"><p class="print-hint noprint"><button class="btn" type="button" onclick="window.print()" style="max-width:280px;margin:0 auto;display:block">Print / Save as PDF</button></p>')
