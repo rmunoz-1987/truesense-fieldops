@@ -1427,7 +1427,8 @@ def init_schema(conn):
                 'accepted_selected_json TEXT',
                 'archived INTEGER DEFAULT 0', 'archived_at TEXT', 'archived_by TEXT',
                 'milestones_json TEXT',
-                'proposal_group_by TEXT'):
+                'proposal_group_by TEXT',
+                'last_opened_at TEXT', 'open_alert_at TEXT'):
         _add_col(conn, 'quotes', col)
     _add_col(conn, 'catalog_items', 'bundle_json TEXT')
     try:
@@ -1931,6 +1932,9 @@ def ensure_token(conn, quote_id):
     return conn.execute('SELECT * FROM quotes WHERE id=?', (quote_id,)).fetchone()
 
 
+OPEN_ALERT_EVERY = timedelta(hours=2)
+
+
 def record_open(conn, quote_id):
     row = conn.execute('SELECT * FROM quotes WHERE id=?', (quote_id,)).fetchone()
     if not row:
@@ -1938,9 +1942,96 @@ def record_open(conn, quote_id):
     when = now_iso()
     opened = row['opened_at'] or when
     conn.execute(
-        'UPDATE quotes SET opened_at=?, open_count=IFNULL(open_count,0)+1, updated_at=? WHERE id=?',
-        (opened, when, quote_id))
+        'UPDATE quotes SET opened_at=?, open_count=IFNULL(open_count,0)+1, last_opened_at=?, updated_at=? WHERE id=?',
+        (opened, when, when, quote_id))
     conn.commit()
+
+
+def _parse_iso_utc(text):
+    try:
+        return datetime.fromisoformat(str(text or '')[:26])
+    except (TypeError, ValueError):
+        return None
+
+
+def open_alert_due(row, now=None):
+    """First open alerts; after that at most once per quote per OPEN_ALERT_EVERY."""
+    last = _parse_iso_utc(_rowcol(row, 'open_alert_at', None))
+    if last is None:
+        return True
+    now = now or datetime.utcnow()
+    return now - last >= OPEN_ALERT_EVERY
+
+
+def local_time_label(text):
+    """UTC ISO from the DB shown in Chicago time, e.g. Dec 1, 12:44 AM."""
+    dt = _parse_iso_utc(text)
+    if dt is None:
+        return ''
+    try:
+        from zoneinfo import ZoneInfo
+        from datetime import timezone
+        dt = dt.replace(tzinfo=timezone.utc).astimezone(ZoneInfo('America/Chicago'))
+    except Exception:
+        pass
+    return '%s %d, %s' % (dt.strftime('%b'), dt.day, dt.strftime('%I:%M %p').lstrip('0'))
+
+
+def open_alert_payload(row, client, office_url):
+    """Body for the quote-opened webhook. Never includes prices."""
+    from datetime import timezone
+    when = _parse_iso_utc(_rowcol(row, 'last_opened_at', None)) or datetime.utcnow()
+    try:
+        from zoneinfo import ZoneInfo
+        opened_at = when.replace(tzinfo=timezone.utc).astimezone(ZoneInfo('America/Chicago')).isoformat(timespec='seconds')
+    except Exception:
+        opened_at = when.replace(tzinfo=timezone.utc).isoformat(timespec='seconds')
+    return {
+        'event': 'quote_opened',
+        'quote': quote_number(row),
+        'client': client or '',
+        'org': quote_brand(row).get('short_name') or '',
+        'opened_at': opened_at,
+        'open_count': int(_rowcol(row, 'open_count', 0) or 0),
+        'url': office_url,
+    }
+
+
+def _post_open_webhook(url, secret, payload, timeout=3):
+    import urllib.request
+    try:
+        req = urllib.request.Request(
+            url, data=json.dumps(payload).encode('utf-8'), method='POST',
+            headers={'Authorization': 'Bearer ' + secret, 'Content-Type': 'application/json'})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp.read(256)
+    except Exception as e:
+        # No URL or secret in logs.
+        try:
+            import logging
+            logging.getLogger(__name__).warning('quote open webhook failed: %s', type(e).__name__)
+        except Exception:
+            pass
+
+
+def send_open_alert(conn, row, client, office_url, sender=None):
+    """Fire the quote-opened webhook in the background. Returns the payload sent, or None."""
+    import os
+    url = (os.environ.get('FIELDOPS_OPEN_WEBHOOK_URL') or '').strip()
+    secret = (os.environ.get('FIELDOPS_OPEN_WEBHOOK_SECRET') or '').strip()
+    if not url or not secret:
+        return None
+    if not open_alert_due(row):
+        return None
+    conn.execute('UPDATE quotes SET open_alert_at=? WHERE id=?', (now_iso(), row['id']))
+    conn.commit()
+    payload = open_alert_payload(row, client, office_url)
+    if sender is None:
+        import threading
+        threading.Thread(target=_post_open_webhook, args=(url, secret, payload), daemon=True).start()
+    else:
+        sender(url, secret, payload)
+    return payload
 
 
 def _next_job_id(conn, org_id=None):
@@ -2882,6 +2973,9 @@ def register(fo):
                 opened = ''
                 if r['open_count']:
                     opened = ' · Opened %d time%s' % (r['open_count'], '' if r['open_count'] == 1 else 's')
+                    last_l = local_time_label(_rowcol(r, 'last_opened_at', None) or r['opened_at'])
+                    if last_l:
+                        opened += ' · Last opened %s' % h(last_l)
                 number = quote_number(r)
                 restore = ''
                 if view == 'archived' and fo.is_office() and not fo.is_estimator():
@@ -4457,6 +4551,15 @@ function foMiles(){try{var el=document.getElementById("prop-milestones");return 
         if row['company_id']:
             co = conn.execute('SELECT name FROM companies WHERE id=?', (row['company_id'],)).fetchone()
             company = co['name'] if co else ''
+        # Alert Roland when a client opens the link. Office users with a session are skipped.
+        try:
+            from flask import session as _sess
+            if not _sess.get('name'):
+                send_open_alert(conn, row, company,
+                                request.host_url.rstrip('/') + '/quotes/%d' % row['id'],
+                                sender=getattr(fo, 'quote_open_sender', None))
+        except Exception:
+            pass
         conn.close()
         return _render_quote_client(row, company, print_mode=False)
 
