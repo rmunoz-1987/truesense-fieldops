@@ -370,13 +370,17 @@
         '<input type="hidden" name="line_area" value="">' +
         '</div>';
     }
-    var costInput = showCost
-      ? '<label>Cost <input name="line_cost" type="number" step="0.01" min="0" value="' + cost + '" data-autofill="' + (opts.autofill ? '1' : '0') + '"></label>'
+    var costCell = showCost
+      ? '<td class="qe-cost"><input name="line_cost" type="number" step="0.01" min="0" value="' + cost + '"></td>'
       : '<input type="hidden" name="line_cost" value="' + cost + '">';
+    var sellManual = (opts && opts.sell_manual) ? '1'
+      : ((opts && opts.autofill) ? '0'
+        : ((sell === '' || sell == null) ? '0' : '1'));
     return '<td class="qe-grip">' + qeDragBtn() + qeMoveBtns() + '</td>' +
       '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="' + qty + '"></td>' +
       '<td class="qe-desc"><textarea name="line_name" rows="1" class="qe-desc-input" placeholder="Description">' + name + '</textarea></td>' +
-      '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + (opts.sell_manual ? '1' : '0') + '"' + (typ === 'monthly' ? ' placeholder="Rate / mo"' : '') + '></td>' +
+      costCell +
+      '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + sellManual + '"' + (typ === 'monthly' ? ' placeholder="Rate / mo"' : '') + '></td>' +
       '<td class="qe-ext">' + money(halfUp(n(qty) * n(sell))) + '</td>' +
       '<td class="qe-row-actions">' +
       '<button type="button" class="qe-toggle" aria-expanded="false">Details</button>' +
@@ -389,7 +393,6 @@
       extraInputs(opts) +
       '</td>' +
       '<td class="qe-expand" hidden>' +
-      costInput +
       '<label>Notes <textarea name="line_description" rows="2" placeholder="Notes">' + desc + '</textarea></label>' +
       '<label>Unit <input name="line_unit" value="' + unit + '" placeholder="ea"></label>' +
       '<label>Hours <input name="line_hours" type="number" step="any" min="0" value="' + hours + '"></label>' +
@@ -504,6 +507,7 @@
       '<th class="qe-grip"></th>' +
       '<th class="qe-qty" data-col="qty">Qty<span class="qe-col-resizer" data-col="qty"></span></th>' +
       '<th class="qe-desc" data-col="desc">Description<span class="qe-col-resizer" data-col="desc"></span></th>' +
+      (showCost ? '<th class="qe-cost" data-col="cost">Cost<span class="qe-col-resizer" data-col="cost"></span></th>' : '') +
       '<th class="qe-price" data-col="price">Unit price<span class="qe-col-resizer" data-col="price"></span></th>' +
       '<th class="qe-ext" data-col="ext">Total<span class="qe-col-resizer" data-col="ext"></span></th>' +
       '<th class="qe-row-actions"></th>' +
@@ -890,6 +894,13 @@
       recalc();
     }
   }
+  function canAutofillSell(sell) {
+    // Autofill only when the unit price is blank, or on a new row whose price
+    // has not been typed. Never overwrite a saved or typed price.
+    if (!sell) return false;
+    if (String(sell.value).trim() === '') return true;
+    return sell.getAttribute('data-manual') !== '1';
+  }
   function onFormInput(e) {
     var t = e.target;
     if (!t) return;
@@ -933,11 +944,10 @@
     }
     if (t.name === 'line_cost' && row && showCost) {
       var sell = qs(row, '[name="line_sell"]');
-      if (sell && (sell.getAttribute('data-manual') !== '1' || sell.value === '')) {
+      if (canAutofillSell(sell)) {
         var c = n(t.value);
         if (c > 0) {
           sell.value = (Math.round(c * markup * 100) / 100).toFixed(2);
-          sell.setAttribute('data-manual', '0');
         }
       }
     }
@@ -1113,7 +1123,7 @@
       btn.setAttribute('aria-pressed', btn.getAttribute('data-density') === prefs.density ? 'true' : 'false');
     });
     var cols = prefs.cols || {};
-    ['qty', 'price', 'ext', 'desc'].forEach(function (name) {
+    ['qty', 'cost', 'price', 'ext', 'desc'].forEach(function (name) {
       var val = cols[name];
       if (val && isFinite(val) && val > 0) {
         f.style.setProperty('--qe-col-' + name, Math.round(val) + 'px');
@@ -1168,8 +1178,8 @@
     });
     window.addEventListener('mousemove', function (e) {
       if (!drag) return;
-      var w = Math.max(drag.name === 'qty' ? 40 : (drag.name === 'desc' ? 120 : 52), drag.startW + (e.clientX - drag.startX));
-      if (drag.name === 'qty') w = Math.min(w, 140);
+      var w = Math.max((drag.name === 'qty' || drag.name === 'cost') ? 40 : (drag.name === 'desc' ? 120 : 52), drag.startW + (e.clientX - drag.startX));
+      if (drag.name === 'qty' || drag.name === 'cost') w = Math.min(w, 140);
       if (drag.name === 'price' || drag.name === 'ext') w = Math.min(w, 200);
       f.style.setProperty('--qe-col-' + drag.name, Math.round(w) + 'px');
       if (drag.name === 'desc') f.style.setProperty('--qe-col-desc-track', 'minmax(8rem,' + Math.round(w) + 'px)');

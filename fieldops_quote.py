@@ -3084,6 +3084,7 @@ def register(fo):
                 '%s'
                 '<input type="hidden" name="line_name" value="%s">'
                 '<input type="hidden" name="line_description" value="%s"></td>'
+                '%s'
                 '<td class="qe-price"><span class="qe-rate-display">%s</span>'
                 '<input type="hidden" name="line_sell" value="%s"></td>'
                 '<td class="qe-ext">%s</td>'
@@ -3104,6 +3105,7 @@ def register(fo):
                     h(ln.get('name') or ''),
                     ('<div class="desc">%s</div>' % h(ln.get('description') or '')) if (ln.get('description') or '') else '',
                     h(ln.get('name') or ''), h(ln.get('description') or ''),
+                    '<td class="qe-cost"></td>' if show_cost else '',
                     h(rate_lab), h(sell_s),
                     h(rate_lab),
                     h(str(ln.get('catalog_id') or '')), h(amt_s),
@@ -3134,16 +3136,20 @@ def register(fo):
                 ext = money(0)
             def typ_opt(val, label):
                 return '<option value="%s"%s>%s</option>' % (val, ' selected' if typ == val else '', label)
-            cost_input = (
-                '<label>Cost <input name="line_cost" type="number" step="0.01" min="0" value="%s"></label>' % cost_s
-                if show_cost else '<input type="hidden" name="line_cost" value="%s">' % cost_s
+            cost_cell = (
+                '<td class="qe-cost"><input name="line_cost" type="number" step="0.01" min="0" value="%s"></td>' % cost_s
+                if show_cost else
+                '<input type="hidden" name="line_cost" value="%s">' % cost_s
             )
+            # Saved or already-filled prices must not be overwritten when cost changes.
+            sell_manual = '1' if sell_s not in ('', None) else '0'
             return (
                 '<tr class="qe-line" data-line data-kind="item">'
                                 '<td class="qe-grip">' + qe_drag_btn() + qe_move_btns() + '</td>'
                 '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="%s"></td>'
                 '<td class="qe-desc"><textarea name="line_name" rows="1" class="qe-desc-input" placeholder="Description">%s</textarea></td>'
-                '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="%s"%s></td>'
+                '%s'
+                '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="%s" data-manual="%s"%s></td>'
                 '<td class="qe-ext">%s</td>'
                 '<td class="qe-row-actions">'
                 '<button type="button" class="qe-toggle" aria-expanded="false">Details</button>'
@@ -3156,7 +3162,6 @@ def register(fo):
                 '%s'
                 '</td>'
                 '<td class="qe-expand" hidden>'
-                '%s'
                 '<label>Notes <textarea name="line_description" rows="2" placeholder="Notes">%s</textarea></label>'
                 '<label>Unit <input name="line_unit" value="%s" placeholder="ea"></label>'
                 '<label>Hours <input name="line_hours" type="number" step="any" min="0" value="%s"></label>'
@@ -3169,13 +3174,14 @@ def register(fo):
                 '<label class="qe-check"><input type="checkbox" data-monthly-box value="1"%s> Monthly</label>'
                 '</td></tr>' % (
                     qty_s, h(ln.get('name') or ''),
-                    sell_s, ' placeholder="Rate / mo"' if typ == 'monthly' else '',
+                    cost_cell,
+                    sell_s, sell_manual, ' placeholder="Rate / mo"' if typ == 'monthly' else '',
                     ext, h(str(ln.get('catalog_id') or '')), h(amt_s),
                     extra_inputs({k: ln.get(k) for k in (
                         'package_group', 'package_tier', 'package_recommended',
                         'hide_qty', 'hide_price', 'hide_lines', 'section_total_only',
                         'bundle_parent')}, skip=('line_area',)),
-                    cost_input, h(ln.get('description') or ''),
+                    h(ln.get('description') or ''),
                     h(ln.get('unit') or ''), hours_s,
                     typ_opt('material', 'Product'), typ_opt('labor', 'Labor'),
                     typ_opt('service', 'Service'), typ_opt('monthly', 'Monthly'),
@@ -3191,6 +3197,7 @@ def register(fo):
                 '<th class="qe-grip"></th>'
                 '<th class="qe-qty" data-col="qty">Qty<span class="qe-col-resizer" data-col="qty"></span></th>'
                 '<th class="qe-desc" data-col="desc">Description<span class="qe-col-resizer" data-col="desc"></span></th>'
+                + ('<th class="qe-cost" data-col="cost">Cost<span class="qe-col-resizer" data-col="cost"></span></th>' if show_cost else '') +
                 '<th class="qe-price" data-col="price">Unit price<span class="qe-col-resizer" data-col="price"></span></th>'
                 '<th class="qe-ext" data-col="ext">Total<span class="qe-col-resizer" data-col="ext"></span></th>'
                 '<th class="qe-row-actions"></th>'
@@ -3406,7 +3413,7 @@ def register(fo):
         })
         form = (
             '<link rel="stylesheet" href="/static/quote-editor.css">'
-            '<form class="plat-form qe-form" method="post" action="%s" id="quote-form">'
+            '<form class="plat-form qe-form' + (' has-cost' if show_cost else '') + '" method="post" action="%s" id="quote-form">'
             '<div class="qe-header">'
             '<div class="qe-header-row">'
             '<label class="qe-h-title">Title<input name="title" required maxlength="200" value="%s"></label>'

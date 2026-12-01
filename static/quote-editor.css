@@ -199,6 +199,7 @@ details.qe-sec[open] > .qe-sec-head .qe-sec-fold:before{transform:rotate(90deg)}
 .qe-form{
   --qe-col-grip:36px;
   --qe-col-qty:3.75rem;
+  --qe-col-cost:4.6rem;
   --qe-col-price:4.6rem;
   --qe-col-ext:6.75rem;
   --qe-col-actions:13rem;
@@ -221,6 +222,10 @@ details.qe-sec[open] > .qe-sec-head .qe-sec-fold:before{transform:rotate(90deg)}
   gap:4px 8px;
   align-items:start;
   padding:var(--qe-row-pad);
+}
+.qe-form.has-cost .qe-table thead tr,
+.qe-form.has-cost .qe-table tr.qe-line{
+  grid-template-columns:var(--qe-col-grip) var(--qe-col-qty) var(--qe-col-desc-track,minmax(0,1fr)) var(--qe-col-cost) var(--qe-col-price) var(--qe-col-ext) var(--qe-col-actions);
 }
 .qe-table thead th,
 .qe-table td{
@@ -250,6 +255,8 @@ details.qe-sec[open] > .qe-sec-head .qe-sec-fold:before{transform:rotate(90deg)}
 }
 .qe-table td.qe-qty,
 .qe-table th.qe-qty,
+.qe-table td.qe-cost,
+.qe-table th.qe-cost,
 .qe-table td.qe-price,
 .qe-table th.qe-price{
   overflow:hidden;
@@ -257,6 +264,7 @@ details.qe-sec[open] > .qe-sec-head .qe-sec-fold:before{transform:rotate(90deg)}
   z-index:0;
 }
 .qe-table .qe-qty,
+.qe-table .qe-cost,
 .qe-table .qe-price,
 .qe-table .qe-ext{width:auto}
 .qe-table .qe-desc{min-width:0}
@@ -311,6 +319,7 @@ details.qe-sec[open] > .qe-sec-head .qe-sec-fold:before{transform:rotate(90deg)}
   box-sizing:border-box;
 }
 .qe-table .qe-qty input,
+.qe-table .qe-cost input,
 .qe-table .qe-price input{
   width:100%;
   max-width:100%;

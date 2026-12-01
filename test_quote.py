@@ -939,7 +939,7 @@ class QuoteTests(unittest.TestCase):
         token = row['token']
         conn.commit(); conn.close()
         page = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
-        self.assertIn('class="plat-form qe-form"', page)
+        self.assertIn('plat-form qe-form', page)
         self.assertIn('id="quote-form"', page)
         self.assertIn('+ Add line', page)
         self.assertIn('Unit price', page)
@@ -1065,7 +1065,7 @@ class QuoteTests(unittest.TestCase):
         row = quote.ensure_token(conn, row['id'])
         conn.commit(); conn.close()
         editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
-        self.assertIn('class="plat-form qe-form"', editor)
+        self.assertIn('plat-form qe-form', editor)
         self.assertIn('id="quote-form"', editor)
         self.assertIn('name="action" value="save"', editor)
         self.assertLess(editor.find('class="qe-header"'), editor.find('id="quote-lines"'))
@@ -1184,7 +1184,52 @@ class QuoteTests(unittest.TestCase):
         self.assertIn('"userId": "Roland"', editor)
         self.assertIn('Pull and terminate a long run of Cat6', editor)
 
+    def test_cost_column_and_autofill_preserves_saved_price(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Cost Col Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Cost column and autofill', 'company_id': co['id'],
+            'lines': [
+                {'name': 'Dome', 'qty': 1, 'cost': 80, 'sell': 100,
+                 'taxable': True, 'item_type': 'material'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        sent = quote.ensure_token(conn, row['id'])
+        conn.commit(); conn.close()
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        self.assertIn('has-cost', editor)
+        self.assertIn('data-col="cost">Cost', editor)
+        self.assertLess(editor.find('data-col="cost">Cost'), editor.find('data-col="price">Unit price'))
+        cost_td = editor.split('<td class="qe-cost">', 1)[1].split('</td>', 1)[0]
+        self.assertIn('name="line_cost"', cost_td)
+        self.assertIn('value="80"', cost_td)
+        expand = editor.split('<td class="qe-expand"', 1)[1].split('</td>', 1)[0]
+        self.assertNotIn('name="line_cost"', expand)
+        self.assertNotIn('Cost <input', expand)
+        # Saved unit price is marked so typing cost cannot overwrite it.
+        import re
+        sells = re.findall(r'<input name="line_sell"[^>]*>', editor)
+        priced = [s for s in sells if 'value="100"' in s]
+        self.assertEqual(len(priced), 1)
+        self.assertIn('data-manual="1"', priced[0])
+        # Clients and print never see the cost column or values.
+        client = self.c.get('/q/' + sent['token']).get_data(as_text=True)
+        self.assertNotIn('line_cost', client)
+        self.assertNotIn('data-col="cost"', client)
+        self.assertNotIn('$80.00', client)
+        printed = self.c.get('/q/%s/print' % sent['token']).get_data(as_text=True)
+        self.assertNotIn('line_cost', printed)
+        self.assertNotIn('data-col="cost"', printed)
+        self.assertNotIn('$80.00', printed)
+        # The editor script only autofills a blank or untyped price.
+        js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'quote-editor.js')).read()
+        self.assertIn('function canAutofillSell', js)
+        self.assertIn("return sell.getAttribute('data-manual') !== '1'", js)
+
     def test_monthly_text_rows_show_in_editor_monthly_table(self):
+
 
         self.login()
         conn = fo.get_db()
