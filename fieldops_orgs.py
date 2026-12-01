@@ -55,7 +55,7 @@ DATACOM = {
     'id': ORG_DATACOM,
     'slug': 'datacom',
     'short_name': 'Datacom',
-    'name': 'Datacom Security Solutions',
+    'name': 'Datacom & Security Solutions',
     'legal_name': 'DC & S Solutions Inc. dba Datacom Security Solutions',
     'license': 'B19441',
     'phone': '832-851-3004',
@@ -368,6 +368,58 @@ def seed_orgs(conn):
             (o['slug'], o['short_name'], o['name'], o['legal_name'], o['license'], o['phone'],
              o['email'], o['website'], o['address'], o['contact_line'], o['logo_url'],
              o['logo_pdf'], o['job_prefix'], 1 if o['qbo_sync'] else 0, o['id']))
+    migrate_datacom_display_name(conn)
+
+
+_OLD_DATACOM_DISPLAY = 'Datacom Security Solutions'
+_NEW_DATACOM_DISPLAY = 'Datacom & Security Solutions'
+
+
+def _rewrite_datacom_display_name(text):
+    """Replace the old Datacom display name, leaving the legal dba line alone."""
+    src = text or ''
+    if not src:
+        return src
+    token = '\x00DC_DBA_NAME\x00'
+    out = src.replace('dba ' + _OLD_DATACOM_DISPLAY, token)
+    out = out.replace(_OLD_DATACOM_DISPLAY, _NEW_DATACOM_DISPLAY)
+    out = out.replace(_OLD_DATACOM_DISPLAY.upper(), _NEW_DATACOM_DISPLAY.upper())
+    out = out.replace(token, 'dba ' + _OLD_DATACOM_DISPLAY)
+    return out
+
+
+def migrate_datacom_display_name(conn):
+    """Idempotent: update stored copies of the exact old Datacom display name."""
+    tables = set(_tables(conn)) if '_tables' in globals() else None
+    def has(table):
+        if tables is not None:
+            return table in tables
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+        return bool(row)
+    if has('orgs') and 'name' in _cols(conn, 'orgs'):
+        conn.execute(
+            'UPDATE orgs SET name=? WHERE name=?',
+            (_NEW_DATACOM_DISPLAY, _OLD_DATACOM_DISPLAY))
+    if has('org_settings') and 'value' in _cols(conn, 'org_settings'):
+        for row in conn.execute('SELECT org_id, key, value FROM org_settings'):
+            raw = row['value'] or ''
+            updated = _rewrite_datacom_display_name(raw)
+            if updated != raw:
+                conn.execute(
+                    'UPDATE org_settings SET value=? WHERE org_id=? AND key=?',
+                    (updated, row['org_id'], row['key']))
+    if has('agreements') and 'body' in _cols(conn, 'agreements'):
+        q = 'SELECT id, body FROM agreements'
+        args = []
+        if 'org_id' in _cols(conn, 'agreements'):
+            q += ' WHERE org_id=?'
+            args.append(ORG_DATACOM)
+        for row in conn.execute(q, args):
+            raw = row['body'] or ''
+            updated = _rewrite_datacom_display_name(raw)
+            if updated != raw:
+                conn.execute('UPDATE agreements SET body=? WHERE id=?', (updated, row['id']))
 
 
 def _qbo_monthly_pk_is_org_month(conn):
@@ -524,7 +576,7 @@ def terms_for_org(org_id, source_terms):
     if int(org_id or 0) != ORG_DATACOM:
         return text
     repls = [
-        ('TRUE SENSE SECURITY', 'DATACOM SECURITY SOLUTIONS'),
+        ('TRUE SENSE SECURITY', DATACOM['name'].upper()),
         ('True Sense Security LLC', DATACOM['legal_name']),
         ('True Sense Security\u2019s', DATACOM['name'] + '\u2019s'),
         ("True Sense Security's", DATACOM['name'] + "'s"),
@@ -967,7 +1019,7 @@ def register(fo):
         if len(ids) < 2:
             return ''
         cur = current_org_id()
-        bits = ['<form class="fo-org-switch" method="post" action="/org/switch">']
+        bits = ['<form class="fo-org-switch" method="post" action="/org/switch" aria-label="Switch organization">']
         try:
             import fieldops_security as _sec
             token = _sec.ensure_csrf(session)
@@ -975,12 +1027,15 @@ def register(fo):
                 bits.append('<input type="hidden" name="_csrf" value="%s">' % h(token))
         except Exception:
             pass
+        bits.append('<span class="fo-org-label">Switch org</span>')
         for oid in ids:
             b = branding(oid)
-            on = ' on' if oid == cur else ''
+            active = oid == cur
+            on = ' on' if active else ''
             bits.append(
                 '<button type="submit" name="org_id" value="%d" class="fo-org-btn%s"%s>%s</button>'
-                % (oid, on, ' aria-current="page"' if oid == cur else '', h(b['short_name'])))
+                % (oid, on, ' aria-current="page" aria-pressed="true"' if active else ' aria-pressed="false"',
+                   h(b['short_name'])))
         bits.append('</form>')
         return ''.join(bits)
 

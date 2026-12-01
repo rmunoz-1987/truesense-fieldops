@@ -103,8 +103,22 @@ class OrgTests(unittest.TestCase):
         # Roland default org is True Sense; switcher is present
         html = self.c.get('/').get_data(as_text=True)
         self.assertIn('action="/org/switch"', html)
+        self.assertIn('Switch org', html)
+        self.assertIn('aria-label="Switch organization"', html)
         self.assertIn('True Sense', html)
         self.assertIn('Datacom', html)
+        # Active org is the highlighted pill, not just the first company name.
+        import re
+        form = re.search(r'<form class="fo-org-switch".*?</form>', html, re.S).group(0)
+        ts = re.search(r'<button[^>]*value="1"[^>]*>', form).group(0)
+        dc = re.search(r'<button[^>]*value="2"[^>]*>', form).group(0)
+        self.assertIn('class="fo-org-btn on"', ts)
+        self.assertNotIn('class="fo-org-btn on"', dc)
+        self.assertIn('aria-pressed="true"', ts)
+        self.assertIn('aria-pressed="false"', dc)
+        self.assertEqual(orgs.DATACOM['name'], 'Datacom & Security Solutions')
+        self.assertEqual(orgs.DATACOM['legal_name'], 'DC & S Solutions Inc. dba Datacom Security Solutions')
+        self.assertEqual(orgs.DATACOM['license'], 'B19441')
         self.c.get('/logout')
 
     def test_env_assignments_and_users_page(self):
@@ -450,7 +464,7 @@ class OrgTests(unittest.TestCase):
         self.switch(2)
         conn = fo.get_db()
         terms = quote.get_saved_terms(conn, org_id=2)
-        self.assertIn('Datacom Security', terms)
+        self.assertIn('Datacom & Security Solutions', terms)
         self.assertIn('B19441', terms)
         self.assertNotIn('B31163401', terms)
         self.assertNotIn('True Sense Security LLC', terms)
@@ -483,7 +497,7 @@ class OrgTests(unittest.TestCase):
             tok = token_row['token'] if hasattr(token_row, 'keys') else token_row
         conn.close()
         html = self.c.get('/q/' + tok).get_data(as_text=True)
-        self.assertIn('Datacom Security', html)
+        self.assertIn('Datacom &amp; Security Solutions', html)
         self.assertIn('B19441', html)
         self.assertIn('/static/datacom-logo.png', html)
         self.assertNotIn('True Sense Security', html)
@@ -623,7 +637,7 @@ class OrgTests(unittest.TestCase):
         self.assertIn('True Sense Security', ts['body'])
         self.assertIn('713-364-8409', ts['body'])
         self.assertNotIn('Datacom', ts['body'])
-        self.assertIn('Datacom Security Solutions', dc['body'])
+        self.assertIn('Datacom & Security Solutions', dc['body'])
         self.assertIn('832-851-3004', dc['body'])
         self.assertNotIn('True Sense Security', dc['body'])
         self.assertNotIn('B31163401', dc['body'])
@@ -635,11 +649,11 @@ class OrgTests(unittest.TestCase):
                            ('DC-2026-9001',)).fetchone()
         conn.close()
         self.assertIsNotNone(way)
-        self.assertIn('Datacom Security Solutions', way['body'])
+        self.assertIn('Datacom & Security Solutions', way['body'])
         self.assertNotIn('True Sense Security', way['body'])
         gone = __import__('fieldops_security', fromlist=['link_gone_html']).link_gone_html(
             orgs.branding(orgs.ORG_DATACOM))
-        self.assertIn('Datacom Security Solutions', gone)
+        self.assertIn('Datacom &amp; Security Solutions', gone)
         self.assertIn('832-851-3004', gone)
         self.assertNotIn('True Sense Security', gone)
         self.c.get('/logout')
@@ -707,7 +721,7 @@ class OrgTests(unittest.TestCase):
         self.assertIn('body>img.fo-page-logo', html)
         settings = self.c.get('/settings').get_data(as_text=True)
         self.assertIn('Company colors', settings)
-        self.assertIn('Datacom Security Solutions', settings)
+        self.assertIn('Datacom &amp; Security Solutions', settings)
         self.assertIn('style="background:#008080"', settings)
         self.assertIn('style="background:#48c0c8"', settings)
         self.assertNotIn('style="background:#7a7a12"', settings)
@@ -1082,6 +1096,40 @@ class OrgTests(unittest.TestCase):
         login(self.c, 'Woody Rodriguez', 'TestPass1234')
         r = self.c.post('/users/assignable', data={'name': 'Roland', 'can_assign': '1'}, follow_redirects=False)
         self.assertIn(r.status_code, (302, 303, 403))
+
+    def test_datacom_display_name_migration(self):
+        conn = fo.get_db()
+        conn.execute("UPDATE orgs SET name=? WHERE id=?", ('Datacom Security Solutions', 2))
+        conn.execute(
+            "INSERT OR REPLACE INTO org_settings (org_id,key,value) VALUES (?,?,?)",
+            (2, 'name_migration_probe',
+             'Datacom Security Solutions / dba Datacom Security Solutions / DATACOM SECURITY SOLUTIONS'))
+        conn.commit()
+        try:
+            orgs.migrate_datacom_display_name(conn)
+            conn.commit()
+            name = conn.execute('SELECT name, legal_name, license FROM orgs WHERE id=2').fetchone()
+            self.assertEqual(name['name'], 'Datacom & Security Solutions')
+            self.assertEqual(name['legal_name'], 'DC & S Solutions Inc. dba Datacom Security Solutions')
+            self.assertEqual(name['license'], 'B19441')
+            probe = conn.execute(
+                "SELECT value FROM org_settings WHERE org_id=2 AND key='name_migration_probe'"
+            ).fetchone()['value']
+            self.assertIn('Datacom & Security Solutions', probe)
+            self.assertIn('dba Datacom Security Solutions', probe)
+            self.assertIn('DATACOM & SECURITY SOLUTIONS', probe)
+            self.assertNotIn(
+                'DATACOM SECURITY SOLUTIONS',
+                probe.replace('DATACOM & SECURITY SOLUTIONS', ''))
+            orgs.migrate_datacom_display_name(conn)
+            again = conn.execute('SELECT name, legal_name FROM orgs WHERE id=2').fetchone()
+            self.assertEqual(again['name'], 'Datacom & Security Solutions')
+            self.assertEqual(again['legal_name'], 'DC & S Solutions Inc. dba Datacom Security Solutions')
+        finally:
+            conn.execute("DELETE FROM org_settings WHERE org_id=? AND key=?", (2, 'name_migration_probe'))
+            conn.commit()
+            conn.close()
+
 
 
 if __name__ == '__main__':

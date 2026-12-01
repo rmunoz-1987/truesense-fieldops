@@ -353,12 +353,11 @@
     var costInput = showCost
       ? '<label>Cost <input name="line_cost" type="number" step="0.01" min="0" value="' + cost + '" data-autofill="' + (opts.autofill ? '1' : '0') + '"></label>'
       : '<input type="hidden" name="line_cost" value="' + cost + '">';
-    return '<td class="qe-grip"><button type="button" class="qe-drag" draggable="true" title="Drag to reorder" aria-label="Drag">::</button>' +
-      '<button type="button" class="qe-up" title="Move up">Up</button>' +
-      '<button type="button" class="qe-down" title="Move down">Down</button></td>' +
+    return '<td class="qe-grip"><button type="button" class="qe-drag" draggable="true" title="Drag to reorder" aria-label="Drag to reorder">::</button>' +
+      '<button type="button" class="qe-up" title="Move up" aria-label="Move up">\u25B2</button>' +
+      '<button type="button" class="qe-down" title="Move down" aria-label="Move down">\u25BC</button></td>' +
       '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="' + qty + '"></td>' +
-      '<td class="qe-desc"><input name="line_name" value="' + name + '" placeholder="Description">' +
-      '<textarea name="line_description" rows="1" placeholder="Notes">' + desc + '</textarea></td>' +
+      '<td class="qe-desc"><input name="line_name" value="' + name + '" placeholder="Description"></td>' +
       '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + (opts.sell_manual ? '1' : '0') + '"' + (typ === 'monthly' ? ' placeholder="Rate / mo"' : '') + '></td>' +
       '<td class="qe-ext">' + money(halfUp(n(qty) * n(sell))) + '</td>' +
       '<td class="qe-row-actions">' +
@@ -373,6 +372,7 @@
       '</td>' +
       '<td class="qe-expand" hidden>' +
       costInput +
+      '<label>Notes <textarea name="line_description" rows="2" placeholder="Notes">' + desc + '</textarea></label>' +
       '<label>Unit <input name="line_unit" value="' + unit + '" placeholder="ea"></label>' +
       '<label>Hours <input name="line_hours" type="number" step="any" min="0" value="' + hours + '"></label>' +
       '<label>Type <select name="line_item_type">' +

@@ -72,9 +72,9 @@
 /* Clean grid editor (Clear Estimates / Jobber style) */
 
 .qe-table{width:100%;border-collapse:separate;border-spacing:0}
-.qe-table thead tr{display:grid;grid-template-columns:52px 72px minmax(160px,1fr) 110px 110px minmax(140px,auto);gap:6px;align-items:end}
+.qe-table thead tr{display:grid;grid-template-columns:28px 72px minmax(160px,1fr) 110px 110px minmax(140px,auto);gap:6px;align-items:end}
 .qe-table tbody{display:block}
-.qe-table tr.qe-line{display:grid;grid-template-columns:52px 72px minmax(160px,1fr) 110px 110px minmax(140px,auto);gap:6px;align-items:start;padding:8px 0;border-bottom:1px solid #f1f1ea}
+.qe-table tr.qe-line{display:grid;grid-template-columns:28px 72px minmax(160px,1fr) 110px 110px minmax(140px,auto);gap:6px;align-items:start;padding:8px 0;border-bottom:1px solid #f1f1ea}
 .qe-table thead th,.qe-table td{display:block;width:auto;box-sizing:border-box}
 .qe-table td.qe-expand{grid-column:1 / -1}
 .qe-sec-head{display:grid;grid-template-columns:28px minmax(180px,1fr) auto;gap:10px 12px;align-items:start}
@@ -103,10 +103,12 @@
 .qe-table .qe-ext{width:110px;text-align:right;font-weight:700;padding-top:12px}
 .qe-table .qe-desc input,.qe-table .qe-qty input,.qe-table .qe-price input{width:100%;margin:0}
 .qe-table .qe-desc textarea{width:100%;margin:4px 0 0;min-height:28px;resize:vertical}
-.qe-grip{width:52px;white-space:nowrap}
-.qe-drag{cursor:grab;border:0;background:transparent;font-weight:700;letter-spacing:1px;color:#888;padding:2px 6px}
+.qe-grip{width:28px;white-space:nowrap}
+.qe-drag{cursor:grab;border:0;background:transparent;font-weight:700;letter-spacing:1px;color:#888;padding:0;width:22px;height:16px;line-height:16px}
 .qe-drag:active{cursor:grabbing}
-.qe-up,.qe-down{border:0;background:#f4f4ef;border-radius:6px;font-size:.7rem;padding:2px 5px;margin-left:1px;cursor:pointer}
+.qe-up,.qe-down{border:0;background:transparent;border-radius:4px;font-size:9px;line-height:14px;padding:0;margin:0;width:22px;height:14px;cursor:pointer;color:#666}
+.qe-up:hover,.qe-down:hover{background:#f4f4ef}
+.qe-table td.qe-grip,.qe-grip{width:28px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:0;padding:4px 0 0;white-space:normal}
 .qe-row-actions{white-space:nowrap}
 .qe-row-actions button,.qe-add-line,.qe-toggle{border:1px solid #e3e3dc;background:#fff;border-radius:8px;padding:5px 8px;font-size:.85rem;cursor:pointer}
 .qe-add-line{display:block;width:100%;margin:8px 0 0;padding:10px;font-weight:700;background:#fafaf6}
@@ -174,3 +176,5 @@ body:has(#quote-form) .fo-word{white-space:nowrap}
   .qe-header-row,.qe-header-meta{grid-template-columns:1fr 1fr}
   .qe-sec > summary,.qe-sec > summary.qe-sec-head{grid-template-columns:28px 1fr}
 }
+
+.qe-expand textarea{width:100%;min-height:52px;resize:vertical}

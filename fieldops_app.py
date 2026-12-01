@@ -762,9 +762,13 @@ display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"logo switc
 .fo-logo img{height:24px;width:auto;display:block}
 .fo-word{display:none;font-family:var(--display);font-size:1.15rem;letter-spacing:.01em}
 .fo-brand{grid-area:logo;display:flex;align-items:center;gap:8px;min-width:0}
-.fo-org-switch{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
-.fo-org-btn{appearance:none;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:5px 10px;font-weight:700;font-size:.78rem;cursor:pointer;line-height:1.2}
-.fo-org-btn.on{background:var(--switch-on,var(--brand));color:var(--on-brand);border-color:var(--switch-on,var(--brand))}
+.fo-org-switch{display:inline-flex;align-items:center;gap:3px;flex-shrink:0;min-width:max-content;margin-left:6px;padding:3px 4px 3px 8px;background:var(--soft);border:1px solid var(--line);border-radius:999px;white-space:nowrap}
+.fo-org-label{font-size:.68rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:0 6px 0 2px;white-space:nowrap}
+.fo-org-btn{appearance:none;border:1px solid transparent;background:transparent;color:var(--ink);border-radius:999px;padding:5px 10px;font-weight:700;font-size:.78rem;cursor:pointer;line-height:1.2;white-space:nowrap}
+.fo-org-btn:not(.on):hover{background:#fff}
+.fo-org-btn.on{background:var(--switch-on,var(--brand));color:var(--on-brand,#fff);border-color:var(--switch-on,var(--brand))}
+.fo-brand{min-width:min-content}
+.fo-logo{flex-shrink:0}
 
 .fo-swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin:12px 0}
 .fo-swatch{display:flex;align-items:center;gap:10px;background:var(--card,#fff);border:1px solid var(--line);border-radius:12px;padding:10px}
@@ -1280,7 +1284,7 @@ def shell_html(path, office, q='', estimator=False):
     if not office and not estimator:
         brand=_shell_brand()
         top=('<header class="fo-top fo-sh"><div class="fo-brand"><a class="fo-logo" href="/" aria-label="Home"><img src="%s" alt="%s"><span class="fo-word">Field Ops</span></a>%s</div>'
-             %(brand['logo_url'], brand['alt'], brand['switcher'])
+             %(brand['logo_url'], h(brand['alt']), brand['switcher'])
              +search_btn+search_form+'<div class="fo-tools">'+user_menu+'</div></header>')
         return top, tabs
     area=plat_area(path)
@@ -1295,7 +1299,7 @@ def shell_html(path, office, q='', estimator=False):
          '<nav class="fo-links" aria-label="Main">%s</nav>'
          '%s%s'
          '<div class="fo-tools">%s<button class="fo-icon-btn fo-fab-btn" type="button" aria-label="Quick add" onclick="foSheet(true)">%s</button>%s</div></header>')%(
-             brand['logo_url'], brand['alt'], brand['switcher'], switch, links, search_btn, search_form, help_btn, ICONS['plus'], user_menu)
+             brand['logo_url'], h(brand['alt']), brand['switcher'], switch, links, search_btn, search_form, help_btn, ICONS['plus'], user_menu)
     seg=''
     if office and path in ('/jobs','/schedule','/calendar'):
         seg='<div class="fo-seg fo-sh fo-desk-only">'+''.join('<a href="%s" class="%s">%s</a>'%(u,'on' if path==u else '',l) for u,l in (('/jobs','List'),('/schedule','Schedule'),('/calendar','Calendar')))+'</div>'

@@ -3053,12 +3053,11 @@ def register(fo):
             )
             return (
                 '<tr class="qe-line" data-line data-kind="item">'
-                '<td class="qe-grip"><button type="button" class="qe-drag" draggable="true" title="Drag to reorder" aria-label="Drag">::</button>'
-                '<button type="button" class="qe-up" title="Move up">Up</button>'
-                '<button type="button" class="qe-down" title="Move down">Down</button></td>'
+                '<td class="qe-grip"><button type="button" class="qe-drag" draggable="true" title="Drag to reorder" aria-label="Drag to reorder">::</button>'
+                '<button type="button" class="qe-up" title="Move up" aria-label="Move up">▲</button>'
+                '<button type="button" class="qe-down" title="Move down" aria-label="Move down">▼</button></td>'
                 '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="%s"></td>'
-                '<td class="qe-desc"><input name="line_name" value="%s" placeholder="Description">'
-                '<textarea name="line_description" rows="1" placeholder="Notes">%s</textarea></td>'
+                '<td class="qe-desc"><input name="line_name" value="%s" placeholder="Description"></td>'
                 '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="%s"%s></td>'
                 '<td class="qe-ext">%s</td>'
                 '<td class="qe-row-actions">'
@@ -3073,6 +3072,7 @@ def register(fo):
                 '</td>'
                 '<td class="qe-expand" hidden>'
                 '%s'
+                '<label>Notes <textarea name="line_description" rows="2" placeholder="Notes">%s</textarea></label>'
                 '<label>Unit <input name="line_unit" value="%s" placeholder="ea"></label>'
                 '<label>Hours <input name="line_hours" type="number" step="any" min="0" value="%s"></label>'
                 '<label>Type <select name="line_item_type">%s%s%s%s</select></label>'
@@ -3083,14 +3083,15 @@ def register(fo):
                 '<label>Area <input name="line_area" value="%s" placeholder="Area or room" data-area-box></label>'
                 '<label class="qe-check"><input type="checkbox" data-monthly-box value="1"%s> Monthly</label>'
                 '</td></tr>' % (
-                    qty_s, h(ln.get('name') or ''), h(ln.get('description') or ''),
+                    qty_s, h(ln.get('name') or ''),
                     sell_s, ' placeholder="Rate / mo"' if typ == 'monthly' else '',
                     ext, h(str(ln.get('catalog_id') or '')), h(amt_s),
                     extra_inputs({k: ln.get(k) for k in (
                         'package_group', 'package_tier', 'package_recommended',
                         'hide_qty', 'hide_price', 'hide_lines', 'section_total_only',
                         'bundle_parent')}, skip=('line_area',)),
-                    cost_input, h(ln.get('unit') or ''), hours_s,
+                    cost_input, h(ln.get('description') or ''),
+                    h(ln.get('unit') or ''), hours_s,
                     typ_opt('material', 'Product'), typ_opt('labor', 'Labor'),
                     typ_opt('service', 'Service'), typ_opt('monthly', 'Monthly'),
                     ' checked' if taxable == '1' else '', taxable,

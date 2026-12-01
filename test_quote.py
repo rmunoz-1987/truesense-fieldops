@@ -1085,6 +1085,33 @@ class QuoteTests(unittest.TestCase):
         self.assertIn('I agree to the terms and conditions', client)
 
 
+    def test_line_notes_live_in_details(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Notes Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Notes stay in details', 'company_id': co['id'],
+            'lines': [
+                {'name': 'Dome', 'qty': 1, 'sell': 100, 'taxable': False,
+                 'item_type': 'material', 'description': 'Indoor camera notes'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        conn.commit(); conn.close()
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        desc_td = editor.split('class="qe-desc"', 1)[1].split('</td>', 1)[0]
+        self.assertIn('name="line_name"', desc_td)
+        self.assertIn('placeholder="Description"', desc_td)
+        self.assertNotIn('name="line_description"', desc_td)
+        expand = editor.split('class="qe-expand"', 1)[1].split('</td>', 1)[0]
+        self.assertIn('name="line_description"', expand)
+        self.assertIn('Indoor camera notes', expand)
+        grip = editor.split('class="qe-grip"', 1)[1].split('</td>', 1)[0]
+        self.assertIn('class="qe-up"', grip)
+        self.assertNotIn('>Up</button>', grip)
+        self.assertIn('aria-label="Move up"', grip)
+
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
