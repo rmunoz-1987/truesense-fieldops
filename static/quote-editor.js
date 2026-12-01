@@ -28,7 +28,12 @@
   }
   function halfUp(v) {
     var sign = v < 0 ? -1 : 1;
-    return sign * (Math.floor(Math.abs(v) * 100 + 0.5) / 100);
+    var parts = Math.abs(Number(v) || 0).toFixed(8).split('.');
+    var whole = parseInt(parts[0], 10);
+    var frac = (parts[1] || '0') + '00000000';
+    var cents = whole * 100 + parseInt(frac.slice(0, 2), 10);
+    if (parseInt(frac.slice(2), 10) >= 500000) cents += 1;
+    return sign * (cents / 100);
   }
   function qs(root, sel) {
     return (root || document).querySelector(sel);
@@ -140,10 +145,18 @@
       if (node) node.textContent = v;
     }
     set('.qe-count', String(count) + (count === 1 ? ' item' : ' items'));
-    set('.qe-mat', 'Mat ' + money(mat));
-    set('.qe-lab', 'Labor ' + money(lab));
-    set('.qe-svc', 'Svc ' + money(svc));
-    set('.qe-hrs', 'Hrs ' + (hours ? String(hours) : '0'));
+    set('.qe-mat', 'Product ' + money(mat));
+    set('.qe-lab', 'Labor ' + money(lab + svc));
+    var hrsNode = qs(sec, '.qe-hrs');
+    if (hrsNode) {
+      if (hours) {
+        hrsNode.style.display = '';
+        hrsNode.textContent = 'Hrs ' + String(hours);
+      } else {
+        hrsNode.style.display = 'none';
+        hrsNode.textContent = '';
+      }
+    }
     set('.qe-sec-tax', 'Tax ' + money(tax));
     set('.qe-sec-total', money(total));
     return { mat: mat, lab: lab, svc: svc, tax: tax, total: total, taxable: taxable, count: count };
@@ -253,7 +266,7 @@
       '<td class="qe-unit"><input name="line_unit" value="' + unit + '" placeholder="Unit"></td>' +
       '<td class="qe-num qe-hrs"><input name="line_hours" type="number" step="any" min="0" value="' + hours + '" title="Hours (office only)"></td>' +
       costCell +
-      '<td class="qe-num"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + (opts.sell_manual ? '1' : '0') + '"></td>' +
+      '<td class="qe-num"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + (opts.sell_manual ? '1' : '0') + '"' + (typ === 'monthly' ? ' placeholder="Rate / mo"' : '') + '></td>' +
       '<td class="qe-ext">' + money(halfUp(n(qty) * n(sell))) + '</td>' +
       '<td class="qe-type"><select name="line_item_type">' +
       opt('material', typ, 'Material') + opt('labor', typ, 'Labor') + opt('service', typ, 'Service') + opt('monthly', typ, 'Monthly') +
@@ -281,28 +294,29 @@
     tr.innerHTML = rowHtml(opts);
     return tr;
   }
-  function makeSection(name, rows, hiddenExtras) {
+  function makeSection(name, rows, hiddenExtras, optional) {
     var sec = document.createElement('details');
-    sec.className = 'qe-sec';
+    sec.className = 'qe-sec' + (optional ? ' qe-sec-optional' : '');
     sec.open = false;
     var sum = document.createElement('summary');
     sum.className = 'qe-sec-head';
+    var optBox = optional
+      ? '<label class="qe-sec-opt" onclick="event.stopPropagation()">' +
+        '<input type="checkbox" data-section-optional value="1" checked> Optional</label>'
+      : '';
     sum.innerHTML = '<div class="qe-sec-title">' +
-      '<span data-line data-kind="group">' + rowHtml({ kind: 'group', name: name }) +
+      '<span data-line data-kind="group">' + rowHtml({ kind: 'group', name: name, optional: !!optional }) +
       '<input name="line_name" value="' + (name || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '" placeholder="Section name">' +
       '<input name="line_scope" class="qe-scope" value="" placeholder="Short scope for the client"></span>' +
       '</div>' +
       '<div class="qe-sec-meta">' +
       '<span class="qe-count">0 items</span>' +
-      '<span class="qe-mat">Mat $0.00</span>' +
+      '<span class="qe-mat">Product $0.00</span>' +
       '<span class="qe-lab">Labor $0.00</span>' +
-      '<span class="qe-svc">Svc $0.00</span>' +
-      '<span class="qe-hrs">Hrs 0</span>' +
+      '<span class="qe-hrs" style="display:none"></span>' +
       '<span class="qe-sec-tax">Tax $0.00</span>' +
       '<b class="qe-sec-total">$0.00</b>' +
-      '<span class="qe-sec-actions">' +
-      '<label class="qe-sec-opt" onclick="event.stopPropagation()">' +
-      '<input type="checkbox" data-section-optional value="1"> Optional</label>' +
+      '<span class="qe-sec-actions">' + optBox +
       '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate section</button>' +
       '</span></div>';
     var body = document.createElement('div');
@@ -395,6 +409,16 @@
     box.insertBefore(sec, qs(box, '#qe-after'));
     sec.open = true;
     recalc();
+  };
+  window.foAddOptionalSection = function () {
+    var box = linesBox();
+    var sec = makeSection('Optional section', [], '', true);
+    box.insertBefore(sec, qs(box, '#qe-after'));
+    sec.open = true;
+    recalc();
+  };
+  window.foAddMonthly = function () {
+    addItem({ name: '', qty: 1, item_type: 'monthly', kind: 'item', taxable: false, monthly: true, unit: 'mo' });
   };
   window.foAddCat = function () {
     var s = document.getElementById('cat-pick');
@@ -608,6 +632,12 @@
       var on = defaultTaxable(t.value) === '1';
       if (box) box.checked = on;
       setVal(row, 'line_taxable', on ? '1' : '0');
+    }
+    if (t.name === 'line_item_type' && row && t.value === 'monthly') {
+      var unit = qs(row, '[name="line_unit"]');
+      if (unit && !unit.value) unit.value = 'mo';
+      var sell = qs(row, '[name="line_sell"]');
+      if (sell) sell.setAttribute('placeholder', 'Rate / mo');
     }
     if (t.name === 'line_cost' && row && showCost) {
       var sell = qs(row, '[name="line_sell"]');

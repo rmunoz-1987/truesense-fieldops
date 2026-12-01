@@ -230,7 +230,7 @@ def deposit_of(total, min_amount=None, conn=None):
         return 0.0
     if not deposit_applies(total, min_amount=min_amount, conn=conn):
         return 0.0
-    return round(total * 0.5, 2)
+    return money_tax(Decimal(str(total)) * Decimal('0.5'))
 
 
 def terms_of(row):
@@ -399,6 +399,33 @@ def is_monthly_line(ln):
     if 'billed separately' in text or 'per month' in text or '/mo' in text or 'monthly' in text:
         return True
     return False
+
+
+
+_MONTHLY_RATE_RE = re.compile(
+    r'\$\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)'
+    r'\s*(?:/\s*mo(?:nth)?|per\s*month)',
+    re.I,
+)
+
+
+def monthly_rate_of(ln):
+    """Display-only monthly rate. Prefers sell/amount; else parses '$X/mo' or '$X per month'."""
+    for key in ('sell', 'amount', 'line_total'):
+        try:
+            val = float(ln.get(key) or 0)
+        except (TypeError, ValueError):
+            val = 0.0
+        if val:
+            return money_tax(val)
+    text = '%s %s' % (ln.get('name') or '', ln.get('description') or '')
+    m = _MONTHLY_RATE_RE.search(text)
+    if not m:
+        return None
+    try:
+        return money_tax(m.group(1).replace(',', ''))
+    except (TypeError, ValueError):
+        return None
 
 
 def infer_item_type(ln):
@@ -1858,6 +1885,13 @@ def decorate_client_lines(row, selected=None):
             item['rate'] = item.get('sell') or 0
             item['amt_value'] = line_amount(item)
             item['amount_label'] = money(item['amt_value'])
+        if item.get('monthly'):
+            rate = monthly_rate_of(item)
+            if rate:
+                item['show_rate'] = True
+                item['rate'] = rate
+                item['amount_label'] = money(rate) + '/mo'
+                item['qty_rate_label'] = money(rate) + '/mo'
         lines.append(item)
     tax = _rowcol(row, 'qbo_tax_amount', None)
     disc = _rowcol(row, 'qbo_discount_amount', None)
@@ -2320,7 +2354,7 @@ def register(fo):
                 '<td class="qe-unit"><input name="line_unit" value="%s" placeholder="Unit"></td>'
                 '<td class="qe-num qe-hrs"><input name="line_hours" type="number" step="any" min="0" value="%s" title="Hours (office only)"></td>'
                 '%s'
-                '<td class="qe-num"><input name="line_sell" type="number" step="any" min="0" value="%s"></td>'
+                '<td class="qe-num"><input name="line_sell" type="number" step="any" min="0" value="%s"%s></td>'
                 '<td class="qe-ext">%s</td>'
                 '<td class="qe-type"><select name="line_item_type">%s%s%s%s</select></td>'
                 '<td class="qe-check"><input type="checkbox" data-taxable-box value="1"%s>'
@@ -2336,7 +2370,7 @@ def register(fo):
                 '<input type="hidden" name="line_scope" value="">'
                 '</td></tr>' % (
                     qty, h(ln.get('name') or ''), h(ln.get('description') or ''), h(ln.get('unit') or ''), hours_s,
-                    cost_cell, sell_s, ext,
+                    cost_cell, sell_s, ' placeholder="Rate / mo"' if typ == 'monthly' else '', ext,
                     opt('material', 'Material'), opt('labor', 'Labor'), opt('service', 'Service'), opt('monthly', 'Monthly'),
                     ' checked' if taxable == '1' else '', taxable,
                     ' checked' if optional == '1' else '', optional,
@@ -2388,15 +2422,13 @@ def register(fo):
                 '<input name="line_scope" class="qe-scope" value="%s" placeholder="Short scope for the client"></span></div>'
                 '<div class="qe-sec-meta">'
                 '<span class="qe-count">%s</span>'
-                '<span class="qe-mat">Mat %s</span>'
+                '<span class="qe-mat">Product %s</span>'
                 '<span class="qe-lab">Labor %s</span>'
-                '<span class="qe-svc">Svc %s</span>'
-                '<span class="qe-hrs">Hrs %s</span>'
+                '%s'
                 '<span class="qe-sec-tax">Tax %s</span>'
                 '<b class="qe-sec-total">%s</b>'
                 '<span class="qe-sec-actions">'
-                '<label class="qe-sec-opt" onclick="event.stopPropagation()">'
-                '<input type="checkbox" data-section-optional value="1"%s> Optional</label>'
+                '%s'
                 '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate section</button>'
                 '</span></div></summary>'
                 '<div class="qe-sec-body"><table class="qe-table">%s<tbody>%s</tbody></table>'
@@ -2405,9 +2437,13 @@ def register(fo):
                     ' open' if open_first else '',
                     sec_opt, h(name), scope,
                     '%d item%s' % (br['count'], '' if br['count'] == 1 else 's'),
-                    money(br['materials']), money(br['labor']), money(br['services']),
-                    hrs_lab, money(br['tax']), money(br['total']),
-                    ' checked' if sec_opt == '1' else '',
+                    money(br['materials']),
+                    money(money_tax(float(br['labor'] or 0) + float(br['services'] or 0))),
+                    ('<span class="qe-hrs">Hrs %s</span>' % hrs_lab) if hours_sum else '',
+                    money(br['tax']), money(br['total']),
+                    ('<label class="qe-sec-opt" onclick="event.stopPropagation()">'
+                     '<input type="checkbox" data-section-optional value="1" checked> Optional</label>')
+                    if sec_opt == '1' else '',
                     table_head(), body_rows, hidden, notes)
             )
 
@@ -2495,7 +2531,9 @@ def register(fo):
             '<div class="qe-toolbar">'
             '<div class="qe-search"><label>Find an item<input type="search" id="qe-search" placeholder="Search items"></label></div>'
             '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddSection()">Add section</button>'
+            '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddOptionalSection()">Add optional section</button>'
             '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddBlank()">Add blank line</button>'
+            '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddMonthly()">Add monthly item</button>'
             '</div>'
             '<div class="plat-row" style="align-items:flex-end"><div style="flex:2"><label>Add from catalog</label>'
             '<select id="cat-pick"><option value="">Pick an item</option>%s</select></div>'
@@ -2940,9 +2978,9 @@ details.terms[open] summary:after{content:"Hide"}
 {% macro item_rows(items, allow_tick, as_monthly) %}
 {% for ln in items %}
 <tr class="kind-{{ ln.kind or 'item' }}">
-<td class="item">{% if allow_tick and ln.optional and not accepted and (ln.kind or 'item') == 'item' %}<label class="addon-lab"><input type="checkbox" name="addon" value="{{ ln.idx }}" form="est-form" {% if ln.idx in selected %}checked{% endif %} onchange="foTot()"> <span class="ln-name">{{ ln.name }}</span> <em class="addon-tag">Option</em></label>{% else %}<span class="ln-name">{{ ln.name }}</span>{% if ln.optional %} <em class="addon-tag">Option</em>{% endif %}{% if as_monthly or ln.monthly %}<em class="addon-tag">Monthly</em>{% endif %}{% endif %}{% if ln.description and ln.description != ln.name %}<div class="desc">{{ ln.description }}</div>{% endif %}{% if (ln.kind or 'item') == 'item' %}<div class="ln-foot"><span class="ln-meta">{{ ln.qty_rate_label }}</span><span class="ln-amt">{{ ln.amount_label }}</span></div>{% endif %}</td>
+<td class="item">{% if allow_tick and ln.optional and not accepted and (ln.kind or 'item') == 'item' %}<label class="addon-lab"><input type="checkbox" name="addon" value="{{ ln.idx }}" form="est-form" {% if ln.idx in selected %}checked{% endif %} onchange="foTot()"> <span class="ln-name">{{ ln.name }}</span> <em class="addon-tag">Option</em></label>{% else %}<span class="ln-name">{{ ln.name }}</span>{% if ln.optional %} <em class="addon-tag">Option</em>{% endif %}{% if as_monthly or ln.monthly %}<em class="addon-tag">Monthly</em>{% endif %}{% endif %}{% if ln.description and ln.description != ln.name %}<div class="desc">{{ ln.description }}</div>{% endif %}{% if (ln.kind or 'item') == 'item' or ln.monthly %}<div class="ln-foot"><span class="ln-meta">{{ ln.qty_rate_label }}</span><span class="ln-amt">{{ ln.amount_label }}</span></div>{% endif %}</td>
 <td class="qty">{{ ln.qty_label }}</td>
-<td class="rate">{% if ln.show_rate %}{{ money(ln.rate) }}{% endif %}</td>
+<td class="rate">{% if ln.show_rate %}{{ ln.amount_label if (as_monthly or ln.monthly) and ln.amount_label else money(ln.rate) }}{% endif %}</td>
 <td class="amt" data-amt="{{ ln.amt_value }}" data-kind="{{ ln.kind }}" data-taxable="{{ 1 if ln.taxable else 0 }}" data-monthly="{{ 1 if as_monthly or ln.monthly else 0 }}">{{ ln.amount_label }}</td>
 </tr>
 {% endfor %}
@@ -3019,7 +3057,7 @@ details.terms[open] summary:after{content:"Hide"}
 <p class="muted">Billed separately. Not included in the job total or deposit.</p>
 <div class="card est-card">
 <table class="est-table">
-<thead><tr><th>Item</th><th class="qty">Qty</th><th class="rate">Rate</th><th class="amt">Amount</th></tr></thead>
+<thead><tr><th>Item</th><th class="qty">Qty</th><th class="rate">Rate / mo</th><th class="amt">Amount</th></tr></thead>
 <tbody>
 {{ item_rows(monthly_lines, false, true) }}
 {{ item_rows(after_notes, false, false) }}
@@ -3061,7 +3099,8 @@ c.addEventListener("pointerup",function(){on=false})})();
 function estClear(){var c=document.getElementById("est-pad");c.getContext("2d").clearRect(0,0,c.width,c.height);estDrawn=false}
 function estSubmit(){var terms=document.querySelector("input[name=agree_terms]");if(terms&&!terms.checked){alert("Please agree to the terms and conditions");return false}if(!estDrawn){alert("Please sign in the box");return false}document.getElementById("est-sig").value=document.getElementById("est-pad").toDataURL("image/png");return true}
 function foMoney(v){return "$"+(Number(v)||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}
-function foTot(){var t=0,taxable=0;document.querySelectorAll("[data-amt]").forEach(function(cell){if((cell.getAttribute("data-kind")||"item")!=="item")return;if(cell.getAttribute("data-monthly")==="1")return;var sec=cell.closest(".prop-sec, .prop-opt");var secBox=sec&&sec.querySelector("input[data-section-toggle]");if(secBox&&!secBox.checked)return;var box=cell.closest("tr");var itemBox=box&&box.querySelector("input[name=addon]:not([data-section-toggle])");if(itemBox&&!itemBox.checked)return;var amt=parseFloat(cell.getAttribute("data-amt")||0);t+=amt;if(cell.getAttribute("data-taxable")==="1")taxable+=amt});var box=document.querySelector(".totals");var mode=(box&&box.getAttribute("data-tax-mode"))||"manual";var rate=parseFloat((box&&box.getAttribute("data-tax-rate"))||0);var tax=parseFloat((box&&box.getAttribute("data-tax"))||0);var disc=parseFloat((box&&box.getAttribute("data-discount"))||0);var min=parseFloat((box&&box.getAttribute("data-deposit-min"))||0);if(mode==="auto"){tax=Math.round(taxable*rate*100)/100;var taxEl=document.getElementById("tax");if(taxEl)taxEl.textContent=foMoney(tax)}var sub=document.getElementById("sub");if(sub)sub.textContent=foMoney(t);t=t-disc+tax;var tot=document.getElementById("tot");if(tot)tot.textContent=foMoney(t);var sticky=document.getElementById("sticky-tot");if(sticky)sticky.textContent=foMoney(t);var row=document.querySelector(".deposit");var dep=document.getElementById("dep");var depWrap=document.getElementById("sticky-dep-wrap");var stickyDep=document.getElementById("sticky-dep");var show=t>=min&&t>0;var depAmt=show?(t*0.5):0;if(row&&dep){if(show){row.style.display="";dep.textContent=foMoney(depAmt)}else{row.style.display="none"}}if(depWrap&&stickyDep){if(show){depWrap.style.display="";stickyDep.textContent=foMoney(depAmt)}else{depWrap.style.display="none"}}}
+function foHalfUp(v){var sign=v<0?-1:1;var parts=Math.abs(Number(v)||0).toFixed(8).split(".");var whole=parseInt(parts[0],10);var frac=(parts[1]||"0")+"00000000";var cents=whole*100+parseInt(frac.slice(0,2),10);if(parseInt(frac.slice(2),10)>=500000)cents+=1;return sign*(cents/100)}
+function foTot(){var t=0,taxable=0;document.querySelectorAll("[data-amt]").forEach(function(cell){if((cell.getAttribute("data-kind")||"item")!=="item")return;if(cell.getAttribute("data-monthly")==="1")return;var sec=cell.closest(".prop-sec, .prop-opt");var secBox=sec&&sec.querySelector("input[data-section-toggle]");if(secBox&&!secBox.checked)return;var box=cell.closest("tr");var itemBox=box&&box.querySelector("input[name=addon]:not([data-section-toggle])");if(itemBox&&!itemBox.checked)return;var amt=parseFloat(cell.getAttribute("data-amt")||0);t+=amt;if(cell.getAttribute("data-taxable")==="1")taxable+=amt});var box=document.querySelector(".totals");var mode=(box&&box.getAttribute("data-tax-mode"))||"manual";var rate=parseFloat((box&&box.getAttribute("data-tax-rate"))||0);var tax=parseFloat((box&&box.getAttribute("data-tax"))||0);var disc=parseFloat((box&&box.getAttribute("data-discount"))||0);var min=parseFloat((box&&box.getAttribute("data-deposit-min"))||0);if(mode==="auto"){tax=Math.round(taxable*rate*100)/100;var taxEl=document.getElementById("tax");if(taxEl)taxEl.textContent=foMoney(tax)}var sub=document.getElementById("sub");if(sub)sub.textContent=foMoney(t);t=t-disc+tax;var tot=document.getElementById("tot");if(tot)tot.textContent=foMoney(t);var sticky=document.getElementById("sticky-tot");if(sticky)sticky.textContent=foMoney(t);var row=document.querySelector(".deposit");var dep=document.getElementById("dep");var depWrap=document.getElementById("sticky-dep-wrap");var stickyDep=document.getElementById("sticky-dep");var show=t>=min&&t>0;var depAmt=show?foHalfUp(t*0.5):0;if(row&&dep){if(show){row.style.display="";dep.textContent=foMoney(depAmt)}else{row.style.display="none"}}if(depWrap&&stickyDep){if(show){depWrap.style.display="";stickyDep.textContent=foMoney(depAmt)}else{depWrap.style.display="none"}}}
 </script>
 {% endif %}
 <div class="foot">{{ brand_name }} &middot; License {{ license }}</div>

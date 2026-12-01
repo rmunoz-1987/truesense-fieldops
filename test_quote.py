@@ -489,7 +489,12 @@ class QuoteTests(unittest.TestCase):
         editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
         self.assertIn('name="line_hours"', editor)
         self.assertIn('name="line_scope"', editor)
-        self.assertIn('data-section-optional', editor)
+        self.assertNotIn('data-section-optional', editor)
+        self.assertIn('Add optional section', editor)
+        self.assertIn('Add monthly item', editor)
+        self.assertIn('Product ', editor)
+        self.assertNotIn('Mat $', editor)
+        self.assertNotIn('Svc $', editor)
         self.assertIn('id="qe-total">' + quote.money(totals['total']), editor)
         self.assertIn('id="qe-monthly"', editor)
 
@@ -529,6 +534,55 @@ class QuoteTests(unittest.TestCase):
         self.assertIn(1, selected)
         conn.close()
 
+    def test_deposit_rounds_half_up_to_the_cent(self):
+        # 8,123.33 x 0.5 = 4,061.665, half-up is 4,061.67 (not banker's 4,061.66).
+        self.assertEqual(quote.deposit_of(8123.33, min_amount=1000), 4061.67)
+        self.assertEqual(quote.money(quote.deposit_of(8123.33, min_amount=1000)), '$4,061.67')
+        self.assertEqual(quote.deposit_of(999, min_amount=1000), 0)
+
+    def test_monthly_text_line_shows_rate_from_description(self):
+        import json
+        row = {
+            'lines_json': json.dumps([
+                {'name': 'Cable', 'qty': 1, 'cost': 0, 'sell': 100, 'kind': 'item', 'taxable': False},
+                {'name': 'Brivo access', 'kind': 'text', 'sell': 0, 'cost': 0,
+                 'description': 'Cloud license billed separately at $149.00/mo'},
+            ]),
+            'status': 'draft',
+        }
+        lines, totals, _ = quote.decorate_client_lines(row)
+        brivo = [ln for ln in lines if ln.get('name') == 'Brivo access'][0]
+        self.assertTrue(brivo['monthly'])
+        self.assertEqual(brivo['rate'], 149.0)
+        self.assertEqual(brivo['amount_label'], '$149.00/mo')
+        self.assertEqual(brivo['qty_rate_label'], '$149.00/mo')
+        self.assertTrue(brivo['show_rate'])
+        self.assertEqual(totals['subtotal'], 100)
+        self.assertEqual(quote.monthly_rate_of({'description': 'Billed $1,234.50 per month'}), 1234.50)
+        # Existing sell is preferred; description is display-only fallback.
+        self.assertEqual(quote.monthly_rate_of({'sell': 80, 'description': '$149.00/mo'}), 80)
+
+    def test_section_optional_toggle_only_on_optional_sections(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Opt Sec Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Optional section check', 'company_id': co['id'],
+            'lines': [
+                {'name': 'Base work', 'kind': 'group'},
+                {'name': 'Cameras', 'qty': 1, 'cost': 0, 'sell': 2000, 'taxable': False, 'kind': 'item'},
+                {'name': 'Extra location', 'kind': 'group', 'optional': True, 'scope': 'Second gate'},
+                {'name': 'Gate kit', 'qty': 1, 'cost': 0, 'sell': 800, 'taxable': False, 'kind': 'item'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        conn.commit(); conn.close()
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        self.assertEqual(editor.count('data-section-optional'), 1)
+        self.assertIn('Product ', editor)
+        self.assertIn('Labor ', editor)
+        self.assertNotIn('Mat $', editor)
+        self.assertNotIn('Hrs 0', editor)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
