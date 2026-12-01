@@ -56,7 +56,7 @@ DATACOM = {
     'slug': 'datacom',
     'short_name': 'Datacom',
     'name': 'Datacom & Security Solutions',
-    'legal_name': 'DC & S Solutions Inc. dba Datacom Security Solutions',
+    'legal_name': 'DC & S Solutions Inc. dba Datacom & Security Solutions',
     'license': 'B19441',
     'phone': '832-851-3004',
     'email': 'info@datacomsecurity.com',
@@ -422,6 +422,175 @@ def migrate_datacom_display_name(conn):
                 conn.execute('UPDATE agreements SET body=? WHERE id=?', (updated, row['id']))
 
 
+
+# Exact short brand mentions still used in some Datacom terms copy
+# ("Datacom Security ("Contractor")" and footer "Datacom Security").
+# Roland approved the dba wording. migrate_datacom_dba_legal_name is idempotent
+# and updates orgs.legal_name, Datacom default terms, and Q-107/Q-108 drafts only.
+APPLY_DATACOM_DBA_RENAME = True
+_DATACOM_LEGAL_LINE = 'DC & S Solutions Inc. dba Datacom Security Solutions'
+_DATACOM_LEGAL_LINE_NEW = 'DC & S Solutions Inc. dba Datacom & Security Solutions'
+
+
+def rewrite_datacom_terms_brand_mentions(text):
+    """Replace short 'Datacom Security' brand mentions. Leave the legal dba line alone."""
+    src = text or ''
+    if not src:
+        return src
+    legal = '\x00DC_LEGAL_LINE\x00'
+    dba = '\x00DC_DBA_PHRASE\x00'
+    already = '\x00DC_NEW_NAME\x00'
+    already_caps = '\x00DC_NEW_NAME_CAPS\x00'
+    out = src.replace(_DATACOM_LEGAL_LINE_NEW, legal + '_NEW')
+    out = out.replace(_DATACOM_LEGAL_LINE, legal)
+    out = out.replace('dba Datacom & Security Solutions', dba + '_NEW')
+    out = out.replace('dba Datacom Security Solutions', dba)
+    out = out.replace('Datacom & Security Solutions', already)
+    out = out.replace('DATACOM & SECURITY SOLUTIONS', already_caps)
+    out = out.replace('Datacom Security ("Contractor")', 'Datacom & Security Solutions ("Contractor")')
+    out = out.replace('Datacom Security (\u201cContractor\u201d)', 'Datacom & Security Solutions (\u201cContractor\u201d)')
+    out = out.replace('Datacom Security Solutions', 'Datacom & Security Solutions')
+    out = out.replace('DATACOM SECURITY SOLUTIONS', 'DATACOM & SECURITY SOLUTIONS')
+    out = out.replace('Datacom Security', 'Datacom & Security Solutions')
+    out = out.replace('DATACOM SECURITY', 'DATACOM & SECURITY SOLUTIONS')
+    out = out.replace(already_caps, 'DATACOM & SECURITY SOLUTIONS')
+    out = out.replace(already, 'Datacom & Security Solutions')
+    out = out.replace(dba + '_NEW', 'dba Datacom & Security Solutions')
+    out = out.replace(dba, 'dba Datacom Security Solutions')
+    out = out.replace(legal + '_NEW', _DATACOM_LEGAL_LINE_NEW)
+    out = out.replace(legal, _DATACOM_LEGAL_LINE)
+    return out
+
+
+def rewrite_datacom_dba_legal_line(text):
+    """Replace the old Datacom legal dba line with the approved wording. Idempotent."""
+    if not APPLY_DATACOM_DBA_RENAME:
+        return text or ''
+    src = text or ''
+    if not src:
+        return src
+    return src.replace(_DATACOM_LEGAL_LINE, _DATACOM_LEGAL_LINE_NEW)
+
+
+def _quote_public_numbers(row):
+    """The number clients see: qbo_doc_number if set, else the row id / Q-{id}."""
+    nums = set()
+    doc = ''
+    try:
+        doc = (row['qbo_doc_number'] or '').strip() if 'qbo_doc_number' in row.keys() else ''
+    except Exception:
+        doc = ''
+    if doc:
+        nums.add(doc)
+        upper = doc.upper()
+        nums.add(upper)
+        if upper.startswith('Q-'):
+            nums.add(upper[2:])
+        else:
+            nums.add('Q-' + upper)
+        return nums
+    try:
+        oid = str(row['id'])
+    except Exception:
+        return nums
+    nums.add(oid)
+    nums.add('Q-' + oid)
+    return nums
+
+
+def _is_datacom_unsent_q107_or_q108(row):
+    try:
+        if int(row['org_id'] or 0) != ORG_DATACOM:
+            return False
+    except Exception:
+        return False
+    status = ''
+    try:
+        status = (row['status'] or 'draft').lower()
+    except Exception:
+        status = 'draft'
+    if status in ('sent', 'accepted'):
+        return False
+    return bool(_quote_public_numbers(row) & {'107', '108', 'Q-107', 'Q-108'})
+
+
+def migrate_datacom_terms_brand_mentions(conn):
+    """Idempotent exact-string brand updates in Datacom default terms and Q-107/Q-108 drafts only.
+
+    Does not touch prices, lines, or any other quote's terms_text.
+    """
+    tables = set(_tables(conn))
+    if 'org_settings' in tables and 'value' in _cols(conn, 'org_settings'):
+        row = conn.execute(
+            "SELECT value FROM org_settings WHERE org_id=? AND key=?",
+            (ORG_DATACOM, 'quote_terms')).fetchone()
+        if row:
+            raw = row['value'] or ''
+            updated = rewrite_datacom_terms_brand_mentions(raw)
+            if updated != raw:
+                conn.execute(
+                    "UPDATE org_settings SET value=? WHERE org_id=? AND key=?",
+                    (updated, ORG_DATACOM, 'quote_terms'))
+    if 'quotes' not in tables:
+        return
+    cols = _cols(conn, 'quotes')
+    if 'terms_text' not in cols or 'org_id' not in cols:
+        return
+    select = "SELECT id, org_id, status, terms_text"
+    if 'qbo_doc_number' in cols:
+        select += ", qbo_doc_number"
+    select += " FROM quotes WHERE org_id=? AND IFNULL(terms_text,'')!=''"
+    for row in conn.execute(select, (ORG_DATACOM,)):
+        if not _is_datacom_unsent_q107_or_q108(row):
+            continue
+        raw = row['terms_text'] or ''
+        updated = rewrite_datacom_terms_brand_mentions(raw)
+        if updated != raw:
+            conn.execute('UPDATE quotes SET terms_text=? WHERE id=?', (updated, row['id']))
+
+
+def migrate_datacom_dba_legal_name(conn):
+    """Idempotent legal dba rename for orgs.legal_name, Datacom default terms, and Q-107/Q-108 drafts.
+
+    No-op unless APPLY_DATACOM_DBA_RENAME is True. Does not touch license, prices, or lines.
+    """
+    if not APPLY_DATACOM_DBA_RENAME:
+        return
+    tables = set(_tables(conn))
+    if 'orgs' in tables and 'legal_name' in _cols(conn, 'orgs'):
+        conn.execute(
+            'UPDATE orgs SET legal_name=? WHERE legal_name=?',
+            (_DATACOM_LEGAL_LINE_NEW, _DATACOM_LEGAL_LINE))
+    if 'org_settings' in tables and 'value' in _cols(conn, 'org_settings'):
+        row = conn.execute(
+            "SELECT value FROM org_settings WHERE org_id=? AND key=?",
+            (ORG_DATACOM, 'quote_terms')).fetchone()
+        if row:
+            raw = row['value'] or ''
+            updated = rewrite_datacom_dba_legal_line(raw)
+            if updated != raw:
+                conn.execute(
+                    "UPDATE org_settings SET value=? WHERE org_id=? AND key=?",
+                    (updated, ORG_DATACOM, 'quote_terms'))
+    if 'quotes' not in tables:
+        return
+    cols = _cols(conn, 'quotes')
+    if 'terms_text' not in cols or 'org_id' not in cols:
+        return
+    select = "SELECT id, org_id, status, terms_text"
+    if 'qbo_doc_number' in cols:
+        select += ", qbo_doc_number"
+    select += " FROM quotes WHERE org_id=? AND IFNULL(terms_text,'')!=''"
+    for row in conn.execute(select, (ORG_DATACOM,)):
+        if not _is_datacom_unsent_q107_or_q108(row):
+            continue
+        raw = row['terms_text'] or ''
+        updated = rewrite_datacom_dba_legal_line(raw)
+        if updated != raw:
+            conn.execute('UPDATE quotes SET terms_text=? WHERE id=?', (updated, row['id']))
+
+
+
 def _qbo_monthly_pk_is_org_month(conn):
     row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='qbo_monthly'").fetchone()
@@ -677,6 +846,8 @@ def migrate(conn, backup_dir=None, db_path=None):
     _fix_unique_keys(conn)
     _seed_env_user_orgs(conn)
     _seed_datacom_terms_and_agreement(conn)
+    migrate_datacom_terms_brand_mentions(conn)
+    migrate_datacom_dba_legal_name(conn)
     try:
         import fieldops_users as _users
         _users.seed_assignable(conn)

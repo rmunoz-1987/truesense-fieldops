@@ -1139,8 +1139,8 @@ class QuoteTests(unittest.TestCase):
         # Options/Monthly use id= and are not this class-only pattern if they have id first...
         # section_block is <details class="qe-sec%s"%s> so class then maybe open.
         named = re.findall(
-            r'<details class="qe-sec(?!-)([^>]*)>.*?<input name="line_name" value="([^"]*)"',
-            editor, re.S)
+            r'<details class="qe-sec(?: qe-sec-optional)?"([^>]*)>\s*<summary class="qe-sec-head">[\s\S]*?<input name="line_name" value="([^"]*)" placeholder="Section name"',
+            editor)
         names = [n[1] for n in named]
         self.assertIn('Network Cabling', names)
         self.assertIn('Video', names)
@@ -1150,6 +1150,43 @@ class QuoteTests(unittest.TestCase):
         # Options / Monthly may start open when they have rows, and must still have a fold control.
         self.assertIn('id="qe-after"', editor)
         self.assertRegex(editor, r'<details class="qe-sec" id="qe-after"[^>]*>[\s\S]*?class="qe-sec-fold"')
+
+
+    def test_monthly_text_rows_show_in_editor_monthly_table(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Monthly Text Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Brivo text monthly', 'company_id': co['id'],
+            'lines': [
+                {'name': 'Cameras', 'kind': 'group'},
+                {'name': 'Dome', 'qty': 2, 'sell': 300, 'taxable': False, 'item_type': 'material'},
+                {'name': 'Brivo Mobile Pass', 'kind': 'text', 'sell': 0, 'cost': 0,
+                 'description': 'Cloud service billed separately at $45.75 per month'},
+                {'name': 'Brivo ACS', 'kind': 'text', 'sell': 0, 'cost': 0,
+                 'description': 'Access cloud, $23.25/mo'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        conn.commit()
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        mon = editor.split('id="qe-monthly"', 1)[1].split('id="', 1)[0] if 'id="qe-monthly"' in editor else ''
+        self.assertIn('Brivo Mobile Pass', mon)
+        self.assertIn('$45.75/mo', mon)
+        self.assertIn('Brivo ACS', mon)
+        self.assertIn('$23.25/mo', mon)
+        self.assertIn('name="line_kind" value="text"', mon)
+        self.assertIn('name="line_sell" value="0"', mon)
+        # Display only: saved lines stay kind=text with sell 0.
+        conn2 = fo.get_db()
+        raw = conn2.execute('SELECT lines_json FROM quotes WHERE id=?', (row['id'],)).fetchone()['lines_json']
+        conn2.close(); conn.close()
+        import json
+        lines = json.loads(raw)
+        texts = [ln for ln in lines if (ln.get('kind') or '') == 'text']
+        self.assertEqual(len(texts), 2)
+        self.assertEqual(float(texts[0].get('sell') or 0), 0)
+        self.assertEqual(float(texts[1].get('sell') or 0), 0)
 
 
 

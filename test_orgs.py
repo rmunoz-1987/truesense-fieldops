@@ -117,7 +117,7 @@ class OrgTests(unittest.TestCase):
         self.assertIn('aria-pressed="true"', ts)
         self.assertIn('aria-pressed="false"', dc)
         self.assertEqual(orgs.DATACOM['name'], 'Datacom & Security Solutions')
-        self.assertEqual(orgs.DATACOM['legal_name'], 'DC & S Solutions Inc. dba Datacom Security Solutions')
+        self.assertEqual(orgs.DATACOM['legal_name'], 'DC & S Solutions Inc. dba Datacom & Security Solutions')
         self.assertEqual(orgs.DATACOM['license'], 'B19441')
         self.c.get('/logout')
 
@@ -1110,7 +1110,7 @@ class OrgTests(unittest.TestCase):
             conn.commit()
             name = conn.execute('SELECT name, legal_name, license FROM orgs WHERE id=2').fetchone()
             self.assertEqual(name['name'], 'Datacom & Security Solutions')
-            self.assertEqual(name['legal_name'], 'DC & S Solutions Inc. dba Datacom Security Solutions')
+            self.assertEqual(name['legal_name'], 'DC & S Solutions Inc. dba Datacom & Security Solutions')
             self.assertEqual(name['license'], 'B19441')
             probe = conn.execute(
                 "SELECT value FROM org_settings WHERE org_id=2 AND key='name_migration_probe'"
@@ -1124,11 +1124,94 @@ class OrgTests(unittest.TestCase):
             orgs.migrate_datacom_display_name(conn)
             again = conn.execute('SELECT name, legal_name FROM orgs WHERE id=2').fetchone()
             self.assertEqual(again['name'], 'Datacom & Security Solutions')
-            self.assertEqual(again['legal_name'], 'DC & S Solutions Inc. dba Datacom Security Solutions')
+            self.assertEqual(again['legal_name'], 'DC & S Solutions Inc. dba Datacom & Security Solutions')
         finally:
             conn.execute("DELETE FROM org_settings WHERE org_id=? AND key=?", (2, 'name_migration_probe'))
             conn.commit()
             conn.close()
+
+
+    def test_datacom_terms_brand_mentions_migration(self):
+        sample = (
+            'Datacom Security ("Contractor") will perform the work.\n'
+            'DC & S Solutions Inc. dba Datacom Security Solutions\n'
+            'Questions: call Datacom Security.\n'
+            'DATACOM SECURITY\n'
+            'Retainage may not exceed 5% and is due on substantial completion of Contractor\u2019s scope.\n'
+            '12-month initial term from activation\n'
+            '7:00 AM to 5:00 PM\n'
+        )
+        out = orgs.rewrite_datacom_terms_brand_mentions(sample)
+        self.assertIn('Datacom & Security Solutions ("Contractor")', out)
+        self.assertIn('DC & S Solutions Inc. dba Datacom Security Solutions', out)
+        self.assertIn('call Datacom & Security Solutions.', out)
+        self.assertIn('DATACOM & SECURITY SOLUTIONS', out)
+        self.assertNotIn('Datacom Security ("Contractor")', out)
+        # Brand-mention rewrite still leaves the legal line alone.
+        self.assertIn('dba Datacom Security Solutions', out)
+        self.assertEqual(orgs.rewrite_datacom_terms_brand_mentions(out), out)
+        # Approved dba wording is applied by the dedicated rewriter.
+        self.assertTrue(orgs.APPLY_DATACOM_DBA_RENAME)
+        legalized = orgs.rewrite_datacom_dba_legal_line(out)
+        self.assertIn('DC & S Solutions Inc. dba Datacom & Security Solutions', legalized)
+        self.assertNotIn('dba Datacom Security Solutions', legalized.replace('dba Datacom & Security Solutions', ''))
+        self.assertEqual(orgs.rewrite_datacom_dba_legal_line(legalized), legalized)
+        self.assertEqual(orgs.DATACOM['license'], 'B19441')
+
+        conn = fo.get_db()
+        # Default terms
+        conn.execute(
+            "INSERT OR REPLACE INTO org_settings (org_id,key,value) VALUES (?,?,?)",
+            (2, 'quote_terms', sample))
+        # Target drafts Q-107 / Q-108
+        now = orgs._now() if hasattr(orgs, '_now') else __import__('datetime').datetime.now().isoformat()
+        def add_quote(doc, status, org_id, terms, lines='[]'):
+            cur = conn.execute(
+                "INSERT INTO quotes (title,status,lines_json,terms_text,created_at,updated_at,org_id,qbo_doc_number) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                ('T '+doc, status, lines, terms, now, now, org_id, doc))
+            return cur.lastrowid
+        lines107 = '[{"name":"Cameras","kind":"item","qty":1,"sell":100}]'
+        id107 = add_quote('107', 'draft', 2, sample, lines107)
+        id108 = add_quote('108', 'draft', 2, sample, '[]')
+        id_sent = add_quote('107', 'sent', 2, sample)  # sent, must not change
+        id_other = add_quote('106', 'draft', 2, sample)  # other number
+        id_ts = add_quote('107', 'draft', 1, sample)  # True Sense
+        conn.commit()
+        orgs.migrate_datacom_terms_brand_mentions(conn)
+        orgs.migrate_datacom_dba_legal_name(conn)
+        conn.commit()
+        def terms_of(qid):
+            return conn.execute('SELECT terms_text FROM quotes WHERE id=?', (qid,)).fetchone()['terms_text']
+        self.assertIn('Datacom & Security Solutions ("Contractor")', terms_of(id107))
+        self.assertIn('DC & S Solutions Inc. dba Datacom & Security Solutions', terms_of(id107))
+        self.assertIn('Datacom & Security Solutions ("Contractor")', terms_of(id108))
+        self.assertIn('DC & S Solutions Inc. dba Datacom & Security Solutions', terms_of(id108))
+        # Sent, other-number, and True Sense quotes are not rewritten.
+        self.assertIn('Datacom Security ("Contractor")', terms_of(id_sent))
+        self.assertIn('DC & S Solutions Inc. dba Datacom Security Solutions', terms_of(id_sent))
+        self.assertIn('Datacom Security ("Contractor")', terms_of(id_other))
+        self.assertIn('DC & S Solutions Inc. dba Datacom Security Solutions', terms_of(id_other))
+        self.assertIn('Datacom Security ("Contractor")', terms_of(id_ts))
+        default = conn.execute(
+            "SELECT value FROM org_settings WHERE org_id=2 AND key='quote_terms'").fetchone()['value']
+        self.assertIn('Datacom & Security Solutions ("Contractor")', default)
+        self.assertIn('DC & S Solutions Inc. dba Datacom & Security Solutions', default)
+        self.assertIn('may not exceed 5%', default)
+        self.assertIn('12-month initial term from activation', default)
+        self.assertIn('7:00 AM to 5:00 PM', default)
+        legal = conn.execute('SELECT legal_name, license FROM orgs WHERE id=2').fetchone()
+        self.assertEqual(legal['legal_name'], 'DC & S Solutions Inc. dba Datacom & Security Solutions')
+        self.assertEqual(legal['license'], 'B19441')
+        # lines untouched
+        raw = conn.execute('SELECT lines_json FROM quotes WHERE id=?', (id107,)).fetchone()['lines_json']
+        self.assertEqual(raw, lines107)
+        # second run is a no-op
+        orgs.migrate_datacom_terms_brand_mentions(conn)
+        orgs.migrate_datacom_dba_legal_name(conn)
+        self.assertEqual(terms_of(id107).count('Datacom & Security Solutions ("Contractor")'), 1)
+        self.assertEqual(terms_of(id107).count('DC & S Solutions Inc. dba Datacom & Security Solutions'), 1)
+        conn.close()
 
 
 

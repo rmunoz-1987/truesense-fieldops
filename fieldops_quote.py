@@ -643,6 +643,41 @@ def is_monthly_line(ln):
 
 
 
+QE_GRIP_SVG = (
+    '<svg class="qe-grip-icon" viewBox="0 0 10 16" width="10" height="16" aria-hidden="true" focusable="false">'
+    '<circle cx="3" cy="3" r="1.25"/><circle cx="7" cy="3" r="1.25"/>'
+    '<circle cx="3" cy="8" r="1.25"/><circle cx="7" cy="8" r="1.25"/>'
+    '<circle cx="3" cy="13" r="1.25"/><circle cx="7" cy="13" r="1.25"/>'
+    '</svg>'
+)
+
+
+def qe_drag_btn(section=False):
+    label = 'Drag section' if section else 'Drag to reorder'
+    cls = 'qe-drag qe-sec-drag' if section else 'qe-drag'
+    return (
+        '<button type="button" class="%s" draggable="true" title="%s" aria-label="%s">%s</button>'
+        % (cls, label, label, QE_GRIP_SVG)
+    )
+
+
+def qe_move_btns(section=False):
+    if section:
+        return (
+            '<button type="button" class="qe-up" title="Move section up" aria-label="Move section up">\u25b2</button>'
+            '<button type="button" class="qe-down" title="Move section down" aria-label="Move section down">\u25bc</button>'
+        )
+    return (
+        '<button type="button" class="qe-up" title="Move up" aria-label="Move up">\u25b2</button>'
+        '<button type="button" class="qe-down" title="Move down" aria-label="Move down">\u25bc</button>'
+    )
+
+
+def is_monthly_text_line(ln):
+    """kind=text rows inferred as monthly (Brivo-style). Display only; do not convert."""
+    return (ln.get('kind') or '') == 'text' and is_monthly_line(ln)
+
+
 _MONTHLY_RATE_RE = re.compile(
     r'\$\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)'
     r'\s*(?:/\s*mo(?:nth)?|per\s*month)',
@@ -3027,6 +3062,57 @@ def register(fo):
                     h(kind), h(amt_s), extra_inputs(ln))
             )
 
+
+        def monthly_display_row(ln):
+            """Show an inferred kind=text monthly row in the Monthly table. Display only."""
+            qty = ln.get('qty')
+            qty_s = '' if qty in (None, '') else ('%g' % qty)
+            sell_val = ln.get('sell')
+            sell_s = ('' if sell_val in (None, '') else ('%.6g' % float(sell_val)))
+            cost_val = ln.get('cost')
+            cost_s = ('' if cost_val in (None, '') else ('%g' % cost_val))
+            amt_s = '' if ln.get('amount') in (None, '') else ('%g' % ln.get('amount'))
+            rate = monthly_rate_of(ln)
+            rate_lab = (money(rate) + '/mo') if rate not in (None, '') else ''
+            return (
+                '<tr class="qe-line qe-monthly-display" data-line data-kind="text">'
+                '<td class="qe-grip">' + qe_drag_btn() + qe_move_btns() + '</td>'
+                '<td class="qe-qty"><span class="qe-readonly">%s</span>'
+                '<input type="hidden" name="line_qty" value="%s"></td>'
+                '<td class="qe-desc"><span class="qe-readonly-name">%s</span>'
+                '%s'
+                '<input type="hidden" name="line_name" value="%s">'
+                '<input type="hidden" name="line_description" value="%s"></td>'
+                '<td class="qe-price"><span class="qe-rate-display">%s</span>'
+                '<input type="hidden" name="line_sell" value="%s"></td>'
+                '<td class="qe-ext">%s</td>'
+                '<td class="qe-row-actions">'
+                '<input type="hidden" name="line_catalog_id" value="%s">'
+                '<input type="hidden" name="line_kind" value="text">'
+                '<input type="hidden" name="line_amount" value="%s">'
+                '<input type="hidden" name="line_unit" value="%s">'
+                '<input type="hidden" name="line_cost" value="%s">'
+                '<input type="hidden" name="line_taxable" value="%s">'
+                '<input type="hidden" name="line_optional" value="%s">'
+                '<input type="hidden" name="line_item_type" value="%s">'
+                '<input type="hidden" name="line_hours" value="">'
+                '<input type="hidden" name="line_scope" value="">'
+                '%s'
+                '</td></tr>' % (
+                    h(qty_s), h(qty_s if qty_s != '' else '0'),
+                    h(ln.get('name') or ''),
+                    ('<div class="desc">%s</div>' % h(ln.get('description') or '')) if (ln.get('description') or '') else '',
+                    h(ln.get('name') or ''), h(ln.get('description') or ''),
+                    h(rate_lab), h(sell_s),
+                    h(rate_lab),
+                    h(str(ln.get('catalog_id') or '')), h(amt_s),
+                    h(ln.get('unit') or ''), h(cost_s),
+                    '1' if ln.get('taxable') else '0',
+                    '1' if ln.get('optional') else '0',
+                    h(ln.get('item_type') or ''),
+                    extra_inputs(ln))
+            )
+
         def item_row(ln):
             typ = infer_item_type(ln) or 'material'
             if typ == 'monthly' or is_monthly_line(ln):
@@ -3053,9 +3139,7 @@ def register(fo):
             )
             return (
                 '<tr class="qe-line" data-line data-kind="item">'
-                '<td class="qe-grip"><button type="button" class="qe-drag" draggable="true" title="Drag to reorder" aria-label="Drag to reorder">::</button>'
-                '<button type="button" class="qe-up" title="Move up" aria-label="Move up">▲</button>'
-                '<button type="button" class="qe-down" title="Move down" aria-label="Move down">▼</button></td>'
+                                '<td class="qe-grip">' + qe_drag_btn() + qe_move_btns() + '</td>'
                 '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="%s"></td>'
                 '<td class="qe-desc"><input name="line_name" value="%s" placeholder="Description"></td>'
                 '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="%s"%s></td>'
@@ -3132,7 +3216,7 @@ def register(fo):
                 '<details class="qe-sec%s"%s>'
                 '<summary class="qe-sec-head">'
                 '<button type="button" class="qe-sec-fold" aria-expanded="true" title="Expand or collapse section" aria-label="Expand or collapse section"></button>'
-                '<button type="button" class="qe-drag qe-sec-drag" draggable="true" title="Drag to reorder" aria-label="Drag section">::</button>'
+                + qe_drag_btn(True) +
                 '<div class="qe-sec-title">'
                 '<span data-line data-kind="group">'
                 '<input type="hidden" name="line_description" value="">'
@@ -3167,8 +3251,7 @@ def register(fo):
                 '<span class="qe-sec-tax">Tax %s</span>'
                 '<b class="qe-sec-total">%s</b>'
                 '<span class="qe-sec-actions">'
-                '<button type="button" class="qe-up" title="Move section up">Up</button>'
-                '<button type="button" class="qe-down" title="Move section down">Down</button>'
+                + qe_move_btns(True) +
                 '%s'
                 '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate</button>'
                 '</span></div></summary>'
@@ -3185,7 +3268,8 @@ def register(fo):
                 '</div></details>'
                 '<table class="qe-table">%s<tbody>%s</tbody></table>'
                 '<button type="button" class="qe-add-line">+ Add line</button>'
-                '<div class="qe-hidden-lines">%s%s</div></div></details>' % (
+                '<div class="qe-hidden-lines">%s%s</div></div></details>'
+            ) % (
                     ' qe-sec-optional' if sec_opt == '1' else '',
                     ' open' if open_first else '',
                     sec_opt, h(name), scope,
@@ -3211,19 +3295,24 @@ def register(fo):
                     ' checked' if header.get('hide_price') else '',
                     ' checked' if (header.get('section_total_only') or header.get('hide_lines')) else '',
                     table_head(), body_rows, hidden, notes)
-            )
 
         def after_block(eid, title, rows, note):
-            body = ''.join(
-                item_row(e['line']) if (e['line'].get('kind') or 'item') in ('item', '', 'monthly') else hidden_row(e['line'])
-                for e in rows)
+            def after_row(e):
+                ln = e['line']
+                kind = ln.get('kind') or 'item'
+                if is_monthly_text_line(ln):
+                    return monthly_display_row(ln)
+                if kind in ('item', '', 'monthly'):
+                    return item_row(ln)
+                return hidden_row(ln)
+            body = ''.join(after_row(e) for e in rows)
             return (
-                '<details class="qe-sec" id="%s"%s>'
+                '<details class="qe-sec" id="%s">'
                 '<summary class="qe-sec-head"><button type="button" class="qe-sec-fold" title="Expand or collapse section" aria-label="Expand or collapse section"></button><span class="qe-sec-slot" aria-hidden="true"></span><div class="qe-sec-title"><b>%s</b></div>'
                 '<div class="qe-sec-meta"><span class="muted">%s</span></div></summary>'
                 '<div class="qe-sec-body"><table class="qe-table">%s<tbody>%s</tbody></table>'
                 '<button type="button" class="qe-add-line">+ Add line</button></div></details>' % (
-                    eid, ' open' if rows else '', title, note, table_head(), body)
+                    eid, title, note, table_head(), body)
             )
 
         sections, after = section_groups(lines)
@@ -3335,7 +3424,6 @@ def register(fo):
             '<button type="button" onclick="foAddOptionalSection()">Add optional section</button>'
             '<button type="button" onclick="foAddMonthly()">Add monthly item</button>'
             '<button type="button" onclick="foShowImport()">Paste or import lines</button>'
-            '<button type="button" onclick="foStarPicked()">Star selected item</button>'
             '%s'
             '<div class="qe-import" id="qe-import" hidden>'
             '<p class="muted">Columns: qty, desc, unit, sell, taxable, section. Cost is optional and stays in the office.</p>'

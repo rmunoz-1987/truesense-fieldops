@@ -15,6 +15,26 @@
   var validDays = Number(cfg.validDays) || 15;
   var showCost = !!cfg.showCost;
 
+
+  var QE_GRIP_SVG = '<svg class="qe-grip-icon" viewBox="0 0 10 16" width="10" height="16" aria-hidden="true" focusable="false">' +
+    '<circle cx="3" cy="3" r="1.25"/><circle cx="7" cy="3" r="1.25"/>' +
+    '<circle cx="3" cy="8" r="1.25"/><circle cx="7" cy="8" r="1.25"/>' +
+    '<circle cx="3" cy="13" r="1.25"/><circle cx="7" cy="13" r="1.25"/>' +
+    '</svg>';
+  function qeDragBtn(section) {
+    var label = section ? 'Drag section' : 'Drag to reorder';
+    var cls = section ? 'qe-drag qe-sec-drag' : 'qe-drag';
+    return '<button type="button" class="' + cls + '" draggable="true" title="' + label + '" aria-label="' + label + '">' + QE_GRIP_SVG + '</button>';
+  }
+  function qeMoveBtns(section) {
+    if (section) {
+      return '<button type="button" class="qe-up" title="Move section up" aria-label="Move section up">\u25B2</button>' +
+        '<button type="button" class="qe-down" title="Move section down" aria-label="Move section down">\u25BC</button>';
+    }
+    return '<button type="button" class="qe-up" title="Move up" aria-label="Move up">\u25B2</button>' +
+      '<button type="button" class="qe-down" title="Move down" aria-label="Move down">\u25BC</button>';
+  }
+
   function n(v) {
     var x = parseFloat(v);
     return isFinite(x) ? x : 0;
@@ -353,9 +373,7 @@
     var costInput = showCost
       ? '<label>Cost <input name="line_cost" type="number" step="0.01" min="0" value="' + cost + '" data-autofill="' + (opts.autofill ? '1' : '0') + '"></label>'
       : '<input type="hidden" name="line_cost" value="' + cost + '">';
-    return '<td class="qe-grip"><button type="button" class="qe-drag" draggable="true" title="Drag to reorder" aria-label="Drag to reorder">::</button>' +
-      '<button type="button" class="qe-up" title="Move up" aria-label="Move up">\u25B2</button>' +
-      '<button type="button" class="qe-down" title="Move down" aria-label="Move down">\u25BC</button></td>' +
+    return '<td class="qe-grip">' + qeDragBtn() + qeMoveBtns() + '</td>' +
       '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="' + qty + '"></td>' +
       '<td class="qe-desc"><input name="line_name" value="' + name + '" placeholder="Description"></td>' +
       '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + (opts.sell_manual ? '1' : '0') + '"' + (typ === 'monthly' ? ' placeholder="Rate / mo"' : '') + '></td>' +
@@ -431,7 +449,7 @@
       hide_lines: opts.hide_lines, section_total_only: opts.section_total_only
     };
     sum.innerHTML = '<button type="button" class="qe-sec-fold" aria-expanded="true" title="Expand or collapse section" aria-label="Expand or collapse section"></button>' +
-      '<button type="button" class="qe-drag qe-sec-drag" draggable="true" title="Drag to reorder" aria-label="Drag section">::</button>' +
+      qeDragBtn(true) +
       '<div class="qe-sec-title">' +
       '<span data-line data-kind="group">' + rowHtml(groupOpts) +
       '<input name="line_name" value="' + esc(name) + '" placeholder="Section name">' +
@@ -452,8 +470,7 @@
       '<span class="qe-sec-tax">Tax $0.00</span>' +
       '<b class="qe-sec-total">$0.00</b>' +
       '<span class="qe-sec-actions">' +
-      '<button type="button" class="qe-up" title="Move section up">Up</button>' +
-      '<button type="button" class="qe-down" title="Move section down">Down</button>' +
+      qeMoveBtns(true) +
       optBox +
       '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate</button>' +
       '</span></div>';
