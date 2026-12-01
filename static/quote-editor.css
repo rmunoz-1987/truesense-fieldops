@@ -59,3 +59,12 @@
 .fav-chip-wrap{display:inline-flex;align-items:center;gap:0;border:1px solid #ecece6;border-radius:10px;overflow:hidden;background:#fff}
 .fav-chip-wrap .fav-chip{border:0;border-radius:0;margin:0}
 .fav-chip-wrap .fav-btn{width:40px;height:40px;border:0;background:var(--soft);color:var(--accent);cursor:pointer}
+
+.qe-scope{flex:1 1 100%;font-weight:400;font-size:.9rem;border:1px solid #e3e3dc;border-radius:8px;padding:6px 8px;margin-top:4px;background:#fff}
+.qe-sec-opt{display:inline-flex;align-items:center;gap:6px;font-size:.85rem;cursor:pointer;user-select:none;font-weight:600}
+.qe-sec-opt input{width:16px;height:16px;margin:0}
+.qe-sec-optional{border-color:#c8c4a0}
+.qe-table .qe-hrs{width:72px}
+@media(max-width:800px){
+  .qe-table .qe-hrs{grid-column:auto;width:auto}
+}

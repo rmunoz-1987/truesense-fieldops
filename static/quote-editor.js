@@ -65,10 +65,21 @@
   function isOptional(row) {
     return val(row, 'line_optional') === '1';
   }
+  function isOptionalSection(sec) {
+    if (!sec) return false;
+    var group = sec.querySelector('[data-kind="group"]');
+    return group && val(group, 'line_optional') === '1';
+  }
   function isAfter(row) {
     var k = kindOf(row);
     if (k === 'group' || k === 'tax' || k === 'subtotal' || k === 'discount') return false;
-    return isOptional(row) || isMonthly(row);
+    if (isMonthly(row)) return true;
+    if (isOptional(row)) {
+      var sec = row.closest && row.closest('.qe-sec');
+      if (sec && isOptionalSection(sec) && sec.id !== 'qe-after' && sec.id !== 'qe-monthly') return false;
+      return true;
+    }
+    return false;
   }
   function itemType(row) {
     var typ = val(row, 'line_item_type');
@@ -102,6 +113,7 @@
   function updateSection(sec) {
     var mat = 0, lab = 0, svc = 0, taxable = 0, count = 0, tax = 0;
     var manual = hasManualTax();
+    var hours = 0;
     sectionRows(sec).forEach(function (row) {
       var k = kindOf(row);
       if (k === 'group' || k === 'subtotal') return;
@@ -112,6 +124,7 @@
       if (isAfter(row)) return;
       if (k !== 'item' && k !== '') return;
       count += 1;
+      hours += n(val(row, 'line_hours'));
       var amt = extOf(row);
       var typ = itemType(row);
       if (typ === 'labor') lab += amt;
@@ -130,6 +143,7 @@
     set('.qe-mat', 'Mat ' + money(mat));
     set('.qe-lab', 'Labor ' + money(lab));
     set('.qe-svc', 'Svc ' + money(svc));
+    set('.qe-hrs', 'Hrs ' + (hours ? String(hours) : '0'));
     set('.qe-sec-tax', 'Tax ' + money(tax));
     set('.qe-sec-total', money(total));
     return { mat: mat, lab: lab, svc: svc, tax: tax, total: total, taxable: taxable, count: count };
@@ -140,7 +154,9 @@
     var subtotal = 0, tax = 0, cost = 0, sell = 0;
     var manual = hasManualTax();
     qsa(box, '.qe-sec').forEach(function (sec) {
+      if (sec.id === 'qe-after' || sec.id === 'qe-monthly') return;
       var s = updateSection(sec);
+      if (isOptionalSection(sec)) return;
       subtotal += s.mat + s.lab + s.svc;
       tax += s.tax;
     });
@@ -195,6 +211,7 @@
     var unit = (opts.unit || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
     var cid = opts.catalog_id || '';
     var amt = opts.amount == null || opts.amount === '' ? '' : String(opts.amount);
+    var hours = opts.hours == null || opts.hours === '' ? '' : String(opts.hours);
     if (kind === 'group') {
       return '<input type="hidden" name="line_description" value="">' +
         '<input type="hidden" name="line_qty" value="0">' +
@@ -205,8 +222,9 @@
         '<input type="hidden" name="line_kind" value="group">' +
         '<input type="hidden" name="line_amount" value="">' +
         '<input type="hidden" name="line_taxable" value="0">' +
-        '<input type="hidden" name="line_optional" value="0">' +
-        '<input type="hidden" name="line_item_type" value="">';
+        '<input type="hidden" name="line_optional" value="' + optional + '">' +
+        '<input type="hidden" name="line_item_type" value="">' +
+        '<input type="hidden" name="line_hours" value="">';
     }
     if (kind === 'tax' || kind === 'subtotal' || kind === 'text' || kind === 'discount') {
       return '<div class="qe-hidden" data-line data-kind="' + kind + '">' +
@@ -222,6 +240,8 @@
         '<input type="hidden" name="line_taxable" value="0">' +
         '<input type="hidden" name="line_optional" value="0">' +
         '<input type="hidden" name="line_item_type" value="">' +
+        '<input type="hidden" name="line_hours" value="">' +
+        '<input type="hidden" name="line_scope" value="">' +
         '</div>';
     }
     var costCell = showCost
@@ -231,6 +251,7 @@
       '<td class="qe-desc"><input name="line_name" value="' + name + '" placeholder="Item">' +
       '<textarea name="line_description" rows="1" placeholder="Description">' + desc + '</textarea></td>' +
       '<td class="qe-unit"><input name="line_unit" value="' + unit + '" placeholder="Unit"></td>' +
+      '<td class="qe-num qe-hrs"><input name="line_hours" type="number" step="any" min="0" value="' + hours + '" title="Hours (office only)"></td>' +
       costCell +
       '<td class="qe-num"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + (opts.sell_manual ? '1' : '0') + '"></td>' +
       '<td class="qe-ext">' + money(halfUp(n(qty) * n(sell))) + '</td>' +
@@ -247,6 +268,7 @@
       '<input type="hidden" name="line_catalog_id" value="' + cid + '">' +
       '<input type="hidden" name="line_kind" value="' + (kind === 'monthly' ? 'item' : kind) + '">' +
       '<input type="hidden" name="line_amount" value="' + amt + '">' +
+      '<input type="hidden" name="line_scope" value="">' +
       '</td>';
   }
   function opt(value, current, label) {
@@ -267,16 +289,20 @@
     sum.className = 'qe-sec-head';
     sum.innerHTML = '<div class="qe-sec-title">' +
       '<span data-line data-kind="group">' + rowHtml({ kind: 'group', name: name }) +
-      '<input name="line_name" value="' + (name || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '" placeholder="Section name"></span>' +
+      '<input name="line_name" value="' + (name || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '" placeholder="Section name">' +
+      '<input name="line_scope" class="qe-scope" value="" placeholder="Short scope for the client"></span>' +
       '</div>' +
       '<div class="qe-sec-meta">' +
       '<span class="qe-count">0 items</span>' +
       '<span class="qe-mat">Mat $0.00</span>' +
       '<span class="qe-lab">Labor $0.00</span>' +
       '<span class="qe-svc">Svc $0.00</span>' +
+      '<span class="qe-hrs">Hrs 0</span>' +
       '<span class="qe-sec-tax">Tax $0.00</span>' +
       '<b class="qe-sec-total">$0.00</b>' +
       '<span class="qe-sec-actions">' +
+      '<label class="qe-sec-opt" onclick="event.stopPropagation()">' +
+      '<input type="checkbox" data-section-optional value="1"> Optional</label>' +
       '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate section</button>' +
       '</span></div>';
     var body = document.createElement('div');
@@ -299,7 +325,7 @@
   }
   function tableHead() {
     return '<thead><tr>' +
-      '<th>Qty</th><th>Item</th><th>Unit</th>' +
+      '<th>Qty</th><th>Item</th><th>Unit</th><th>Hrs</th>' +
       (showCost ? '<th>Cost</th>' : '') +
       '<th>Sell</th><th>Ext</th><th>Type</th><th>Tax</th><th>Opt</th><th></th>' +
       '</tr></thead><tbody></tbody>';
@@ -312,18 +338,37 @@
     after.className = 'qe-sec';
     after.id = 'qe-after';
     after.open = true;
-    after.innerHTML = '<summary class="qe-sec-head"><div class="qe-sec-title"><b>Options and monthly items</b></div>' +
-      '<div class="qe-sec-meta"><span class="muted">Not included in the total</span></div></summary>' +
+    after.innerHTML = '<summary class="qe-sec-head"><div class="qe-sec-title"><b>Options</b></div>' +
+      '<div class="qe-sec-meta"><span class="muted">Not included in the total unless the client ticks them</span></div></summary>' +
       '<div class="qe-sec-body"><table class="qe-table">' + tableHead() + '</table></div>';
-    box.appendChild(after);
+    var monthly = qs(box, '#qe-monthly');
+    if (monthly) box.insertBefore(after, monthly);
+    else box.appendChild(after);
     return after;
   }
+  function monthlySection() {
+    var box = linesBox();
+    var monthly = qs(box, '#qe-monthly');
+    if (monthly) return monthly;
+    monthly = document.createElement('details');
+    monthly.className = 'qe-sec';
+    monthly.id = 'qe-monthly';
+    monthly.open = true;
+    monthly.innerHTML = '<summary class="qe-sec-head"><div class="qe-sec-title"><b>Monthly</b></div>' +
+      '<div class="qe-sec-meta"><span class="muted">Billed separately. Not included in the job total or deposit</span></div></summary>' +
+      '<div class="qe-sec-body"><table class="qe-table">' + tableHead() + '</table></div>';
+    box.appendChild(monthly);
+    return monthly;
+  }
   function targetBody(optional, monthly) {
-    if (optional || monthly) {
+    if (monthly) {
+      return qs(monthlySection(), 'tbody');
+    }
+    if (optional) {
       return qs(afterSection(), 'tbody');
     }
     var box = linesBox();
-    var secs = qsa(box, '.qe-sec:not(#qe-after)');
+    var secs = qsa(box, '.qe-sec:not(#qe-after):not(#qe-monthly)');
     var sec = secs[secs.length - 1];
     if (!sec) {
       sec = makeSection('Section');
@@ -543,6 +588,17 @@
     if (t.getAttribute('data-taxable-box') != null && row) {
       setVal(row, 'line_taxable', t.checked ? '1' : '0');
       row.setAttribute('data-tax-locked', '1');
+    }
+    if (t.getAttribute('data-section-optional') != null) {
+      var sec = t.closest('.qe-sec');
+      var group = sec && sec.querySelector('[data-kind="group"]');
+      if (group) setVal(group, 'line_optional', t.checked ? '1' : '0');
+      if (sec) {
+        if (t.checked) sec.classList.add('qe-sec-optional');
+        else sec.classList.remove('qe-sec-optional');
+      }
+      recalc();
+      return;
     }
     if (t.getAttribute('data-optional-box') != null && row) {
       setVal(row, 'line_optional', t.checked ? '1' : '0');

@@ -401,7 +401,133 @@ class QuoteTests(unittest.TestCase):
         self.assertIn(number, search)
         self.assertIn('/quotes/%d' % row['id'], search)
 
+    def test_optional_toggle_and_monthly_excluded_from_totals(self):
+        lines = [
+            {'name': 'Network', 'kind': 'group'},
+            {'name': 'Cable', 'qty': 1, 'cost': 200, 'sell': 1000, 'taxable': False, 'kind': 'item',
+             'item_type': 'material'},
+            {'name': 'Labor hours', 'qty': 2, 'cost': 0, 'sell': 150, 'taxable': False, 'kind': 'item',
+             'item_type': 'labor', 'hours': 2},
+            {'name': 'Extra gate', 'qty': 1, 'cost': 80, 'sell': 500, 'optional': True, 'taxable': False,
+             'kind': 'item', 'item_type': 'material'},
+            {'name': 'Brivo access', 'qty': 1, 'cost': 0, 'sell': 80, 'kind': 'item', 'item_type': 'monthly',
+             'description': 'Billed separately per month', 'unit': 'mo'},
+        ]
+        base = quote.quote_totals(lines, set())
+        self.assertEqual(base['subtotal'], 1300)  # 1000 + 300 labor, no option, no monthly
+        self.assertEqual(base['total'], 1300)
+        with_opt = quote.quote_totals(lines, {3})
+        self.assertEqual(with_opt['subtotal'], 1800)
+        self.assertEqual(with_opt['total'], 1800)
+        still = quote.quote_totals(lines, {3, 4})
+        self.assertEqual(still['subtotal'], 1800)
+        self.assertEqual(quote.deposit_of(base['total'], min_amount=1000), 650)
+        self.assertEqual(quote.deposit_of(with_opt['total'], min_amount=1000), 900)
 
+    def test_optional_section_toggles_total(self):
+        lines = [
+            {'name': 'Base', 'kind': 'group'},
+            {'name': 'Cameras', 'qty': 1, 'cost': 0, 'sell': 2000, 'taxable': False, 'kind': 'item'},
+            {'name': 'Extra location', 'kind': 'group', 'optional': True, 'scope': 'Second gate and reader'},
+            {'name': 'Gate kit', 'qty': 1, 'cost': 0, 'sell': 800, 'taxable': False, 'kind': 'item'},
+        ]
+        self.assertEqual(quote.quote_totals(lines)['subtotal'], 2000)
+        self.assertEqual(quote.quote_totals(lines, set())['subtotal'], 2000)
+        self.assertEqual(quote.quote_totals(lines, {2})['subtotal'], 2800)
+        secs, after = quote.section_groups(lines)
+        self.assertEqual(len(secs), 2)
+        self.assertTrue(secs[1]['optional'])
+        self.assertEqual(len(secs[1]['items']), 1)
+        self.assertFalse(any((e['line'].get('name') == 'Gate kit') for e in after))
+
+    def test_client_proposal_hides_cost_and_shows_product_labor(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Proposal Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Pool bath proposal', 'company_id': co['id'],
+            'lines': [
+                {'name': 'Access control', 'kind': 'group', 'scope': 'Front door hardware and wiring'},
+                {'name': 'Reader', 'qty': 1, 'cost': 90, 'sell': 200, 'taxable': False, 'kind': 'item',
+                 'item_type': 'material'},
+                {'name': 'Install labor', 'qty': 2, 'cost': 40, 'sell': 150, 'taxable': False, 'kind': 'item',
+                 'item_type': 'labor', 'hours': 2},
+                {'name': 'Extra gate', 'qty': 1, 'cost': 50, 'sell': 400, 'optional': True, 'taxable': False,
+                 'kind': 'item', 'item_type': 'material'},
+                {'name': 'Brivo monthly', 'qty': 1, 'cost': 10, 'sell': 80, 'kind': 'item', 'item_type': 'monthly',
+                 'description': 'Billed separately per month', 'unit': 'mo'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        row = quote.ensure_token(conn, row['id'])
+        token = row['token']
+        conn.commit(); conn.close()
+        totals = quote.quote_totals(quote.lines_of(row), set())
+        self.assertEqual(totals['subtotal'], 500)  # 200 + 300, option and monthly out
+        html = self.c.get('/q/' + token).get_data(as_text=True)
+        self.assertIn('Pool bath proposal', html)
+        self.assertIn('Product', html)
+        self.assertIn('Labor', html)
+        self.assertIn('Front door hardware and wiring', html)
+        self.assertIn('Extra gate', html)
+        self.assertIn('Monthly', html)
+        self.assertIn('Brivo monthly', html)
+        self.assertIn('id="sticky-tot"', html)
+        self.assertIn('id="sticky-tot">' + quote.money(totals['total']), html)
+        self.assertNotIn('Cost', html)
+        self.assertNotIn('markup', html)
+        self.assertNotIn('Markup', html)
+        self.assertNotIn('$90.00', html)
+        self.assertNotIn('$40.00', html)
+        self.assertNotIn('$50.00', html)
+        self.assertNotIn('$10.00', html)
+        self.assertNotIn('line_cost', html)
+        self.assertNotIn('name="line_hours"', html)
+        self.assertIn('Accept and Sign', html)
+        self.assertIn('name="addon"', html)
+        self.login()
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        self.assertIn('name="line_hours"', editor)
+        self.assertIn('name="line_scope"', editor)
+        self.assertIn('data-section-optional', editor)
+        self.assertIn('id="qe-total">' + quote.money(totals['total']), editor)
+        self.assertIn('id="qe-monthly"', editor)
+
+    def test_accept_saves_selected_options(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Select Co')
+        conn.execute(
+            'INSERT INTO opportunities (company_id,title,stage,amount,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
+            (co['id'], 'Gate job', 'proposal', 0, 'Roland', '2026-01-01', '2026-01-01'))
+        oid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        row, err = quote.save_quote(conn, {
+            'title': 'Gate job', 'company_id': co['id'], 'opportunity_id': oid,
+            'lines': [
+                {'name': 'Maglock', 'qty': 1, 'cost': 100, 'sell': 2000, 'taxable': False},
+                {'name': 'Video doorbell', 'qty': 1, 'cost': 80, 'sell': 120, 'optional': True, 'taxable': False},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        quote.set_default_terms(conn, quote.DEFAULT_TERMS)
+        row = quote.ensure_token(conn, row['id'])
+        token = row['token']
+        qid = row['id']
+        conn.commit(); conn.close()
+        r = self.c.post('/q/%s/accept' % token, data={
+            'name': 'Pat Client', 'signature': SIG, 'agree': '1', 'agree_terms': '1', 'addon': '1',
+        }, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        conn = fo.get_db()
+        qrow = conn.execute('SELECT * FROM quotes WHERE id=?', (qid,)).fetchone()
+        self.assertEqual(qrow['status'], 'accepted')
+        self.assertEqual(qrow['total'], 2120)
+        raw = qrow['accepted_selected_json']
+        self.assertTrue(raw)
+        import json
+        selected = json.loads(raw)
+        self.assertIn(1, selected)
+        conn.close()
 
 
 if __name__ == '__main__':
