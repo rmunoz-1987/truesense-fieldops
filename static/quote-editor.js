@@ -24,7 +24,7 @@
   function qeDragBtn(section) {
     var label = section ? 'Drag section' : 'Drag to reorder';
     var cls = section ? 'qe-drag qe-sec-drag' : 'qe-drag';
-    return '<button type="button" class="' + cls + '" draggable="true" title="' + label + '" aria-label="' + label + '">' + QE_GRIP_SVG + '</button>';
+    return '<span class="' + cls + '" draggable="true" title="' + label + '" role="button" tabindex="0" aria-label="' + label + '">' + QE_GRIP_SVG + '</span>';
   }
   function qeMoveBtns(section) {
     if (section) {
@@ -375,7 +375,7 @@
       : '<input type="hidden" name="line_cost" value="' + cost + '">';
     return '<td class="qe-grip">' + qeDragBtn() + qeMoveBtns() + '</td>' +
       '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="' + qty + '"></td>' +
-      '<td class="qe-desc"><input name="line_name" value="' + name + '" placeholder="Description"></td>' +
+      '<td class="qe-desc"><textarea name="line_name" rows="1" class="qe-desc-input" placeholder="Description">' + name + '</textarea></td>' +
       '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + (opts.sell_manual ? '1' : '0') + '"' + (typ === 'monthly' ? ' placeholder="Rate / mo"' : '') + '></td>' +
       '<td class="qe-ext">' + money(halfUp(n(qty) * n(sell))) + '</td>' +
       '<td class="qe-row-actions">' +
@@ -453,7 +453,7 @@
       '<div class="qe-sec-title">' +
       '<span data-line data-kind="group">' + rowHtml(groupOpts) +
       '<input name="line_name" value="' + esc(name) + '" placeholder="Section name">' +
-      '<input name="line_scope" class="qe-scope" value="" placeholder="Short scope for the client">' +
+      '<textarea name="line_scope" class="qe-scope" rows="1" placeholder="Short scope for the client"></textarea>' +
       '<input type="hidden" name="line_package_group" value="' + esc(opts.package_group) + '" data-pkg-group>' +
       '<input type="hidden" name="line_package_tier" value="' + esc(opts.package_tier) + '" data-pkg-tier>' +
       '<input type="hidden" name="line_package_recommended" value="' + (opts.package_recommended ? '1' : '0') + '" data-pkg-rec>' +
@@ -473,6 +473,7 @@
       qeMoveBtns(true) +
       optBox +
       '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate</button>' +
+      '<button type="button" class="plat-btn plat-btn-ghost qe-del-sec">Remove section</button>' +
       '</span></div>';
     var body = document.createElement('div');
     body.className = 'qe-sec-body';
@@ -500,7 +501,12 @@
   }
   function tableHead() {
     return '<thead><tr>' +
-      '<th class="qe-grip"></th><th>Qty</th><th>Description</th><th>Unit price</th><th>Total</th><th></th>' +
+      '<th class="qe-grip"></th>' +
+      '<th class="qe-qty" data-col="qty">Qty<span class="qe-col-resizer" data-col="qty"></span></th>' +
+      '<th class="qe-desc" data-col="desc">Description<span class="qe-col-resizer" data-col="desc"></span></th>' +
+      '<th class="qe-price" data-col="price">Unit price<span class="qe-col-resizer" data-col="price"></span></th>' +
+      '<th class="qe-ext" data-col="ext">Total<span class="qe-col-resizer" data-col="ext"></span></th>' +
+      '<th class="qe-row-actions"></th>' +
       '</tr></thead><tbody></tbody>';
   }
   function afterSection() {
@@ -770,6 +776,7 @@
     copy.open = true;
     copy.removeAttribute('id');
     sec.parentNode.insertBefore(copy, sec.nextSibling);
+    growFields(copy);
     recalc();
   }
   function moveEl(el, dir) {
@@ -788,7 +795,7 @@
     var sec = sum.closest('details.qe-sec');
     if (!sec) return false;
     var fold = e.target.closest('.qe-sec-fold');
-    var onControl = e.target.closest('input, select, textarea, a, label, button');
+    var onControl = e.target.closest('input, select, textarea, a, label, button, .qe-drag, .qe-up, .qe-down, .qe-del-sec, .qe-col-resizer, .qe-density-btn');
     if (fold) {
       e.preventDefault();
       sec.open = !sec.open;
@@ -841,6 +848,7 @@
       body.appendChild(row);
       if (sec) sec.open = true;
       recalc();
+      growFields(row);
       var name = qs(row, '[name="line_name"]');
       if (name) name.focus();
       return;
@@ -868,11 +876,24 @@
     } else if (btn.classList.contains('qe-dup-sec')) {
       var sec = btn.closest('.qe-sec');
       if (sec && sec.id !== 'qe-after' && sec.id !== 'qe-monthly') cloneSection(sec);
+    } else if (btn.classList.contains('qe-del-sec')) {
+      var sec = btn.closest('.qe-sec');
+      if (!sec || sec.id === 'qe-after' || sec.id === 'qe-monthly') return;
+      var count = qsa(sec, 'tr[data-line]').length;
+      var titleEl = qs(sec, '.qe-sec-title [name="line_name"]');
+      var title = (titleEl && titleEl.value) ? titleEl.value.trim() : 'this section';
+      var msg = count
+        ? 'Remove ' + title + ' and its ' + count + ' line' + (count === 1 ? '' : 's') + '? This only takes it off the screen until you save.'
+        : 'Remove ' + title + '?';
+      if (!confirm(msg)) return;
+      sec.remove();
+      recalc();
     }
   }
   function onFormInput(e) {
     var t = e.target;
     if (!t) return;
+    if (t.classList && (t.classList.contains('qe-desc-input') || t.classList.contains('qe-scope'))) growField(t);
     if (t.id === 'quote_date') syncValidUntil();
     if (t.id === 'valid_until') {
       var manual = document.getElementById('valid_until_manual');
@@ -1050,7 +1071,120 @@
 
   qsa(document, 'details.qe-sec').forEach(syncSectionFold);
   bindDnD();
+  bindGridPrefs();
+  bindColResize();
+  growFields(document);
   recalc();
+
+
+  function growField(el) {
+    if (!el || el.tagName !== 'TEXTAREA') return;
+    el.style.height = 'auto';
+    var next = Math.max(el.scrollHeight, el.offsetHeight || 0);
+    if (!next) next = el.scrollHeight;
+    el.style.height = next + 'px';
+  }
+  function growFields(root) {
+    qsa(root || document, 'textarea.qe-desc-input, textarea.qe-scope').forEach(growField);
+  }
+  function gridPrefKey() {
+    return 'fieldops-qe-grid:' + String(cfg.userId || 'local');
+  }
+  function loadGridPrefs() {
+    try {
+      var raw = localStorage.getItem(gridPrefKey());
+      var data = raw ? JSON.parse(raw) : {};
+      if (!data || typeof data !== 'object') data = {};
+      if (data.density !== 'comfortable') data.density = 'compact';
+      if (!data.cols || typeof data.cols !== 'object') data.cols = {};
+      return data;
+    } catch (err) {
+      return { density: 'compact', cols: {} };
+    }
+  }
+  function saveGridPrefs(prefs) {
+    try { localStorage.setItem(gridPrefKey(), JSON.stringify(prefs)); } catch (err) {}
+  }
+  function applyGridPrefs(prefs) {
+    var f = form();
+    if (!f) return;
+    f.classList.toggle('is-comfortable', prefs.density === 'comfortable');
+    qsa(f, '.qe-density-btn').forEach(function (btn) {
+      btn.setAttribute('aria-pressed', btn.getAttribute('data-density') === prefs.density ? 'true' : 'false');
+    });
+    var cols = prefs.cols || {};
+    ['qty', 'price', 'ext', 'desc'].forEach(function (name) {
+      var val = cols[name];
+      if (val && isFinite(val) && val > 0) {
+        f.style.setProperty('--qe-col-' + name, Math.round(val) + 'px');
+      } else if (name === 'desc') {
+        f.style.removeProperty('--qe-col-desc');
+      }
+    });
+    if (cols.desc && isFinite(cols.desc) && cols.desc > 0) {
+      var descPx = Math.round(cols.desc) + 'px';
+      f.style.setProperty('--qe-col-desc-track', 'minmax(8rem,' + descPx + ')');
+    } else {
+      f.style.setProperty('--qe-col-desc-track', 'minmax(0,1fr)');
+    }
+    growFields(f);
+  }
+  function bindGridPrefs() {
+    var f = form();
+    if (!f) return;
+    var prefs = loadGridPrefs();
+    if (!f.style.getPropertyValue('--qe-col-desc-track')) {
+      f.style.setProperty('--qe-col-desc-track', 'minmax(0,1fr)');
+    }
+    applyGridPrefs(prefs);
+    f.addEventListener('click', function (e) {
+      var btn = e.target.closest && e.target.closest('.qe-density-btn');
+      if (!btn) return;
+      e.preventDefault();
+      prefs.density = btn.getAttribute('data-density') === 'comfortable' ? 'comfortable' : 'compact';
+      applyGridPrefs(prefs);
+      saveGridPrefs(prefs);
+    });
+  }
+  function bindColResize() {
+    var f = form();
+    if (!f || f.getAttribute('data-col-resize') === '1') return;
+    f.setAttribute('data-col-resize', '1');
+    var drag = null;
+    function colEl(name) {
+      return f.querySelector('.qe-table thead th[data-col="' + name + '"]') ||
+        f.querySelector('.qe-table thead th.qe-' + name);
+    }
+    f.addEventListener('mousedown', function (e) {
+      var handle = e.target.closest && e.target.closest('.qe-col-resizer');
+      if (!handle) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var name = handle.getAttribute('data-col');
+      var th = handle.closest('th');
+      if (!name || !th) return;
+      drag = { name: name, startX: e.clientX, startW: th.getBoundingClientRect().width, handle: handle };
+      handle.classList.add('is-drag');
+    });
+    window.addEventListener('mousemove', function (e) {
+      if (!drag) return;
+      var w = Math.max(drag.name === 'qty' ? 40 : (drag.name === 'desc' ? 120 : 52), drag.startW + (e.clientX - drag.startX));
+      if (drag.name === 'qty') w = Math.min(w, 140);
+      if (drag.name === 'price' || drag.name === 'ext') w = Math.min(w, 200);
+      f.style.setProperty('--qe-col-' + drag.name, Math.round(w) + 'px');
+      if (drag.name === 'desc') f.style.setProperty('--qe-col-desc-track', 'minmax(8rem,' + Math.round(w) + 'px)');
+    });
+    window.addEventListener('mouseup', function () {
+      if (!drag) return;
+      drag.handle.classList.remove('is-drag');
+      var prefs = loadGridPrefs();
+      prefs.cols = prefs.cols || {};
+      var th = colEl(drag.name);
+      if (th) prefs.cols[drag.name] = Math.round(th.getBoundingClientRect().width);
+      saveGridPrefs(prefs);
+      drag = null;
+    });
+  }
 
   function bindDnD() {
     var box = linesBox();

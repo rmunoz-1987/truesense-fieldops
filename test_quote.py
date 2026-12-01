@@ -1099,7 +1099,7 @@ class QuoteTests(unittest.TestCase):
         self.assertIsNone(err)
         conn.commit(); conn.close()
         editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
-        desc_td = editor.split('class="qe-desc"', 1)[1].split('</td>', 1)[0]
+        desc_td = editor.split('<td class="qe-desc">', 1)[1].split('</td>', 1)[0]
         self.assertIn('name="line_name"', desc_td)
         self.assertIn('placeholder="Description"', desc_td)
         self.assertNotIn('name="line_description"', desc_td)
@@ -1152,7 +1152,40 @@ class QuoteTests(unittest.TestCase):
         self.assertRegex(editor, r'<details class="qe-sec" id="qe-after"[^>]*>[\s\S]*?class="qe-sec-fold"')
 
 
+    def test_editor_gutter_grid_and_remove_section(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Grid Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Grid controls', 'company_id': co['id'],
+            'lines': [
+                {'name': 'Network Cabling', 'kind': 'group',
+                 'scope': 'Pull and terminate a long run of Cat6 that should show in full in the editor header.'},
+                {'name': 'Cat6 drop to the reception desk and conference room west wall',
+                 'qty': 10, 'sell': 85, 'taxable': False, 'item_type': 'labor'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        conn.commit(); conn.close()
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        self.assertIn('name="action" value="save"', editor)
+        self.assertIn('class="qe-sec-fold"', editor)
+        self.assertIn('class="qe-grip-icon"', editor)
+        self.assertNotIn('>:</button>', editor)
+        self.assertNotIn('>::</button>', editor)
+        self.assertIn('qe-del-sec', editor)
+        self.assertIn('Remove section', editor)
+        self.assertIn('class="qe-desc-input"', editor)
+        self.assertIn('<textarea name="line_name"', editor)
+        self.assertIn('Cat6 drop to the reception desk and conference room west wall', editor)
+        self.assertIn('data-density="compact"', editor)
+        self.assertIn('data-density="comfortable"', editor)
+        self.assertIn('class="qe-col-resizer"', editor)
+        self.assertIn('"userId": "Roland"', editor)
+        self.assertIn('Pull and terminate a long run of Cat6', editor)
+
     def test_monthly_text_rows_show_in_editor_monthly_table(self):
+
         self.login()
         conn = fo.get_db()
         co = plat.upsert_company(conn, 'Monthly Text Co')

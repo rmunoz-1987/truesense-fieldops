@@ -655,8 +655,9 @@ QE_GRIP_SVG = (
 def qe_drag_btn(section=False):
     label = 'Drag section' if section else 'Drag to reorder'
     cls = 'qe-drag qe-sec-drag' if section else 'qe-drag'
+    # A span, not a button: Chrome/Edge will not start an HTML5 drag from a <button>.
     return (
-        '<button type="button" class="%s" draggable="true" title="%s" aria-label="%s">%s</button>'
+        '<span class="%s" draggable="true" title="%s" role="button" tabindex="0" aria-label="%s">%s</span>'
         % (cls, label, label, QE_GRIP_SVG)
     )
 
@@ -3141,7 +3142,7 @@ def register(fo):
                 '<tr class="qe-line" data-line data-kind="item">'
                                 '<td class="qe-grip">' + qe_drag_btn() + qe_move_btns() + '</td>'
                 '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="%s"></td>'
-                '<td class="qe-desc"><input name="line_name" value="%s" placeholder="Description"></td>'
+                '<td class="qe-desc"><textarea name="line_name" rows="1" class="qe-desc-input" placeholder="Description">%s</textarea></td>'
                 '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="%s"%s></td>'
                 '<td class="qe-ext">%s</td>'
                 '<td class="qe-row-actions">'
@@ -3185,8 +3186,16 @@ def register(fo):
             )
 
         def table_head():
-            return ('<thead><tr><th class="qe-grip"></th><th>Qty</th><th>Description</th>'
-                    '<th>Unit price</th><th>Total</th><th></th></tr></thead>')
+            return (
+                '<thead><tr>'
+                '<th class="qe-grip"></th>'
+                '<th class="qe-qty" data-col="qty">Qty<span class="qe-col-resizer" data-col="qty"></span></th>'
+                '<th class="qe-desc" data-col="desc">Description<span class="qe-col-resizer" data-col="desc"></span></th>'
+                '<th class="qe-price" data-col="price">Unit price<span class="qe-col-resizer" data-col="price"></span></th>'
+                '<th class="qe-ext" data-col="ext">Total<span class="qe-col-resizer" data-col="ext"></span></th>'
+                '<th class="qe-row-actions"></th>'
+                '</tr></thead>'
+            )
 
         def section_block(sec, open_first=False):
             br = section_breakdown(sec, selected=None, tax_rate=trate / 100.0 if trate > 1 else trate,
@@ -3234,7 +3243,7 @@ def register(fo):
                 '<input type="hidden" name="line_area" value="">'
                 '<input type="hidden" name="line_bundle_parent" value="">'
                 '<input name="line_name" value="%s" placeholder="Section name">'
-                '<input name="line_scope" class="qe-scope" value="%s" placeholder="Short scope for the client">'
+                '<textarea name="line_scope" class="qe-scope" rows="1" placeholder="Short scope for the client">%s</textarea>'
                 '<input type="hidden" name="line_package_group" value="%s" data-pkg-group>'
                 '<input type="hidden" name="line_package_tier" value="%s" data-pkg-tier>'
                 '<input type="hidden" name="line_package_recommended" value="%s" data-pkg-rec>'
@@ -3254,6 +3263,7 @@ def register(fo):
                 + qe_move_btns(True) +
                 '%s'
                 '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate</button>'
+                '<button type="button" class="plat-btn plat-btn-ghost qe-del-sec">Remove section</button>'
                 '</span></div></summary>'
                 '<div class="qe-sec-body">'
                 '<details class="qe-sec-opts" onclick="event.stopPropagation()">'
@@ -3392,6 +3402,7 @@ def register(fo):
             'validDays': VALID_DAYS,
             'showCost': show_cost,
             'milestones': miles,
+            'userId': fo.me() or '',
         })
         form = (
             '<link rel="stylesheet" href="/static/quote-editor.css">'
@@ -3415,6 +3426,10 @@ def register(fo):
             '%s'
             '<div class="qe-toolbar">'
             '<input type="search" id="qe-search" placeholder="Find an item" aria-label="Find an item">'
+            '<div class="qe-density" role="group" aria-label="Row density">'
+            '<button type="button" class="qe-density-btn" data-density="compact" aria-pressed="true">Compact</button>'
+            '<button type="button" class="qe-density-btn" data-density="comfortable" aria-pressed="false">Comfortable</button>'
+            '</div>'
             '<select id="cat-pick" aria-label="Catalog"><option value="">Catalog and bundles</option>%s</select>'
             '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddCat()">Add item</button>'
             '<div class="qe-add-wrap">'
