@@ -2487,9 +2487,9 @@ def register(fo):
                 body += '</div>'
         else:
             body += _editor(conn, vals, '/quotes/%d' % qid, 'Save quote', companies, catalog)
-            # The editor form needs action=save. I'll add a hidden via wrapping... patch: editor doesn't include action.
-            body = body.replace('<form class="plat-form" method="post" action="/quotes/%d" id="quote-form">' % qid,
-                                '<form class="plat-form" method="post" action="/quotes/%d" id="quote-form"><input type="hidden" name="action" value="save">' % qid)
+            # The edit form posts action=save.
+            body = re.sub(r'(<form class="plat-form[^"]*" method="post" action="/quotes/%d" id="quote-form">)' % qid,
+                          lambda m: m.group(1) + '<input type="hidden" name="action" value="save">', body, count=1)
         # Link + tracking. Estimators cannot send a client link.
         if fo.is_estimator():
             body += '<div class="plat-panel"><h2>Ready for Roland</h2>'
