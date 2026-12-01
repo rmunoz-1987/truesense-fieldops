@@ -1228,7 +1228,69 @@ class QuoteTests(unittest.TestCase):
         self.assertIn('function canAutofillSell', js)
         self.assertIn("return sell.getAttribute('data-manual') !== '1'", js)
 
+    def test_editor_polish_controls_in_both_orgs(self):
+        self.login()
+        conn = fo.get_db()
+        ts = plat.upsert_company(conn, 'Polish TS Co')
+        ts_row, err = quote.save_quote(conn, {
+            'title': 'Polish true sense', 'company_id': ts['id'],
+            'lines': [
+                {'name': 'Video', 'kind': 'group'},
+                {'name': 'Dome', 'qty': 2, 'cost': 180, 'sell': 325, 'taxable': True, 'item_type': 'material'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        # Catalog item so autocomplete/templates have something to read.
+        conn.execute(
+            'INSERT INTO catalog_items (name,sku,unit,category,cost,sell,active,created_at,updated_at) VALUES (?,?,?,?,?,?,1,?,?)',
+            ('4MP camera kit', 'CAM-KIT', 'ea', 'Video', 180, 325, '2026-01-01', '2026-01-01'))
+        dc_co = plat.upsert_company(conn, 'Polish DC Co')
+        conn.execute('UPDATE companies SET org_id=2 WHERE id=?', (dc_co['id'],))
+        dc_row, err = quote.save_quote(conn, {
+            'title': 'Polish datacom', 'company_id': dc_co['id'],
+            'lines': [
+                {'name': 'Network', 'kind': 'group'},
+                {'name': 'Switch', 'qty': 1, 'cost': 310, 'sell': 620, 'taxable': True, 'item_type': 'material'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        conn.execute('UPDATE quotes SET org_id=2 WHERE id=?', (dc_row['id'],))
+        ts_tok = quote.ensure_token(conn, ts_row['id'])['token']
+        dc_tok = quote.ensure_token(conn, dc_row['id'])['token']
+        conn.commit(); conn.close()
+
+        def check_editor(html, org_slug=None):
+            self.assertIn('name="action" value="save"', html)
+            self.assertIn('has-cost', html)
+            self.assertIn('id="qe-undo"', html)
+            self.assertIn('data-sec-template="access-door"', html)
+            self.assertIn('Access control door', html)
+            self.assertIn('data-sec-template="camera-drop"', html)
+            self.assertIn('Camera drop', html)
+            self.assertIn('data-sec-template="data-drop"', html)
+            self.assertIn('Data drop', html)
+            self.assertIn('qe-margin-chip', html)
+            self.assertIn('data-col="cost">Cost', html)
+            self.assertIn('"catalog"', html)
+            self.assertIn('4MP camera kit', html)
+            self.assertIn('qe-del-sec', html)
+
+        ts_editor = self.c.get('/quotes/%d' % ts_row['id']).get_data(as_text=True)
+        check_editor(ts_editor)
+        self.c.post('/org/switch', data={'org_id': 2, 'next': '/quote'}, follow_redirects=False)
+        dc_editor = self.c.get('/quotes/%d' % dc_row['id']).get_data(as_text=True)
+        check_editor(dc_editor)
+        # Client proposal: no cost column, no margin chip, no editor templates.
+        for tok in (ts_tok, dc_tok):
+            client = self.c.get('/q/' + tok).get_data(as_text=True)
+            self.assertNotIn('qe-margin-chip', client)
+            self.assertNotIn('line_cost', client)
+            self.assertNotIn('data-sec-template', client)
+            self.assertNotIn('id="qe-undo"', client)
+        self.c.post('/org/switch', data={'org_id': 1, 'next': '/quote'}, follow_redirects=False)
+
     def test_monthly_text_rows_show_in_editor_monthly_table(self):
+
 
 
         self.login()

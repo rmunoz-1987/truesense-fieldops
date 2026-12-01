@@ -3266,6 +3266,7 @@ def register(fo):
                 '%s'
                 '<span class="qe-sec-tax">Tax %s</span>'
                 '<b class="qe-sec-total">%s</b>'
+                + ('<span class="qe-margin-chip" hidden></span>' if show_cost else '') +
                 '<span class="qe-sec-actions">'
                 + qe_move_btns(True) +
                 '%s'
@@ -3402,6 +3403,20 @@ def register(fo):
             '<div class="qe-mile-rows" id="qe-mile-rows">' + ''.join(mile_rows) + '</div>'
             '<button type="button" class="plat-btn plat-btn-ghost" onclick="foAddMilestone()">Add milestone</button></div>'
         )
+        cat_payload = []
+        for c in catalog:
+            sell = c['sell'] if c['sell'] not in (None, '') else None
+            cost = c['cost'] if c['cost'] not in (None, '') else None
+            cat_payload.append({
+                'id': c['id'],
+                'name': c['name'] or '',
+                'sku': c['sku'] or '',
+                'sell': sell,
+                'cost': cost,
+                'unit': c['unit'] or '',
+                'category': c['category'] or '',
+                'bundle': catalog_bundle_of(c),
+            })
         cfg = json.dumps({
             'markup': DEFAULT_MARKUP,
             'taxRate': (trate / 100.0) if trate > 1 else trate,
@@ -3410,6 +3425,7 @@ def register(fo):
             'showCost': show_cost,
             'milestones': miles,
             'userId': fo.me() or '',
+            'catalog': cat_payload,
         })
         form = (
             '<link rel="stylesheet" href="/static/quote-editor.css">'
@@ -3439,6 +3455,7 @@ def register(fo):
             '</div>'
             '<select id="cat-pick" aria-label="Catalog"><option value="">Catalog and bundles</option>%s</select>'
             '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddCat()">Add item</button>'
+            '<button class="plat-btn plat-btn-ghost" type="button" id="qe-undo" disabled>Undo</button>'
             '<div class="qe-add-wrap">'
             '<button class="plat-btn plat-btn-ghost" type="button" id="qe-add-toggle" aria-expanded="false" aria-haspopup="true">+ Add</button>'
             '<div class="qe-add-menu" id="qe-add-menu" hidden>'
@@ -3446,6 +3463,9 @@ def register(fo):
             '<button type="button" onclick="foAddOptionalSection()">Add optional section</button>'
             '<button type="button" onclick="foAddMonthly()">Add monthly item</button>'
             '<button type="button" onclick="foShowImport()">Paste or import lines</button>'
+            '<button type="button" data-sec-template="access-door">Access control door</button>'
+            '<button type="button" data-sec-template="camera-drop">Camera drop</button>'
+            '<button type="button" data-sec-template="data-drop">Data drop</button>'
             '%s'
             '<div class="qe-import" id="qe-import" hidden>'
             '<p class="muted">Columns: qty, desc, unit, sell, taxable, section. Cost is optional and stays in the office.</p>'

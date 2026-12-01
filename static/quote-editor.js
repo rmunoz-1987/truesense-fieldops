@@ -136,7 +136,7 @@
     return qsa(sec, '[data-line]');
   }
   function updateSection(sec) {
-    var mat = 0, lab = 0, svc = 0, taxable = 0, count = 0, tax = 0;
+    var mat = 0, lab = 0, svc = 0, taxable = 0, count = 0, tax = 0, costSum = 0;
     var manual = hasManualTax();
     var hours = 0;
     sectionRows(sec).forEach(function (row) {
@@ -148,6 +148,7 @@
       }
       if (isAfter(row)) return;
       if (k !== 'item' && k !== '') return;
+      if (isEmptyLine(row)) return;
       count += 1;
       hours += n(val(row, 'line_hours'));
       var amt = extOf(row);
@@ -156,6 +157,7 @@
       else if (typ === 'service') svc += amt;
       else mat += amt;
       if (val(row, 'line_taxable') === '1') taxable += amt;
+      costSum += n(val(row, 'line_qty')) * n(val(row, 'line_cost'));
       syncExt(row);
     });
     if (!manual) tax = halfUp(taxable * taxRate);
@@ -179,6 +181,16 @@
     }
     set('.qe-sec-tax', 'Tax ' + money(tax));
     set('.qe-sec-total', money(total));
+    if (showCost) {
+      var chip = qs(sec, '.qe-margin-chip');
+      if (chip) {
+        var sellAmt = mat + lab + svc;
+        var marg = sellAmt - costSum;
+        var pct = sellAmt ? (marg / sellAmt * 100) : 0;
+        chip.hidden = false;
+        chip.textContent = 'Cost ' + money(costSum) + ' · ' + pct.toFixed(0) + '% margin';
+      }
+    }
     return { mat: mat, lab: lab, svc: svc, tax: tax, total: total, taxable: taxable, count: count };
   }
   function readMilestones() {
@@ -472,6 +484,7 @@
       '<span class="qe-hrs" style="display:none"></span>' +
       '<span class="qe-sec-tax">Tax $0.00</span>' +
       '<b class="qe-sec-total">$0.00</b>' +
+      (showCost ? '<span class="qe-margin-chip" hidden></span>' : '') +
       '<span class="qe-sec-actions">' +
       qeMoveBtns(true) +
       optBox +
@@ -782,6 +795,7 @@
     sec.parentNode.insertBefore(copy, sec.nextSibling);
     growFields(copy);
     recalc();
+    return copy;
   }
   function moveEl(el, dir) {
     if (!el || !el.parentNode) return;
@@ -820,6 +834,16 @@
   }
   function onFormClick(e) {
     if (handleSectionToggle(e)) return;
+    var tpl = e.target.closest && e.target.closest('[data-sec-template]');
+    if (tpl) {
+      e.preventDefault();
+      applySectionTemplate(tpl.getAttribute('data-sec-template'));
+      var menu = document.getElementById('qe-add-menu');
+      var toggle = document.getElementById('qe-add-toggle');
+      if (menu) menu.hidden = true;
+      if (toggle) toggle.setAttribute('aria-expanded', 'false');
+      return;
+    }
     var btn = e.target.closest('button');
     if (!btn) return;
     if (btn.classList.contains('qe-toggle')) {
@@ -850,7 +874,7 @@
         autofill: true
       });
       body.appendChild(row);
-      if (sec) sec.open = true;
+      if (sec) { sec.open = true; ensureQuickAdd(sec); }
       recalc();
       growFields(row);
       var name = qs(row, '[name="line_name"]');
@@ -871,29 +895,500 @@
       var row = btn.closest('[data-line]');
       if (!row) return;
       var copy = row.cloneNode(true);
+      copy.classList.remove('qe-quick-add');
       row.parentNode.insertBefore(copy, row.nextSibling);
+      pushUndo(function () { if (copy.parentNode) copy.remove(); recalc(); });
       recalc();
     } else if (btn.classList.contains('qe-del-row')) {
       var row = btn.closest('[data-line]');
-      if (row) row.remove();
+      if (!row) return;
+      rememberRemoved(row);
+      row.remove();
+      var sec = btn.closest('.qe-sec');
+      if (sec) ensureQuickAdd(sec);
       recalc();
     } else if (btn.classList.contains('qe-dup-sec')) {
       var sec = btn.closest('.qe-sec');
-      if (sec && sec.id !== 'qe-after' && sec.id !== 'qe-monthly') cloneSection(sec);
+      if (sec && sec.id !== 'qe-after' && sec.id !== 'qe-monthly') {
+        var copy = cloneSection(sec);
+        if (copy) pushUndo(function () { if (copy.parentNode) copy.remove(); recalc(); });
+      }
     } else if (btn.classList.contains('qe-del-sec')) {
       var sec = btn.closest('.qe-sec');
       if (!sec || sec.id === 'qe-after' || sec.id === 'qe-monthly') return;
-      var count = qsa(sec, 'tr[data-line]').length;
+      var count = namedLineCount(sec);
       var titleEl = qs(sec, '.qe-sec-title [name="line_name"]');
       var title = (titleEl && titleEl.value) ? titleEl.value.trim() : 'this section';
       var msg = count
         ? 'Remove ' + title + ' and its ' + count + ' line' + (count === 1 ? '' : 's') + '? This only takes it off the screen until you save.'
         : 'Remove ' + title + '?';
       if (!confirm(msg)) return;
+      rememberRemoved(sec);
       sec.remove();
       recalc();
     }
   }
+
+  function isEmptyLine(row) {
+    if (!row) return true;
+    return !String(val(row, 'line_name') || '').trim();
+  }
+  function namedLineCount(sec) {
+    return qsa(sec, 'tr[data-line]').filter(function (row) { return !isEmptyLine(row); }).length;
+  }
+  var undoStack = [];
+  function setUndoBtn() {
+    var btn = document.getElementById('qe-undo');
+    if (btn) btn.disabled = !undoStack.length;
+  }
+  function pushUndo(fn) {
+    if (typeof fn !== 'function') return;
+    undoStack.push(fn);
+    if (undoStack.length > 30) undoStack.shift();
+    setUndoBtn();
+  }
+  function runUndo() {
+    var fn = undoStack.pop();
+    setUndoBtn();
+    if (fn) fn();
+  }
+  function rememberRemoved(el) {
+    if (!el || !el.parentNode) return;
+    var parent = el.parentNode;
+    var next = el.nextSibling;
+    var node = el;
+    pushUndo(function () {
+      if (next && next.parentNode === parent) parent.insertBefore(node, next);
+      else parent.appendChild(node);
+      growFields(node);
+      recalc();
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var box = document.getElementById('qe-ac');
+    if (!box || box.hidden) return;
+    if (box.contains(e.target) || (acState.input && acState.input === e.target)) return;
+    hideAutocomplete();
+  });
+  function bindUndo() {
+    var btn = document.getElementById('qe-undo');
+    if (btn) btn.addEventListener('click', function (e) { e.preventDefault(); runUndo(); });
+    document.addEventListener('keydown', function (e) {
+      var z = (e.key === 'z' || e.key === 'Z');
+      if (!z || !(e.metaKey || e.ctrlKey) || e.shiftKey) return;
+      var tag = (e.target && e.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (!undoStack.length) return;
+      e.preventDefault();
+      runUndo();
+    });
+  }
+  function gridFields(row) {
+    var sels = ['.qe-qty input[name="line_qty"]', 'textarea.qe-desc-input, .qe-desc input[name="line_name"]'];
+    if (showCost) sels.push('.qe-cost input[name="line_cost"]');
+    sels.push('.qe-price input[name="line_sell"]');
+    var out = [];
+    sels.forEach(function (sel) {
+      var el = qs(row, sel);
+      if (el && !el.disabled && el.type !== 'hidden') out.push(el);
+    });
+    return out;
+  }
+  function focusCell(el) {
+    if (!el) return;
+    el.focus();
+    if (el.select) try { el.select(); } catch (err) {}
+  }
+  function onGridKey(e) {
+    if (e.key !== 'Tab' && e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (acVisible() && (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      if (onAutocompleteKey(e)) return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') return;
+    var row = t.closest('tr[data-line]');
+    if (!row) return;
+    var fields = gridFields(row);
+    var i = fields.indexOf(t);
+    if (i < 0) return;
+    e.preventDefault();
+    if (e.key === 'Tab') {
+      var dir = e.shiftKey ? -1 : 1;
+      if (fields[i + dir]) { focusCell(fields[i + dir]); return; }
+      var next = moveToRow(row, dir, dir > 0 ? 0 : -1);
+      if (!next && dir > 0) {
+        var sec = row.closest('.qe-sec');
+        var blank = sec && ensureQuickAdd(sec);
+        if (blank && blank !== row) focusCell(gridFields(blank)[0] || qs(blank, 'textarea.qe-desc-input'));
+      }
+      return;
+    }
+    // Enter moves down (or up with Shift) in the same column.
+    var dest = moveToRow(row, e.shiftKey ? -1 : 1, i);
+    if (!dest && !e.shiftKey) {
+      var sec = row.closest('.qe-sec');
+      var blank = sec && ensureQuickAdd(sec);
+      if (blank && blank !== row) {
+        var ff = gridFields(blank);
+        focusCell(ff[i] || ff[0] || qs(blank, 'textarea.qe-desc-input'));
+      }
+    }
+  }
+  function moveToRow(row, dir, fieldIndex) {
+    var body = row.parentNode;
+    if (!body) return null;
+    var rows = qsa(body, 'tr[data-line]');
+    var at = rows.indexOf(row);
+    var next = rows[at + dir];
+    if (!next) return null;
+    var fields = gridFields(next);
+    var idx = fieldIndex < 0 ? fields.length - 1 : fieldIndex;
+    focusCell(fields[idx] || fields[0]);
+    return next;
+  }
+  function ensureQuickAdd(sec) {
+    if (!sec || sec.id === 'qe-after' || sec.id === 'qe-monthly') {
+      // Still allow a blank last row in Options / Monthly.
+    }
+    if (!sec) return null;
+    var body = qs(sec, 'tbody');
+    if (!body) return null;
+    var rows = qsa(body, 'tr[data-line]');
+    var last = rows[rows.length - 1];
+    if (last && isEmptyLine(last)) {
+      last.classList.add('qe-quick-add');
+      return last;
+    }
+    var typ = sec.id === 'qe-monthly' ? 'monthly' : 'material';
+    var row = makeItemRow({ name: '', qty: 1, item_type: typ, taxable: typ === 'material', autofill: true, monthly: typ === 'monthly' });
+    row.classList.add('qe-quick-add');
+    body.appendChild(row);
+    return row;
+  }
+  function catalogItems() {
+    if (cfg.catalog && cfg.catalog.length) return cfg.catalog;
+    var out = [];
+    qsa(document, '#cat-pick option[value]').forEach(function (o) {
+      if (!o.value) return;
+      var sell = o.getAttribute('data-sell');
+      var cost = o.getAttribute('data-cost');
+      out.push({
+        id: o.value,
+        name: (o.textContent || '').replace(/\s+·\s+.+$/, '').trim(),
+        sku: '',
+        sell: sell === '' || sell == null ? null : Number(sell),
+        cost: cost === '' || cost == null ? null : Number(cost),
+        unit: o.getAttribute('data-unit') || '',
+        category: '',
+        bundle: (function () { try { return JSON.parse(o.getAttribute('data-bundle') || '[]'); } catch (err) { return []; } })()
+      });
+    });
+    return out;
+  }
+  function catalogHasPrice(item) {
+    return item && item.sell != null && item.sell !== '';
+  }
+  function acBox() {
+    var box = document.getElementById('qe-ac');
+    if (box) return box;
+    box = document.createElement('div');
+    box.id = 'qe-ac';
+    box.className = 'qe-ac';
+    box.hidden = true;
+    box.setAttribute('role', 'listbox');
+    document.body.appendChild(box);
+    return box;
+  }
+  var acState = { items: [], index: 0, input: null };
+  function acVisible() { var b = document.getElementById('qe-ac'); return !!(b && !b.hidden); }
+  function hideAutocomplete() {
+    var box = document.getElementById('qe-ac');
+    if (box) box.hidden = true;
+    acState.input = null;
+    acState.items = [];
+  }
+  function filterCatalog(q) {
+    q = String(q || '').trim().toLowerCase();
+    if (q.length < 1) return [];
+    var out = [];
+    catalogItems().forEach(function (it) {
+      var name = String(it.name || '').toLowerCase();
+      var sku = String(it.sku || '').toLowerCase();
+      var hit = (name.indexOf(q) >= 0 || sku.indexOf(q) >= 0);
+      if (hit) out.push(it);
+    });
+    return out.slice(0, 8);
+  }
+  function showAutocomplete(input, items) {
+    var box = acBox();
+    acState.input = input;
+    acState.items = items || [];
+    acState.index = 0;
+    if (!acState.items.length) { box.hidden = true; return; }
+    box.innerHTML = acState.items.map(function (it, i) {
+      var price = catalogHasPrice(it) ? money(it.sell) : 'Needs review';
+      var meta = (it.sku ? it.sku + ' · ' : '') + price + (it.bundle && it.bundle.length ? ' · bundle' : '');
+      return '<button type="button" role="option" data-ac-i="' + i + '"' + (i === 0 ? ' class="is-on"' : '') + '>' +
+        '<span class="qe-ac-name">' + esc(it.name) + '</span>' +
+        '<span class="qe-ac-meta">' + esc(meta) + '</span></button>';
+    }).join('');
+    var r = input.getBoundingClientRect();
+    box.style.left = Math.round(r.left + (window.scrollX || 0)) + 'px';
+    box.style.top = Math.round(r.bottom + 4 + (window.scrollY || 0)) + 'px';
+    box.style.minWidth = Math.round(Math.max(260, r.width)) + 'px';
+    box.hidden = false;
+    qsa(box, 'button').forEach(function (b) {
+      b.addEventListener('mousedown', function (e) {
+        e.preventDefault();
+        pickAutocomplete(Number(b.getAttribute('data-ac-i')));
+      });
+    });
+  }
+  function highlightAc(i) {
+    acState.index = i;
+    qsa(acBox(), 'button').forEach(function (b, n) {
+      if (n === i) b.classList.add('is-on'); else b.classList.remove('is-on');
+    });
+  }
+  function onAutocompleteKey(e) {
+    if (!acVisible()) return false;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      highlightAc(Math.min(acState.index + 1, acState.items.length - 1));
+      return true;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      highlightAc(Math.max(acState.index - 1, 0));
+      return true;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      pickAutocomplete(acState.index);
+      return true;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      hideAutocomplete();
+      return true;
+    }
+    return false;
+  }
+  function onQuickAddInput(e) {
+    var t = e.target;
+    if (!t || t.name !== 'line_name') return;
+    var row = t.closest && t.closest('tr[data-line]');
+    if (!row) return;
+    var items = filterCatalog(t.value);
+    if (items.length) showAutocomplete(t, items);
+    else hideAutocomplete();
+  }
+  function onQuickAddFocus(e) {
+    var t = e.target;
+    if (!t || t.name !== 'line_name') return;
+    if (String(t.value || '').trim()) onQuickAddInput({ target: t });
+  }
+  function pickAutocomplete(i) {
+    var item = acState.items[i];
+    var input = acState.input;
+    hideAutocomplete();
+    if (!item || !input) return;
+    var row = input.closest('tr[data-line]');
+    if (!row) return;
+    fillRowFromCatalog(row, item);
+  }
+  function markNeedsReview(row, on) {
+    if (!row) return;
+    if (on) {
+      row.classList.add('qe-needs-review');
+      var desc = qs(row, '.qe-desc');
+      if (desc && !qs(desc, '.qe-review-flag')) {
+        var flag = document.createElement('span');
+        flag.className = 'qe-review-flag';
+        flag.textContent = 'Needs review';
+        desc.appendChild(flag);
+      }
+    } else {
+      row.classList.remove('qe-needs-review');
+      var flag = qs(row, '.qe-review-flag');
+      if (flag) flag.remove();
+    }
+  }
+  function fillRowFromCatalog(row, item) {
+    row.classList.remove('qe-quick-add');
+    setVal(row, 'line_name', item.name || '');
+    setVal(row, 'line_catalog_id', item.id || '');
+    setVal(row, 'line_unit', item.unit || '');
+    var typ = /labor|labour|install/i.test((item.category || '') + ' ' + (item.name || '')) ? 'labor' : 'material';
+    var typSel = qs(row, '[name="line_item_type"]');
+    if (typSel) typSel.value = typ;
+    setVal(row, 'line_item_type', typ);
+    if (item.cost != null && item.cost !== '') setVal(row, 'line_cost', item.cost);
+    var sell = qs(row, '[name="line_sell"]');
+    if (catalogHasPrice(item)) {
+      if (sell) {
+        sell.value = item.sell;
+        sell.setAttribute('data-manual', '1');
+      }
+      markNeedsReview(row, false);
+    } else {
+      if (sell && String(sell.value).trim() === '') sell.value = '0';
+      markNeedsReview(row, true);
+    }
+    if (!val(row, 'line_qty')) setVal(row, 'line_qty', 1);
+    var sec = row.closest('.qe-sec');
+    var bundle = item.bundle || [];
+    if (bundle.length) {
+      var qty = n(val(row, 'line_qty')) || 1;
+      var after = row;
+      bundle.forEach(function (part) {
+        if (!part || !part.name) return;
+        var child = makeItemRow({
+          name: part.name,
+          qty: qty * (n(part.qty_ratio) || n(part.qty) || 1),
+          cost: part.cost != null ? part.cost : '',
+          sell: part.sell != null ? part.sell : '',
+          unit: part.unit || '',
+          item_type: part.item_type || 'material',
+          taxable: (part.item_type || 'material') === 'material',
+          bundle_parent: item.id || '',
+          sell_manual: part.sell != null && part.sell !== ''
+        });
+        if (part.sell == null || part.sell === '') markNeedsReview(child, true);
+        after.parentNode.insertBefore(child, after.nextSibling);
+        after = child;
+      });
+    }
+    if (sec) ensureQuickAdd(sec);
+    growFields(row);
+    recalc();
+    var price = qs(row, '[name="line_sell"]');
+    if (price) focusCell(price);
+  }
+  var SECTION_TEMPLATES = [
+    {
+      id: 'access-door',
+      name: 'Access control door',
+      parts: [
+        { label: 'Reader', keys: ['card reader', 'prox reader', 'reader'] },
+        { label: 'DPS', keys: ['door position', 'door contact', 'dps', 'reed switch'] },
+        { label: 'REX', keys: ['request to exit', 'request-to-exit', 'pir exit', 'exit motion', 'rex'] },
+        { label: 'Lock power', keys: ['lock power supply', 'lock psu', 'lock power', 'power supply'] },
+        { label: 'Labor', keys: ['access install', 'door labor', 'access labor', 'install labor'], preferType: 'labor' }
+      ]
+    },
+    {
+      id: 'camera-drop',
+      name: 'Camera drop',
+      parts: [
+        { label: 'Camera', keys: ['camera kit', '4mp camera', 'dome camera', 'bullet camera', 'camera'], bundleCompletes: true },
+        { label: 'Labor', keys: ['camera install', 'install and aim', 'camera labor'], preferType: 'labor', skipIfPrevBundle: true }
+      ]
+    },
+    {
+      id: 'data-drop',
+      name: 'Data drop',
+      parts: [
+        { label: 'Data drop', keys: ['data drop', 'cat6a', 'cat6', 'cat5e', 'cable drop', 'network drop'] },
+        { label: 'Labor', keys: ['cable labor', 'pull cable', 'data labor', 'drop labor'], preferType: 'labor' }
+      ]
+    }
+  ];
+  function findCatalogPart(part) {
+    var scored = [];
+    catalogItems().forEach(function (it) {
+      var hay = ((it.name || '') + ' ' + (it.sku || '') + ' ' + (it.category || '')).toLowerCase();
+      var typ = ((it.category || '') + ' ' + (it.name || '')).toLowerCase();
+      var i, key;
+      for (i = 0; i < part.keys.length; i++) {
+        key = part.keys[i];
+        if (hay.indexOf(key) >= 0) {
+          var score = 80 - i * 8 + key.length;
+          if (part.preferType === 'labor' && typ.indexOf('labor') >= 0) score += 20;
+          if (part.preferType === 'labor' && typ.indexOf('labor') < 0 && i === part.keys.length - 1 && key === 'labor') {
+            // Generic "labor" only counts when the item looks like labor.
+            if (!/labor|labour|install/.test(typ)) continue;
+          }
+          scored.push({ item: it, score: score });
+          break;
+        }
+      }
+    });
+    scored.sort(function (a, b) { return b.score - a.score; });
+    return scored.length ? scored[0].item : null;
+  }
+  function applySectionTemplate(id) {
+    var spec = null;
+    SECTION_TEMPLATES.forEach(function (s) { if (s.id === id) spec = s; });
+    if (!spec) return;
+    var addedBundle = false;
+    var rows = [];
+    spec.parts.forEach(function (part) {
+      if (part.skipIfPrevBundle && addedBundle) return;
+      var item = findCatalogPart(part);
+      if (item) {
+        if (item.bundle && item.bundle.length) addedBundle = true;
+        var typ = part.preferType === 'labor' ? 'labor' : (/labor|labour|install/i.test((item.category || '') + ' ' + (item.name || '')) ? 'labor' : 'material');
+        var row = makeItemRow({
+          name: item.name,
+          qty: 1,
+          cost: item.cost != null ? item.cost : '',
+          sell: catalogHasPrice(item) ? item.sell : 0,
+          unit: item.unit || '',
+          catalog_id: item.id,
+          item_type: typ,
+          taxable: typ === 'material',
+          sell_manual: catalogHasPrice(item)
+        });
+        if (!catalogHasPrice(item)) markNeedsReview(row, true);
+        rows.push(row);
+        (item.bundle || []).forEach(function (b) {
+          if (!b || !b.name) return;
+          var child = makeItemRow({
+            name: b.name,
+            qty: n(b.qty_ratio) || n(b.qty) || 1,
+            cost: b.cost != null ? b.cost : '',
+            sell: b.sell != null ? b.sell : '',
+            unit: b.unit || '',
+            item_type: b.item_type || 'material',
+            taxable: (b.item_type || 'material') === 'material',
+            bundle_parent: item.id,
+            sell_manual: b.sell != null && b.sell !== ''
+          });
+          if (b.sell == null || b.sell === '') markNeedsReview(child, true);
+          rows.push(child);
+        });
+      } else {
+        var typ = part.preferType === 'labor' ? 'labor' : 'material';
+        var row = makeItemRow({
+          name: part.label,
+          qty: 1,
+          cost: '',
+          sell: 0,
+          item_type: typ,
+          taxable: typ === 'material',
+          autofill: false,
+          sell_manual: false
+        });
+        markNeedsReview(row, true);
+        rows.push(row);
+      }
+    });
+    var sec = makeSection(spec.name, rows, '', false, {});
+    var box = linesBox();
+    if (!box) return;
+    var after = qs(box, '#qe-after');
+    if (after) box.insertBefore(sec, after);
+    else box.appendChild(sec);
+    ensureQuickAdd(sec);
+    growFields(sec);
+    pushUndo(function () { if (sec.parentNode) sec.remove(); recalc(); });
+    recalc();
+    var first = qs(sec, 'tr[data-line] textarea.qe-desc-input');
+    if (first) first.focus();
+  }
+
   function canAutofillSell(sell) {
     // Autofill only when the unit price is blank, or on a new row whose price
     // has not been typed. Never overwrite a saved or typed price.
@@ -1049,6 +1544,9 @@
     f.addEventListener('click', onFormClick);
     f.addEventListener('input', onFormInput);
     f.addEventListener('change', onFormInput);
+    f.addEventListener('keydown', onGridKey);
+    f.addEventListener('input', onQuickAddInput);
+    f.addEventListener('focusin', onQuickAddFocus);
   }
   var tbox = document.getElementById('qe-template-box');
   if (tbox) tbox.addEventListener('click', onTemplate);
@@ -1083,6 +1581,8 @@
   bindDnD();
   bindGridPrefs();
   bindColResize();
+  bindUndo();
+  qsa(linesBox() || document, '.qe-sec').forEach(ensureQuickAdd);
   growFields(document);
   recalc();
 
