@@ -50,6 +50,14 @@ def seed():
         {'name': 'Remote monitoring', 'qty': 1, 'cost': '', 'sell': 49, 'taxable': False, 'item_type': 'monthly', 'unit': 'mo',
          'description': 'Billed separately'},
     ]
+    cur = conn.execute("INSERT INTO catalog_items (name,sku,unit,category,cost,sell,active,created_at,updated_at) VALUES (?,?,?,?,?,?,1,?,?)",
+                       ('Usage catalog reader', 'UCR-1', 'ea', 'Access', 200, 250, quote.now_iso(), quote.now_iso()))
+    cat_id = cur.lastrowid
+    lines = lines + [
+        {'name': 'Usage section 2', 'kind': 'group'},
+        {'name': 'Misc priced', 'qty': 1, 'cost': 40, 'sell': 50, 'amount': 50, 'taxable': True, 'item_type': 'material'},
+        {'name': 'Catalog reader', 'qty': 2, 'cost': 200, 'sell': 250, 'amount': 500, 'taxable': True, 'item_type': 'material', 'catalog_id': cat_id},
+    ]
     quotes = {}
     for org_id, company_id, org in ((1, ts['id'], 'ts'), (2, dc_id, 'dc')):
         for w in (1280, 800):
@@ -269,6 +277,40 @@ class EditorUsageTests(unittest.TestCase):
         mz = self._row(page, 'Misc zero cost')
         self.assertEqual(self._money(self._vals(mz)['cost']), self._money(50 / markup),
                          tag + ' zero-cost misc line did not convert')
+        # --- Roland: enter COST, price follows at markup, even over a saved price ---
+        for rname, start_ext in (('Misc priced', '$50.00'), ('Catalog reader', '$500.00')):
+            r = self._row(page, rname)
+            self.assertEqual(r.locator('td.qe-ext').first.inner_text().strip(), start_ext,
+                             tag + ' ' + rname + ' saved amount changed before any edit')
+            self._fill_row_field(page, r, 'line_cost', '100', tag + ' ' + rname + ' cost 100')
+            r = self._row(page, rname)
+            self.assertEqual(self._money(self._vals(r)['sell']), self._money(100 * markup),
+                             tag + ' ' + rname + ' price did not follow cost')
+            self._fill_row_field(page, r, 'line_cost', '120', tag + ' ' + rname + ' cost 120')
+            r = self._row(page, rname)
+            self.assertEqual(self._money(self._vals(r)['sell']), self._money(120 * markup),
+                             tag + ' ' + rname + ' price did not follow a second cost edit')
+            q = float(self._vals(r)['qty'])
+            self.assertEqual(r.locator('td.qe-ext').first.inner_text().strip(),
+                             '$%s' % format(q * 120 * markup, ',.2f'), tag + ' ' + rname + ' total is not qty x price')
+            # Typed price is a session override.
+            self._fill_row_field(page, r, 'line_sell', '175', tag + ' ' + rname + ' typed price')
+            self._fill_row_field(page, r, 'line_cost', '130', tag + ' ' + rname + ' cost after typed price')
+            r = self._row(page, rname)
+            self.assertEqual(self._money(self._vals(r)['sell']), '175.00',
+                             tag + ' ' + rname + ' typed price was overwritten by a cost edit')
+            self.assertEqual(self._money(self._vals(r)['cost']), '130.00')
+        # Clearing the typed price ends the override.
+        r = self._row(page, 'Misc priced')
+        sl = r.locator('[name="line_sell"]').first
+        sl.click(); sl.press('Control+a'); sl.press('Delete'); page.wait_for_timeout(80)
+        self._fill_row_field(page, r, 'line_cost', '80', tag + ' cost after clearing price')
+        r = self._row(page, 'Misc priced')
+        self.assertEqual(self._money(self._vals(r)['sell']), self._money(80 * markup),
+                         tag + ' clearing the price did not end the override')
+        # Labor rate is not driven by cost (no cost box on labor without cost).
+        lab0 = self._row(page, 'Install labor')
+        self.assertEqual(lab0.locator('input[name="line_cost"]:not([type="hidden"])').count(), 0)
         # --- type every field on the seeded lines ---
         cam = self._row(page, 'Dome camera')
         self._type(page, None, 'UsageCam', tag + ' saved desc',
@@ -278,8 +320,8 @@ class EditorUsageTests(unittest.TestCase):
         # Typing a new cost on a saved priced line must not overwrite the saved unit price.
         self._fill_row_field(page, cam, 'line_cost', '90', tag + ' saved cost')
         cam = self._row(page, 'UsageCam')
-        self.assertEqual(self._money(self._vals(cam)['sell']), '100.00',
-                         tag + ' saved price was overwritten when cost was edited')
+        self.assertEqual(self._money(self._vals(cam)['sell']), self._money(90 * markup),
+                         tag + ' cost edit on a saved priced line did not update price')
         # Typing a new unit price must not overwrite the cost just typed.
         self._fill_row_field(page, cam, 'line_sell', '150', tag + ' saved price')
         cam = self._row(page, 'UsageCam')
@@ -415,6 +457,14 @@ class EditorUsageTests(unittest.TestCase):
         self.assertEqual(self._money(bv['cost']), '40.00', tag + ' misc B cost did not persist')
         self.assertEqual(self._money(bv['sell']), '200.00', tag + ' misc B price did not persist')
 
+        r = self._row(page, 'Misc priced')
+        self.assertEqual(self._money(self._vals(r)['cost']), '80.00', tag + ' misc priced cost did not persist')
+        self.assertEqual(self._money(self._vals(r)['sell']), self._money(80 * markup), tag + ' misc priced price did not persist')
+        self.assertEqual(r.locator('td.qe-ext').first.inner_text().strip(), '$%.2f' % (80 * markup))
+        r = self._row(page, 'Catalog reader')
+        self.assertEqual(self._money(self._vals(r)['cost']), '130.00', tag + ' catalog cost did not persist')
+        self.assertEqual(self._money(self._vals(r)['sell']), '175.00', tag + ' catalog typed price did not persist')
+        self.assertEqual(r.locator('td.qe-ext').first.inner_text().strip(), '$350.00', tag + ' catalog total is not qty x price')
         ms = self._row(page, 'Misc saved cost')
         self.assertEqual(self._money(self._vals(ms)['sell']), '320.00', tag + ' misc price did not persist')
         self.assertEqual(self._money(self._vals(ms)['cost']), '111.00', tag + ' misc cost did not persist')

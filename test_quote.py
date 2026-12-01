@@ -1223,10 +1223,9 @@ class QuoteTests(unittest.TestCase):
         self.assertNotIn('line_cost', printed)
         self.assertNotIn('data-col="cost"', printed)
         self.assertNotIn('$80.00', printed)
-        # The editor script only autofills a blank or untyped price.
+        # Cost edits drive the unit price unless a price was typed this session.
         js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'quote-editor.js')).read()
-        self.assertIn('function canAutofillSell', js)
-        self.assertIn("return sell.getAttribute('data-manual') !== '1'", js)
+        self.assertIn("sell.getAttribute('data-typed') !== '1'", js)
         # Typing a sell price on a misc line with no cost fills cost from the org markup.
         # A catalog, saved, or typed cost is not overwritten.
         self.assertIn('function canAutofillCost', js)

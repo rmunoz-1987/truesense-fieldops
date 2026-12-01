@@ -1586,13 +1586,6 @@
     if (first) first.focus();
   }
 
-  function canAutofillSell(sell) {
-    // Autofill only when the unit price is blank, or on a new row whose price
-    // has not been typed. Never overwrite a saved or typed price.
-    if (!sell) return false;
-    if (String(sell.value).trim() === '') return true;
-    return sell.getAttribute('data-manual') !== '1';
-  }
   function isPricedMiscType(row) {
     var typ = itemType(row);
     return typ === 'material' || typ === 'service';
@@ -1684,7 +1677,10 @@
         t.setAttribute('data-typed', '1');
       }
       var sell = qs(row, '[name="line_sell"]');
-      if (canAutofillSell(sell)) {
+      // Every line with a cost box (not monthly): Cost drives Unit price at the org
+      // markup, even over a saved price. A price typed this session is an override
+      // (data-typed) until it is cleared.
+      if (sell && !isMonthly(row) && sell.getAttribute('data-typed') !== '1') {
         var c = n(t.value);
         if (c > 0) {
           sell.value = (Math.round(c * markup * 100) / 100).toFixed(2);
@@ -1695,6 +1691,8 @@
     if (t.name === 'line_sell' && e.type === 'input') {
       if (t.dataset && t.dataset._prog) return;
       t.setAttribute('data-manual', '1');
+      if (String(t.value).trim() === '') t.removeAttribute('data-typed');
+      else t.setAttribute('data-typed', '1');
       clearSavedAmount(row);
       applySellToCost(row);
     }
