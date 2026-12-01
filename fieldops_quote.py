@@ -4825,7 +4825,7 @@ function foMiles(){try{var el=document.getElementById("prop-milestones");return 
             bill_to=bill_to_of(row), ship_to=ship_to_of(row),
             customer_memo=customer_memo_of(row), tax_rate=rate_label, print_mode=print_mode)
         if print_mode:
-            html = html.replace('</style>', '@media screen{.print-hint{display:block;text-align:center;margin:8px 0 16px}}@media print{.print-hint{display:none}}</style>')
+            html = html.replace('</style>', '@media screen{.print-hint{display:block;text-align:center;margin:8px 0 16px}}@media screen and (max-width:767px){.wrap{padding-bottom:calc(var(--fo-tabs,62px) + 28px + env(safe-area-inset-bottom,0px))}}@media print{.print-hint{display:none}}</style>')
             html = html.replace('<div class="wrap">', '<div class="wrap"><p class="print-hint noprint"><button class="btn" type="button" onclick="window.print()" style="max-width:280px;margin:0 auto;display:block">Print / Save as PDF</button></p>')
         return html
 

@@ -829,3 +829,465 @@ textarea.qe-scope,
 }
 .qe-form .qe-col-resizer{height:100%;bottom:auto;pointer-events:auto}
 .qe-form thead th{z-index:2}
+
+/* Phone cards under 700px. Selectors are more specific than the 900px
+   has-cost / not-has-cost grid-row rules so this layout actually wins.
+   Desktop (701px and up) is unchanged. */
+@media(max-width:700px){
+  .qe-form.qe-form{
+    --qe-phone-bar-h:148px;
+    padding-bottom:calc(var(--qe-tabs-clear,var(--fo-tabs,62px)) + env(safe-area-inset-bottom,0px) + var(--qe-phone-bar-h) + 24px);
+  }
+  .qe-form.qe-form .qe-table,
+  .qe-form.qe-form .qe-table tbody{
+    display:block;
+    width:100%;
+    min-width:0;
+    max-width:100%;
+    overflow-x:hidden;
+  }
+  .qe-form.qe-form .qe-table thead{display:none !important}
+  .qe-form.qe-form .qe-table thead tr,
+  .qe-form.qe-form .qe-table tr.qe-line,
+  .qe-form.qe-form.has-cost .qe-table thead tr,
+  .qe-form.qe-form.has-cost .qe-table tr.qe-line,
+  .qe-form.qe-form:not(.has-cost) .qe-table thead tr,
+  .qe-form.qe-form:not(.has-cost) .qe-table tr.qe-line{
+    display:grid;
+    grid-template-columns:48px minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);
+    gap:8px 10px;
+    align-items:start;
+    width:auto;
+    min-width:0;
+    max-width:100%;
+    box-sizing:border-box;
+    padding:12px 10px 14px;
+    margin:0 0 10px;
+    border:1px solid var(--line,#ecece6);
+    border-radius:14px;
+    background:#fff;
+    overflow:visible;
+  }
+  .qe-form.qe-form .qe-table thead th,
+  .qe-form.qe-form .qe-table td,
+  .qe-form.qe-form.has-cost .qe-table td,
+  .qe-form.qe-form:not(.has-cost) .qe-table td{
+    display:block;
+    width:auto;
+    min-width:0;
+    max-width:100%;
+    box-sizing:border-box;
+    padding:0;
+  }
+  .qe-form.qe-form .qe-table td.qe-grip,
+  .qe-form.qe-form.has-cost .qe-table td.qe-grip,
+  .qe-form.qe-form:not(.has-cost) .qe-table td.qe-grip{
+    grid-column:1;
+    grid-row:1 / 3;
+    width:48px;
+    min-width:48px;
+    max-width:48px;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:flex-start;
+    gap:4px;
+    padding-top:2px;
+  }
+  .qe-form.qe-form .qe-table td.qe-num,
+  .qe-form.qe-form.has-cost .qe-table td.qe-num,
+  .qe-form.qe-form:not(.has-cost) .qe-table td.qe-num{
+    grid-column:1;
+    grid-row:3;
+    width:auto;
+    max-width:none;
+    text-align:center;
+    padding-top:4px;
+    font-weight:700;
+  }
+  .qe-form.qe-form .qe-table td.qe-desc,
+  .qe-form.qe-form.has-cost .qe-table td.qe-desc,
+  .qe-form.qe-form:not(.has-cost) .qe-table td.qe-desc,
+  .qe-form.qe-form .qe-table th.qe-desc{
+    grid-column:2 / -1;
+    grid-row:1 / 3;
+    min-width:0;
+    max-width:100%;
+    overflow:visible;
+    display:flex;
+    flex-direction:column;
+    align-items:stretch;
+    gap:8px;
+  }
+  .qe-form.qe-form .qe-desc{
+    display:flex;
+    flex-direction:column;
+    flex-wrap:nowrap;
+    align-items:stretch;
+    gap:8px;
+    min-width:0;
+    width:100%;
+  }
+  .qe-form.qe-form .qe-desc .qe-desc-input,
+  .qe-form.qe-form .qe-table textarea.qe-desc-input,
+  .qe-form.qe-form .qe-table .qe-desc textarea.qe-desc-input{
+    order:1;
+    flex:0 0 auto;
+    width:100%;
+    min-width:0;
+    max-width:100%;
+    min-height:44px;
+    font-size:16px;
+    line-height:1.35;
+    padding:10px 12px;
+    box-sizing:border-box;
+    field-sizing:fixed;
+    resize:vertical;
+  }
+  .qe-form.qe-form .qe-type-sel,
+  .qe-form.qe-form .qe-desc .qe-type-sel{
+    order:2;
+    flex:0 0 auto;
+    align-self:flex-start;
+    width:auto;
+    min-width:7.5rem;
+    min-height:44px;
+    margin:0;
+    padding:8px 28px 8px 12px;
+    font-size:16px;
+    font-weight:750;
+    border-radius:999px;
+    appearance:none;
+  }
+  .qe-form.qe-form .qe-table td.qe-qty,
+  .qe-form.qe-form.has-cost .qe-table td.qe-qty,
+  .qe-form.qe-form:not(.has-cost) .qe-table td.qe-qty{
+    grid-column:2;
+    grid-row:3;
+  }
+  .qe-form.qe-form.has-cost .qe-table td.qe-cost,
+  .qe-form.qe-form.has-cost .qe-table th.qe-cost{
+    grid-column:3;
+    grid-row:3;
+  }
+  .qe-form.qe-form.has-cost .qe-table td.qe-price,
+  .qe-form.qe-form.has-cost .qe-table th.qe-price{
+    grid-column:4;
+    grid-row:3;
+  }
+  .qe-form.qe-form.has-cost .qe-table td.qe-ext,
+  .qe-form.qe-form.has-cost .qe-table th.qe-ext{
+    grid-column:2;
+    grid-row:4;
+    text-align:left;
+    padding-top:8px;
+    font-size:1.05rem;
+    font-weight:800;
+  }
+  .qe-form.qe-form.has-cost .qe-table td.qe-row-actions,
+  .qe-form.qe-form.has-cost .qe-table th.qe-row-actions{
+    grid-column:3 / -1;
+    grid-row:4;
+    justify-content:flex-end;
+    display:flex;
+    flex-wrap:wrap;
+    gap:6px;
+    align-items:center;
+    width:auto;
+  }
+  .qe-form.qe-form:not(.has-cost) .qe-table td.qe-price,
+  .qe-form.qe-form:not(.has-cost) .qe-table th.qe-price{
+    grid-column:3;
+    grid-row:3;
+  }
+  .qe-form.qe-form:not(.has-cost) .qe-table td.qe-ext,
+  .qe-form.qe-form:not(.has-cost) .qe-table th.qe-ext{
+    grid-column:4;
+    grid-row:3;
+    text-align:left;
+    padding-top:18px;
+    font-size:1.05rem;
+    font-weight:800;
+  }
+  .qe-form.qe-form:not(.has-cost) .qe-table td.qe-row-actions,
+  .qe-form.qe-form:not(.has-cost) .qe-table th.qe-row-actions{
+    grid-column:2 / -1;
+    grid-row:4;
+    display:flex;
+    flex-wrap:wrap;
+    gap:6px;
+    justify-content:flex-end;
+  }
+  .qe-form.qe-form .qe-table td.qe-expand,
+  .qe-form.qe-form.has-cost .qe-table td.qe-expand,
+  .qe-form.qe-form:not(.has-cost) .qe-table td.qe-expand{
+    grid-column:1 / -1;
+    grid-row:5;
+    padding-top:6px;
+  }
+  .qe-form.qe-form tr[data-type="labor"] td.qe-cost.qe-cost-hidden{
+    display:none !important;
+  }
+  .qe-form.qe-form.has-cost tr[data-type="labor"] td.qe-qty{grid-column:2;grid-row:3}
+  .qe-form.qe-form.has-cost tr[data-type="labor"] td.qe-price{grid-column:3;grid-row:3}
+  .qe-form.qe-form.has-cost tr[data-type="labor"] td.qe-ext{grid-column:4;grid-row:3;padding-top:18px}
+  .qe-form.qe-form.has-cost tr[data-type="labor"] td.qe-row-actions{grid-column:2 / -1;grid-row:4}
+  .qe-form.qe-form .qe-table td.qe-qty::before,
+  .qe-form.qe-form .qe-table td.qe-cost::before,
+  .qe-form.qe-form .qe-table td.qe-price::before,
+  .qe-form.qe-form .qe-table td.qe-ext::before{
+    display:block;
+    font-size:.7rem;
+    font-weight:700;
+    letter-spacing:.04em;
+    text-transform:uppercase;
+    color:#666;
+    margin:0 0 4px;
+  }
+  .qe-form.qe-form .qe-table td.qe-qty::before{content:"Qty"}
+  .qe-form.qe-form .qe-table td.qe-cost::before{content:"Cost"}
+  .qe-form.qe-form .qe-table td.qe-price::before{content:"Unit price"}
+  .qe-form.qe-form #qe-monthly td.qe-price::before{content:"Rate / mo"}
+  .qe-form.qe-form .qe-table td.qe-ext::before{content:"Total"}
+  .qe-form.qe-form .qe-table tr[data-type="labor"] td.qe-qty::before{content:"Hours"}
+  .qe-form.qe-form .qe-table tr[data-type="labor"] td.qe-price::before{content:"Rate"}
+  .qe-form.qe-form .qe-table input,
+  .qe-form.qe-form .qe-table select,
+  .qe-form.qe-form .qe-table textarea,
+  .qe-form.qe-form .qe-header input,
+  .qe-form.qe-form .qe-header select,
+  .qe-form.qe-form .qe-toolbar input,
+  .qe-form.qe-form .qe-toolbar select{
+    font-size:16px;
+    min-height:44px;
+    min-width:0;
+    max-width:100%;
+    box-sizing:border-box;
+  }
+  .qe-form.qe-form.is-comfortable .qe-table input,
+  .qe-form.qe-form.is-comfortable .qe-table select,
+  .qe-form.qe-form.is-comfortable .qe-table textarea{
+    min-height:48px;
+    padding:12px 12px;
+  }
+  .qe-form.qe-form .qe-drag,
+  .qe-form.qe-form .qe-sec-drag,
+  .qe-form.qe-form .qe-col-resizer{display:none !important}
+  .qe-form.qe-form .qe-up,
+  .qe-form.qe-form .qe-down{
+    width:44px;
+    height:44px;
+    min-width:44px;
+    min-height:44px;
+    font-size:16px;
+    line-height:42px;
+    border-radius:10px;
+    padding:0;
+    touch-action:manipulation;
+  }
+  .qe-form.qe-form .qe-row-actions .qe-toggle,
+  .qe-form.qe-form .qe-row-actions .qe-dup-row,
+  .qe-form.qe-form .qe-row-actions .qe-del-row{
+    width:44px;
+    height:44px;
+    min-width:44px;
+    min-height:44px;
+    padding:0;
+    touch-action:manipulation;
+  }
+  .qe-form.qe-form .qe-add-line{
+    display:block;
+    width:100%;
+    min-height:48px;
+    margin:12px 0 8px;
+    padding:12px 14px;
+    font-size:1rem;
+    font-weight:700;
+    border-style:solid;
+    border-radius:12px;
+    touch-action:manipulation;
+  }
+  .qe-form.qe-form tr.qe-group-head,
+  .qe-form.qe-form .qe-table tr.qe-group-head{
+    display:block;
+    grid-column:1 / -1;
+    grid-template-columns:1fr;
+    border:0;
+    background:transparent;
+    padding:10px 4px 2px;
+    margin:4px 0 0;
+    box-shadow:none;
+  }
+
+  /* Compact sticky section header: chevron, name, total. Breakdown lives in the body. */
+  .qe-form.qe-form .qe-sec > summary.qe-sec-head,
+  .qe-form.qe-form.has-cost .qe-sec > summary.qe-sec-head,
+  .qe-form.qe-form:not(.has-cost) .qe-sec > summary.qe-sec-head{
+    display:grid;
+    grid-template-columns:44px minmax(0,1fr) auto;
+    grid-template-rows:auto;
+    column-gap:8px;
+    row-gap:0;
+    align-items:center;
+    min-height:48px;
+    padding:8px 2px;
+    overflow:hidden;
+  }
+  .qe-form.qe-form .qe-sec-head .qe-drag,
+  .qe-form.qe-form .qe-sec-head .qe-sec-slot,
+  .qe-form.qe-form .qe-sec-head .qe-sec-drag{display:none !important}
+  .qe-form.qe-form .qe-sec-fold{
+    grid-column:1;
+    grid-row:1;
+    width:44px;
+    height:44px;
+    min-width:44px;
+    min-height:44px;
+  }
+  .qe-form.qe-form .qe-sec-title{
+    grid-column:2;
+    grid-row:1;
+    min-width:0;
+  }
+  .qe-form.qe-form .qe-sec-title input[name="line_name"]{
+    font-size:16px;
+    min-height:44px;
+    min-width:0;
+    width:100%;
+  }
+  .qe-form.qe-form .qe-sec-meta{
+    grid-column:3;
+    grid-row:1;
+    min-width:0;
+    display:flex;
+    justify-content:flex-end;
+    align-items:center;
+  }
+  .qe-form.qe-form .qe-sec-meta .qe-count,
+  .qe-form.qe-form .qe-sec-meta .qe-mat,
+  .qe-form.qe-form .qe-sec-meta .qe-lab,
+  .qe-form.qe-form .qe-sec-meta .qe-hrs,
+  .qe-form.qe-form .qe-sec-meta .qe-svc,
+  .qe-form.qe-form .qe-sec-meta .qe-sec-tax,
+  .qe-form.qe-form .qe-sec-meta .qe-margin-chip,
+  .qe-form.qe-form .qe-sec-meta .qe-sec-actions{display:none}
+  .qe-form.qe-form .qe-sec-meta .qe-sec-total{
+    display:block;
+    font-size:1.05rem;
+    font-weight:800;
+    white-space:nowrap;
+  }
+  .qe-sec-breakdown{
+    display:flex;
+    flex-wrap:wrap;
+    gap:6px 12px;
+    align-items:center;
+    padding:4px 0 10px;
+    font-size:.9rem;
+  }
+  .qe-sec-breakdown .qe-sec-actions{
+    display:flex;
+    flex-wrap:wrap;
+    gap:8px;
+    width:100%;
+    margin-top:4px;
+  }
+  .qe-sec-breakdown .qe-sec-actions .qe-up,
+  .qe-sec-breakdown .qe-sec-actions .qe-down,
+  .qe-sec-breakdown .qe-dup-sec,
+  .qe-sec-breakdown .qe-del-sec{
+    min-height:44px;
+  }
+
+  /* Totals + Save sit in a fixed bar above the phone tab bar. */
+  .qe-form.qe-form .qe-sticky,
+  .qe-form.qe-form #qe-totals{
+    position:fixed;
+    left:12px;
+    right:12px;
+    bottom:calc(var(--qe-tabs-clear,var(--fo-tabs,62px)) + 8px + env(safe-area-inset-bottom,0px));
+    z-index:40;
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    gap:6px 12px;
+    align-items:center;
+    margin:0;
+    padding:10px 12px;
+    border-radius:14px;
+    box-shadow:0 -8px 28px rgba(0,0,0,.14);
+    max-width:none;
+    width:auto;
+    box-sizing:border-box;
+  }
+  .qe-form.qe-form .qe-sticky .qe-tot-grid{grid-column:1;grid-row:1}
+  .qe-form.qe-form .qe-sticky .qe-grand{font-size:1.2rem}
+  .qe-form.qe-form .qe-sticky > div:not(.qe-tot-grid):not(.qe-save-row){grid-column:1;grid-row:2;min-width:0}
+  .qe-form.qe-form .qe-sticky .qe-save-row,
+  .qe-form.qe-form #qe-totals .qe-save-row{
+    grid-column:2;
+    grid-row:1 / span 2;
+    margin:0;
+    align-self:center;
+  }
+  .qe-form.qe-form .qe-sticky .qe-save-row .plat-btn,
+  .qe-form.qe-form #qe-totals .qe-save-row .plat-btn{
+    min-height:48px;
+    min-width:7.5rem;
+    margin:0;
+    padding:0 16px;
+    font-size:1rem;
+    touch-action:manipulation;
+  }
+  .qe-form.qe-form .qe-ac{
+    max-width:calc(100vw - 24px);
+    max-height:36vh;
+    left:12px;
+    right:12px;
+    width:auto;
+  }
+
+  /* Trim the quote header and toolbar so lines start sooner. */
+  /* Keep Send / Save / Print on screen, and park the send panel in a
+     sheet under that header so focusing fields cannot scroll the
+     button off the top or cover it. */
+  body:has(#quote-form) .plat-head{
+    position:sticky;
+    top:calc(var(--fo-head,58px) + env(safe-area-inset-top,0px));
+    z-index:43;
+    background:var(--soft,#f6f6f1);
+    margin-left:-4px;
+    margin-right:-4px;
+    padding:4px 4px 8px;
+  }
+  body:has(#quote-form) #qe-send-note.qe-send-note{
+    position:fixed;
+    left:12px;
+    right:12px;
+    top:var(--qe-send-sheet-top,calc(var(--fo-head,58px) + 128px));
+    z-index:42;
+    flex-basis:auto;
+    width:auto;
+    max-width:none;
+    margin:0;
+    max-height:calc(100dvh - var(--qe-send-sheet-top,186px) - var(--qe-tabs-clear,var(--fo-tabs,62px)) - var(--qe-phone-bar-h,148px) - env(safe-area-inset-bottom,0px) - 16px);
+    overflow:auto;
+    -webkit-overflow-scrolling:touch;
+    background:#fff;
+    box-shadow:0 12px 32px rgba(0,0,0,.18);
+    box-sizing:border-box;
+  }
+  html.qe-send-open,
+  html.qe-send-open body{overflow:hidden !important}
+  body:has(#quote-form) .plat-actions > a.plat-btn-ghost[href="/quote"],
+  body:has(#quote-form) .plat-actions > a.plat-btn-ghost[href="/quotes"],
+  html.fo-shell body:has(#quote-form) a.fo-back,
+  body:has(#quote-form) a.fo-back{display:none !important}
+  .qe-form.qe-form .qe-header-row,
+  .qe-form.qe-form .qe-header-meta{grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-width:0}
+  .qe-form.qe-form .qe-header input,
+  .qe-form.qe-form .qe-header select{min-width:0;max-width:100%}
+  .qe-form.qe-form .qe-toolbar input[type=search]{flex:1 1 100%;min-height:44px;font-size:16px}
+  .qe-form.qe-form .qe-density-btn{min-height:44px;padding:8px 12px}
+  .qe-form.qe-form .qe-toolbar select,
+  .qe-form.qe-form .qe-toolbar .plat-btn{min-height:44px}
+}

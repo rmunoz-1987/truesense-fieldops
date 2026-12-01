@@ -1467,7 +1467,10 @@ class QuoteTests(unittest.TestCase):
         # Headers stay visible at 800px; labeled reflow starts at 700px.
         self.assertIn('@media(max-width:700px)', css)
         self.assertIn('content:"Qty"', css)
-        self.assertNotIn('.qe-table thead{display:none}', css.replace('.qe-form .qe-table thead{display:none !important}', ''))
+        _css_no_phone_thead = (css
+            .replace('.qe-form.qe-form .qe-table thead{display:none !important}', '')
+            .replace('.qe-form .qe-table thead{display:none !important}', ''))
+        self.assertNotIn('.qe-table thead{display:none}', _css_no_phone_thead)
         self.assertIn('function convertMonthlyTextRow', js)
         self.assertIn('qe-drop-line', js)
         self.assertIn('function renumberLines', js)
