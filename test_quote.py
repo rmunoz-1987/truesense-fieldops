@@ -1,5 +1,5 @@
 """Phase 2 quote catalog, frozen prices, add-ons, versions, and accept flow."""
-import os, tempfile, unittest, shutil, sys, csv, io
+import os, tempfile, unittest, shutil, sys, csv, io, json
 
 TMP = tempfile.mkdtemp(prefix='fo-quote-test-')
 os.environ['DATA_DIR'] = TMP
@@ -893,6 +893,159 @@ class QuoteTests(unittest.TestCase):
         editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
         self.assertIn('id="qe-total">$47,465.00', editor)
         self.assertIn('id="qe-tax">$0.00', editor)
+
+
+    def test_catalog_bundle_expands_children(self):
+        item = {
+            'id': 9, 'name': 'Camera kit', 'cost': 180, 'sell': 325, 'unit': 'ea',
+            'bundle_json': json.dumps([
+                {'name': 'Camera install', 'qty_ratio': 1, 'sell': 185, 'cost': 0, 'item_type': 'labor'},
+                {'name': 'Mount', 'qty_ratio': 1, 'sell': 25, 'cost': 8, 'item_type': 'material'},
+            ]),
+        }
+        lines = quote.expand_catalog_pick(item, qty=3)
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(lines[0]['name'], 'Camera kit')
+        self.assertEqual(lines[0]['qty'], 3)
+        self.assertEqual(lines[1]['name'], 'Camera install')
+        self.assertEqual(lines[1]['qty'], 3)
+        self.assertEqual(lines[1]['item_type'], 'labor')
+        self.assertEqual(lines[1]['bundle_parent'], 9)
+        self.assertEqual(lines[2]['sell'], 25)
+
+    def test_package_totals_use_recommended_and_require_a_pick(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Package Co')
+        lines = [
+            {'name': 'Base rack', 'qty': 1, 'sell': 1000, 'taxable': False, 'item_type': 'material'},
+            {'name': 'Good', 'kind': 'group', 'package_group': 'plan', 'package_tier': 'good', 'scope': 'One year'},
+            {'name': '1-year plan', 'qty': 1, 'sell': 400, 'taxable': False, 'item_type': 'service'},
+            {'name': 'Better', 'kind': 'group', 'package_group': 'plan', 'package_tier': 'better',
+             'package_recommended': True, 'scope': 'Two years'},
+            {'name': '2-year plan', 'qty': 1, 'sell': 700, 'taxable': False, 'item_type': 'service'},
+            {'name': 'Best', 'kind': 'group', 'package_group': 'plan', 'package_tier': 'best', 'scope': 'Three years'},
+            {'name': '3-year plan', 'qty': 1, 'sell': 900, 'taxable': False, 'item_type': 'service'},
+        ]
+        row, err = quote.save_quote(conn, {'title': 'Package pick demo', 'company_id': co['id'], 'lines': lines}, created_by='Roland')
+        self.assertIsNone(err)
+        frozen = quote.lines_of(row)
+        # Recommended Better (700) + base 1000. Good and Best stay out.
+        self.assertEqual(quote.quote_totals(frozen)['total'], 1700)
+        self.assertEqual(quote.quote_totals(frozen, {1})['total'], 1400)  # Good header idx 1
+        self.assertEqual(quote.missing_package_picks(frozen, []), ['plan'])
+        self.assertEqual(quote.missing_package_picks(frozen, [3]), [])
+        row = quote.ensure_token(conn, row['id'])
+        token = row['token']
+        conn.commit(); conn.close()
+        page = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        self.assertIn('class="plat-form qe-form"', page)
+        self.assertIn('id="quote-form"', page)
+        self.assertIn('+ Add line', page)
+        self.assertIn('Unit price', page)
+        self.assertIn('Recommended', page)
+        client = self.c.get('/q/' + token).get_data(as_text=True)
+        self.assertIn('Choose a package', client)
+        self.assertIn('Recommended', client)
+        self.assertIn('id="sticky-tot"', client)
+        self.assertIn('$400.00', client)
+        self.assertIn('$700.00', client)
+        self.assertIn('$900.00', client)
+        # Accept without a package field is rejected.
+        r = self.c.post('/q/' + token + '/accept', data={
+            'name': 'Pat Client', 'signature': SIG, 'agree_terms': '1',
+        }, follow_redirects=False)
+        self.assertIn(r.status_code, (302, 303))
+        self.assertIn('err=package', r.headers.get('Location') or '')
+        # Accept Better.
+        r = self.c.post('/q/' + token + '/accept', data={
+            'name': 'Pat Client', 'signature': SIG, 'agree_terms': '1',
+            'package_plan': '3',
+        }, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        conn = fo.get_db()
+        accepted = conn.execute('SELECT * FROM quotes WHERE id=?', (row['id'],)).fetchone()
+        conn.close()
+        self.assertEqual(accepted['status'], 'accepted')
+        kept_names = [ln.get('name') for ln in quote.lines_of(accepted)]
+        self.assertIn('2-year plan', kept_names)
+        self.assertNotIn('1-year plan', kept_names)
+        self.assertNotIn('3-year plan', kept_names)
+        self.assertEqual(float(accepted['total']), 1700)
+
+    def test_area_group_and_section_total_only_on_proposal(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Area Co')
+        lines = [
+            {'name': 'Video', 'kind': 'group', 'scope': 'Cameras around the building.',
+             'hide_qty': True, 'section_total_only': True},
+            {'name': 'Dome camera', 'qty': 2, 'sell': 300, 'taxable': False, 'item_type': 'material', 'area': 'Warehouse'},
+            {'name': 'Install', 'qty': 2, 'sell': 150, 'taxable': False, 'item_type': 'labor', 'area': 'Office'},
+        ]
+        row, err = quote.save_quote(conn, {
+            'title': 'Area view demo', 'company_id': co['id'], 'lines': lines,
+            'proposal_group_by': 'system',
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        row = quote.ensure_token(conn, row['id'])
+        conn.commit()
+        req, opts, ol, monthly, notes, pkgs = quote.proposal_model(row, quote.decorate_client_lines(row, None)[0])
+        self.assertEqual(len(req), 1)
+        self.assertTrue(req[0]['section_total_only'])
+        self.assertTrue(req[0]['hide_qty'])
+        system_page = self.c.get('/q/' + row['token']).get_data(as_text=True)
+        self.assertIn('prop-total-only', system_page)
+        self.assertIn('prop-hide-qty', system_page)
+        # Switch the quote to area grouping.
+        conn.execute("UPDATE quotes SET proposal_group_by='area' WHERE id=?", (row['id'],))
+        conn.commit()
+        row = conn.execute('SELECT * FROM quotes WHERE id=?', (row['id'],)).fetchone()
+        req, opts, ol, monthly, notes, pkgs = quote.proposal_model(row, quote.decorate_client_lines(row, None)[0])
+        names = [s['name'] for s in req]
+        self.assertIn('Warehouse', names)
+        self.assertIn('Office', names)
+        area_page = self.c.get('/q/' + row['token']).get_data(as_text=True)
+        self.assertIn('Warehouse', area_page)
+        self.assertIn('Office', area_page)
+        conn.close()
+
+    def test_parse_lines_keeps_area_and_package_fields(self):
+        class F(dict):
+            def getlist(self, key):
+                return self.get(key, [])
+        form = F({
+            'line_name': ['Cameras', 'Dome'],
+            'line_qty': ['0', '2'],
+            'line_cost': ['', '80'],
+            'line_sell': ['', '100'],
+            'line_optional': ['0', '0'],
+            'line_catalog_id': ['', ''],
+            'line_unit': ['', 'ea'],
+            'line_description': ['Scope here', ''],
+            'line_kind': ['group', 'item'],
+            'line_amount': ['', ''],
+            'line_taxable': ['0', '0'],
+            'line_item_type': ['', 'material'],
+            'line_hours': ['', ''],
+            'line_scope': ['Scope here', ''],
+            'line_area': ['', 'Lobby'],
+            'line_package_group': ['tier', ''],
+            'line_package_tier': ['better', ''],
+            'line_package_recommended': ['1', '0'],
+            'line_hide_qty': ['1', '0'],
+            'line_hide_price': ['0', '0'],
+            'line_hide_lines': ['0', '0'],
+            'line_section_total_only': ['1', '0'],
+            'line_bundle_parent': ['', ''],
+        })
+        lines = quote.parse_lines_from_form(form)
+        self.assertEqual(lines[0]['package_group'], 'tier')
+        self.assertEqual(lines[0]['package_tier'], 'better')
+        self.assertTrue(lines[0]['package_recommended'])
+        self.assertTrue(lines[0]['hide_qty'])
+        self.assertTrue(lines[0]['section_total_only'])
+        self.assertEqual(lines[1]['area'], 'Lobby')
 
 
 

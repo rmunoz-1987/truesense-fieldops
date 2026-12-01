@@ -718,6 +718,219 @@ def section_membership(lines):
     return header_of, members
 
 
+
+def _truthy_flag(val):
+    return (val not in (None, '', 0, '0', 'false', 'False')) and bool(val)
+
+
+def catalog_bundle_of(row):
+    """Child parts that should be added when this catalog item is picked."""
+    try:
+        raw = row['bundle_json'] if row is not None and 'bundle_json' in row.keys() else ''
+    except Exception:
+        raw = (row or {}).get('bundle_json') if isinstance(row, dict) else ''
+    try:
+        data = json.loads(raw or '[]')
+    except Exception:
+        return []
+    if not isinstance(data, list):
+        return []
+    out = []
+    for part in data:
+        if not isinstance(part, dict):
+            continue
+        name = (part.get('name') or '').strip()
+        if not name:
+            continue
+        try:
+            ratio = float(part.get('qty_ratio') if part.get('qty_ratio') not in (None, '') else (part.get('qty') or 1))
+        except (TypeError, ValueError):
+            ratio = 1.0
+        out.append({
+            'name': name[:300],
+            'qty_ratio': ratio if ratio > 0 else 1.0,
+            'unit': (part.get('unit') or '')[:20],
+            'cost': part.get('cost') or 0,
+            'sell': part.get('sell') or 0,
+            'item_type': (part.get('item_type') or 'material')[:20],
+            'catalog_id': part.get('catalog_id') or None,
+            'taxable': bool(part.get('taxable')) if 'taxable' in part else ((part.get('item_type') or 'material') == 'material'),
+        })
+    return out
+
+
+
+def catalog_bundle_editor_html(parts):
+    """Office-only bundle child rows on a catalog item form."""
+    import fieldops_app as _fo
+    h = _fo.h
+    rows = list(parts or [])
+    rows.append({'name': '', 'qty_ratio': 1, 'cost': '', 'sell': '', 'item_type': 'labor', 'unit': ''})
+    bits = ['<details class="cat-bundle"><summary>Bundle parts</summary>',
+            '<p class="muted">When this item is added to a quote, these parts are added too. You can edit them on the quote after.</p>']
+    for part in rows:
+        typ = (part.get('item_type') or 'labor')
+        def sel(val, cur):
+            return ' selected' if val == cur else ''
+        cost = part.get('cost')
+        sell = part.get('sell')
+        bits.append(
+            '<div class="cat-bundle-row">'
+            '<input name="bundle_name" value="%s" placeholder="Part name">'
+            '<input name="bundle_qty" type="number" step="any" min="0" value="%s" title="Qty per parent" placeholder="Qty">'
+            '<select name="bundle_item_type">'
+            '<option value="material"%s>Product</option>'
+            '<option value="labor"%s>Labor</option>'
+            '<option value="service"%s>Service</option>'
+            '<option value="monthly"%s>Monthly</option>'
+            '</select>'
+            '<input name="bundle_cost" type="number" step="0.01" min="0" value="%s" placeholder="Cost">'
+            '<input name="bundle_sell" type="number" step="0.01" min="0" value="%s" placeholder="Price">'
+            '<input type="hidden" name="bundle_unit" value="%s">'
+            '<input type="hidden" name="bundle_catalog_id" value="%s">'
+            '</div>' % (
+                h(part.get('name') or ''),
+                h(('%g' % part['qty_ratio']) if part.get('qty_ratio') not in (None, '') else '1'),
+                sel('material', typ), sel('labor', typ), sel('service', typ), sel('monthly', typ),
+                h(('' if cost in (None, '') else '%g' % float(cost or 0))),
+                h(('' if sell in (None, '') else '%g' % float(sell or 0))),
+                h(part.get('unit') or ''),
+                h(str(part.get('catalog_id') or '')),
+            )
+        )
+    bits.append('</details>')
+    return ''.join(bits)
+
+
+def parse_bundle_from_form(form, prefix='bundle'):
+    """Read repeating bundle child fields from a catalog form."""
+    if not hasattr(form, 'getlist'):
+        return []
+    names = form.getlist(prefix + '_name')
+    qtys = form.getlist(prefix + '_qty')
+    costs = form.getlist(prefix + '_cost')
+    sells = form.getlist(prefix + '_sell')
+    types = form.getlist(prefix + '_item_type')
+    units = form.getlist(prefix + '_unit')
+    cids = form.getlist(prefix + '_catalog_id')
+    out = []
+    for i, name in enumerate(names):
+        name = (name or '').strip()
+        if not name:
+            continue
+        try:
+            qty = float(qtys[i] if i < len(qtys) and qtys[i] not in (None, '') else 1)
+        except (TypeError, ValueError):
+            qty = 1.0
+        try:
+            cost = float(costs[i] if i < len(costs) and costs[i] not in (None, '') else 0)
+        except (TypeError, ValueError):
+            cost = 0
+        try:
+            sell = float(sells[i] if i < len(sells) and sells[i] not in (None, '') else 0)
+        except (TypeError, ValueError):
+            sell = 0
+        typ = (types[i] if i < len(types) else 'material') or 'material'
+        out.append({
+            'name': name[:300],
+            'qty_ratio': qty if qty > 0 else 1.0,
+            'cost': cost,
+            'sell': sell,
+            'item_type': typ[:20],
+            'unit': (units[i] if i < len(units) else '') or '',
+            'catalog_id': int(cids[i]) if i < len(cids) and str(cids[i]).isdigit() else None,
+        })
+    return out
+
+
+def expand_catalog_pick(item, qty=1):
+    """Parent catalog line plus any bundle children, with quantities scaled by the pick qty."""
+    try:
+        qty = float(qty if qty not in (None, '') else 1)
+    except (TypeError, ValueError):
+        qty = 1.0
+    if qty <= 0:
+        qty = 1.0
+    parent = {
+        'name': (item.get('name') if isinstance(item, dict) else item['name']) or '',
+        'qty': qty,
+        'cost': item['cost'] if not isinstance(item, dict) else item.get('cost') or 0,
+        'sell': item['sell'] if not isinstance(item, dict) else item.get('sell') or 0,
+        'unit': (item['unit'] if not isinstance(item, dict) else item.get('unit')) or '',
+        'catalog_id': item['id'] if not isinstance(item, dict) else item.get('id') or item.get('catalog_id'),
+        'item_type': 'material',
+        'taxable': True,
+        'kind': 'item',
+    }
+    lines = [parent]
+    cid = parent['catalog_id']
+    for part in catalog_bundle_of(item):
+        child_qty = round(qty * float(part['qty_ratio'] or 1), 4)
+        typ = part.get('item_type') or 'material'
+        lines.append({
+            'name': part['name'],
+            'qty': child_qty,
+            'cost': part.get('cost') or 0,
+            'sell': part.get('sell') or 0,
+            'unit': part.get('unit') or '',
+            'catalog_id': part.get('catalog_id'),
+            'item_type': typ,
+            'taxable': typ == 'material',
+            'kind': 'item',
+            'bundle_parent': cid,
+        })
+    return lines
+
+
+def package_groups_info(lines):
+    """Pick-one groups keyed by package_group on section headers."""
+    groups = {}
+    for i, ln in enumerate(lines or []):
+        if (ln.get('kind') or '') != 'group':
+            continue
+        gid = (ln.get('package_group') or '').strip()
+        if not gid:
+            continue
+        rec = groups.setdefault(gid, {'id': gid, 'headers': [], 'recommended': None, 'tiers': {}})
+        rec['headers'].append(i)
+        tier = (ln.get('package_tier') or '').strip().lower() or ('tier%d' % len(rec['headers']))
+        rec['tiers'][tier] = i
+        if ln.get('package_recommended') and rec['recommended'] is None:
+            rec['recommended'] = i
+    for rec in groups.values():
+        if rec['recommended'] is None and rec['headers']:
+            rec['recommended'] = rec['headers'][0]
+    return groups
+
+
+def package_index_set(lines):
+    """Every line that belongs to a good/better/best (or other pick-one) package."""
+    header_of, members = section_membership(lines)
+    out = set()
+    for i, ln in enumerate(lines or []):
+        if (ln.get('kind') or '') == 'group' and (ln.get('package_group') or '').strip():
+            out.add(i)
+            out.update(members.get(i) or [])
+    return out
+
+
+def missing_package_picks(lines, selected):
+    sel = set(selected or [])
+    missing = []
+    for gid, info in package_groups_info(lines).items():
+        if not any(h in sel for h in info['headers']):
+            missing.append(gid)
+    return missing
+
+
+def default_package_selected(lines):
+    sel = set()
+    for info in package_groups_info(lines).values():
+        if info['recommended'] is not None:
+            sel.add(info['recommended'])
+    return sel
+
+
 def optional_line_indexes(lines):
     """Indexes of optional group headers, every line in those groups, and optional items."""
     _header_of, members = section_membership(lines)
@@ -764,15 +977,22 @@ def included_item(ln, i, selected, lines=None, opt_set=None, sel=None):
         return False
     if is_monthly_line(ln):
         return False
+    pkg_set = package_index_set(lines) if lines is not None else set()
     if sel is None and lines is not None:
-        sel = expand_selected(lines, selected)
+        # Office / list: recommended package only. Optionals stay out unless selected.
+        if selected is None:
+            sel = expand_selected(lines, default_package_selected(lines))
+        else:
+            sel = expand_selected(lines, selected)
     elif sel is None:
         sel = selected
     if opt_set is None and lines is not None:
         opt_set = optional_line_indexes(lines)
+    if i in pkg_set:
+        return sel is not None and i in sel
     optional = bool(ln.get('optional')) or (opt_set is not None and i in opt_set)
     if optional:
-        return sel is not None and i in sel
+        return selected is not None and sel is not None and i in sel
     return True
 
 
@@ -822,7 +1042,7 @@ def section_groups(lines, selected=None):
     return sections, after
 
 
-def section_breakdown(section, selected=None, tax_rate=DEFAULT_TAX_RATE, manual_quote_tax=False):
+def section_breakdown(section, selected=None, tax_rate=DEFAULT_TAX_RATE, manual_quote_tax=False, lines=None):
     mat = lab = svc = 0.0
     taxable_base = 0.0
     sec_optional = bool(section.get('optional') or (section.get('header') or {}).get('optional'))
@@ -836,7 +1056,7 @@ def section_breakdown(section, selected=None, tax_rate=DEFAULT_TAX_RATE, manual_
     for ln, i in zip(section.get('items') or [], section.get('indexes') or []):
         if sec_optional and not sec_selected:
             continue
-        if not included_item(ln, i, selected):
+        if not included_item(ln, i, selected, lines=lines):
             continue
         amt = line_amount(ln)
         typ = infer_item_type(ln)
@@ -1111,8 +1331,10 @@ def init_schema(conn):
                 'quote_date TEXT', 'valid_until_manual INTEGER DEFAULT 0',
                 'accepted_selected_json TEXT',
                 'archived INTEGER DEFAULT 0', 'archived_at TEXT', 'archived_by TEXT',
-                'milestones_json TEXT'):
+                'milestones_json TEXT',
+                'proposal_group_by TEXT'):
         _add_col(conn, 'quotes', col)
+    _add_col(conn, 'catalog_items', 'bundle_json TEXT')
     try:
         seed_default_terms(conn)
     except Exception:
@@ -1129,7 +1351,10 @@ def lines_of(row):
 
 
 def freeze_line(name, qty, cost, sell, optional=False, catalog_id=None, unit='', source='', plan_key='',
-                description='', kind='item', amount=None, taxable=False, qbo_line_id='', item_type='', hours=None, scope=''):
+                description='', kind='item', amount=None, taxable=False, qbo_line_id='', item_type='', hours=None, scope='',
+                area='', package_group='', package_tier='', package_recommended=False,
+                hide_qty=False, hide_price=False, hide_lines=False, section_total_only=False,
+                bundle_parent=''):
     kind = (kind or 'item') or 'item'
     try:
         qty = float(qty if qty is not None else 0)
@@ -1209,6 +1434,27 @@ def freeze_line(name, qty, cost, sell, optional=False, catalog_id=None, unit='',
     scope = (scope or '').strip()
     if scope:
         out['scope'] = scope[:2000]
+    area = (area or '').strip()
+    if area:
+        out['area'] = area[:80]
+    package_group = (package_group or '').strip()
+    if package_group:
+        out['package_group'] = package_group[:80]
+        tier = (package_tier or '').strip().lower()[:20]
+        if tier:
+            out['package_tier'] = tier
+        if package_recommended:
+            out['package_recommended'] = True
+    if hide_qty:
+        out['hide_qty'] = True
+    if hide_price:
+        out['hide_price'] = True
+    if hide_lines:
+        out['hide_lines'] = True
+    if section_total_only:
+        out['section_total_only'] = True
+    if bundle_parent not in (None, ''):
+        out['bundle_parent'] = str(bundle_parent)[:40]
     return out
 
 
@@ -1263,10 +1509,11 @@ def quote_totals(lines, selected=None, tax_amount=None, discount_amount=None, ta
             continue
         if is_monthly_line(ln):
             continue
+        if not included_item(ln, i, selected, lines=lines, opt_set=opt_set):
+            continue
         amt = line_amount(ln)
         if ln.get('optional') or i in opt_set:
-            if sel is not None and i in sel:
-                addons += amt
+            addons += amt
         else:
             base += amt
     subtotal = round(base + addons, 2)
@@ -1282,7 +1529,7 @@ def quote_totals(lines, selected=None, tax_amount=None, discount_amount=None, ta
                          'indexes': [i for i, ln in enumerate(lines or []) if included_item(ln, i, selected, lines=lines)],
                          'tax_lines': [], 'subtotal_line': None, 'header': None, 'optional': False}]
         for sec in sections:
-            tax += section_breakdown(sec, selected, tax_rate=rate, manual_quote_tax=False)['tax']
+            tax += section_breakdown(sec, selected, tax_rate=rate, manual_quote_tax=False, lines=lines)['tax']
         # selected optional add-ons that were pulled into after-total still need tax
         for i, ln in enumerate(lines or []):
             if included_item(ln, i, selected, lines=lines) and ln.get('taxable') and is_after_total_line(ln):
@@ -1337,10 +1584,12 @@ def quote_cost_totals(lines):
     """Cost, sell, margin and markup for the quote builder (office and estimator)."""
     cost = 0.0
     sell = 0.0
-    for ln in lines or []:
+    for i, ln in enumerate(lines or []):
         if (ln.get('kind') or 'item') not in ('item', ''):
             continue
         if is_monthly_line(ln):
+            continue
+        if not included_item(ln, i, None, lines=lines):
             continue
         try:
             qty = float(ln.get('qty') or 0)
@@ -1456,6 +1705,11 @@ def _apply_quote_meta(conn, quote_id, data):
     if 'milestones' in data and 'milestones_json' in cols:
         miles = parse_milestones(data.get('milestones')) or default_milestones()
         sets.append('milestones_json=?'); args.append(json.dumps(miles))
+    if 'proposal_group_by' in data and 'proposal_group_by' in cols:
+        val = (data.get('proposal_group_by') or 'system').strip().lower()
+        if val not in ('system', 'area'):
+            val = 'system'
+        sets.append('proposal_group_by=?'); args.append(val)
     if not sets:
         return
     args.append(quote_id)
@@ -1486,7 +1740,16 @@ def save_quote(conn, data, quote_id=None, created_by=''):
             description=desc, kind=kind, amount=ln.get('amount'),
             taxable=bool(ln.get('taxable')), qbo_line_id=ln.get('qbo_line_id') or '',
             item_type=ln.get('item_type') or '', hours=ln.get('hours'),
-            scope=ln.get('scope') or ''))
+            scope=ln.get('scope') or '',
+            area=ln.get('area') or '',
+            package_group=ln.get('package_group') or '',
+            package_tier=ln.get('package_tier') or '',
+            package_recommended=bool(ln.get('package_recommended')),
+            hide_qty=bool(ln.get('hide_qty')),
+            hide_price=bool(ln.get('hide_price')),
+            hide_lines=bool(ln.get('hide_lines')),
+            section_total_only=bool(ln.get('section_total_only')),
+            bundle_parent=ln.get('bundle_parent') or ''))
     if not frozen:
         return None, 'Add at least one line.'
     tot = quote_totals(
@@ -1612,11 +1875,12 @@ def accept_quote(conn, quote, selected, name, signature, ip, fo=None):
         discount_amount=_rowcol(quote, 'qbo_discount_amount', None),
         tax_rate=quote_tax_rate(quote))
     when = now_iso()
-    # Drop unticked add-ons and unticked optional sections from the accepted snapshot
+    # Drop unticked add-ons, optional sections, and unpicked package tiers.
     opt_set = optional_line_indexes(lines)
+    pkg_set = package_index_set(lines)
     kept = []
     for i, ln in enumerate(lines):
-        if (ln.get('optional') or i in opt_set) and i not in selected:
+        if (ln.get('optional') or i in opt_set or i in pkg_set) and i not in selected:
             continue
         kept.append(ln)
     conn.execute(
@@ -2039,15 +2303,15 @@ def proposal_model(row, decorated, selected=None):
         header = sec.get('header') or {}
         optional = bool(sec.get('optional') or header.get('optional'))
         header_idx = sec.get('header_idx')
-        # Show the option's own Product/Labor amounts even before it is ticked.
+        # Show an option or package card's own Product/Labor even when it is not the active pick.
         display_sel = selected
-        if optional:
+        if optional or (header.get('package_group') or '').strip():
             display_sel = set(selected or [])
             if header_idx is not None:
                 display_sel.add(header_idx)
             display_sel.update(sec.get('indexes') or [])
         br = section_breakdown(sec, selected=display_sel, tax_rate=rate if not manual else 0,
-                               manual_quote_tax=manual)
+                               manual_quote_tax=manual, lines=raw)
         name = (sec.get('name') or '').strip() or 'Section'
         if name == 'Section' and sec.get('subtotal_line'):
             name = (sec['subtotal_line'].get('name') or name)
@@ -2067,6 +2331,13 @@ def proposal_model(row, decorated, selected=None):
             'subtotal_amount': sub_ln.get('amount') or sub_ln.get('line_total') or 0,
             'show_subtotal': sub_idx is not None and sub_idx in visible,
         }
+        rec['hide_qty'] = bool(header.get('hide_qty'))
+        rec['hide_price'] = bool(header.get('hide_price'))
+        rec['section_total_only'] = bool(header.get('section_total_only') or header.get('hide_lines'))
+        rec['hide_lines'] = rec['section_total_only']
+        rec['package_group'] = (header.get('package_group') or '').strip()
+        rec['package_tier'] = (header.get('package_tier') or '').strip().lower()
+        rec['package_recommended'] = bool(header.get('package_recommended'))
         (option_secs if optional else required).append(rec)
     option_lines, monthly_lines, after_notes = [], [], []
     for e in after:
@@ -2080,7 +2351,70 @@ def proposal_model(row, decorated, selected=None):
             option_lines.append(ln)
         else:
             after_notes.append(ln)
-    return required, option_secs, option_lines, monthly_lines, after_notes
+    packages, kept = [], []
+    grouped = {}
+    for rec in required:
+        gid = rec.get('package_group') or ''
+        if not gid:
+            kept.append(rec)
+            continue
+        g = grouped.setdefault(gid, {'id': gid, 'tiers': []})
+        g['tiers'].append(rec)
+    required = kept
+    tier_order = {'good': 0, 'better': 1, 'best': 2}
+    for g in grouped.values():
+        g['tiers'].sort(key=lambda r: (tier_order.get(r.get('package_tier') or '', 9), r.get('name') or ''))
+        if not any(t.get('package_recommended') for t in g['tiers']) and g['tiers']:
+            g['tiers'][0]['package_recommended'] = True
+        packages.append(g)
+    if proposal_group_by_of(row) == 'area':
+        required = regroup_sections_by_area(required)
+    return required, option_secs, option_lines, monthly_lines, after_notes, packages
+
+
+def proposal_group_by_of(row):
+    try:
+        val = (row['proposal_group_by'] or '') if row is not None and 'proposal_group_by' in row.keys() else ''
+    except Exception:
+        val = ''
+    return 'area' if (val or '').strip().lower() == 'area' else 'system'
+
+
+def regroup_sections_by_area(sections):
+    """Client view: same items, grouped by the Area field instead of the system section."""
+    order, by = [], {}
+    for sec in sections or []:
+        for ln in sec.get('item_list') or []:
+            area = (ln.get('area') or '').strip() or 'Other'
+            if area not in by:
+                by[area] = {
+                    'name': area, 'scope': '', 'optional': False, 'header_idx': None,
+                    'product': 0.0, 'labor': 0.0, 'tax': 0.0, 'total': 0.0,
+                    'item_list': [], 'subtotal_name': '', 'subtotal_amount': 0, 'show_subtotal': False,
+                    'hide_qty': False, 'hide_price': False, 'hide_lines': False,
+                    'section_total_only': False, 'package_group': '', 'package_tier': '',
+                    'package_recommended': False,
+                }
+                order.append(area)
+            rec = by[area]
+            rec['item_list'].append(ln)
+            typ = infer_item_type(ln)
+            try:
+                amt = float(ln.get('amt_value') if ln.get('amt_value') not in (None, '') else line_amount(ln))
+            except (TypeError, ValueError):
+                amt = 0.0
+            if typ in ('labor', 'service'):
+                rec['labor'] += amt
+            else:
+                rec['product'] += amt
+    out = []
+    for area in order:
+        rec = by[area]
+        rec['product'] = round(rec['product'], 2)
+        rec['labor'] = round(rec['labor'], 2)
+        rec['total'] = round(rec['product'] + rec['labor'], 2)
+        out.append(rec)
+    return out
 
 
 def trailing_duplicate_subtotal_index(lines, subtotal):
@@ -2206,6 +2540,15 @@ def parse_lines_from_form(form, catalog=None):
     types = form.getlist('line_item_type') if hasattr(form, 'getlist') else []
     hours_list = form.getlist('line_hours') if hasattr(form, 'getlist') else []
     scopes = form.getlist('line_scope') if hasattr(form, 'getlist') else []
+    areas = form.getlist('line_area') if hasattr(form, 'getlist') else []
+    pkg_groups = form.getlist('line_package_group') if hasattr(form, 'getlist') else []
+    pkg_tiers = form.getlist('line_package_tier') if hasattr(form, 'getlist') else []
+    pkg_recs = form.getlist('line_package_recommended') if hasattr(form, 'getlist') else []
+    hide_qtys = form.getlist('line_hide_qty') if hasattr(form, 'getlist') else []
+    hide_prices = form.getlist('line_hide_price') if hasattr(form, 'getlist') else []
+    hide_lines = form.getlist('line_hide_lines') if hasattr(form, 'getlist') else []
+    total_onlys = form.getlist('line_section_total_only') if hasattr(form, 'getlist') else []
+    bundle_parents = form.getlist('line_bundle_parent') if hasattr(form, 'getlist') else []
     # New editor sends a 0/1 flag per line. Older forms sent checked indexes or line_optional_%d.
     use_flag_lists = (
         len(opts) == len(names) and all((v or '0') in ('0', '1', 'on', 'true', 'True', '') for v in opts)
@@ -2236,12 +2579,23 @@ def parse_lines_from_form(form, catalog=None):
             optional = (opts[i] or '') in ('1', 'on', 'true', 'True')
         else:
             optional = (str(i) in opt_set) or (form.get('line_optional_%d' % i) == '1')
+        def _flag_at(lst):
+            return i < len(lst) and (lst[i] or '') in ('1', 'on', 'true', 'True')
         lines.append({
             'name': name, 'qty': qty, 'cost': cost, 'sell': sell,
             'optional': optional, 'catalog_id': int(cid) if str(cid).isdigit() else None,
             'unit': unit, 'description': desc, 'kind': kind,
             'amount': amount or None, 'taxable': taxable,
             'item_type': typ, 'hours': hours_val, 'scope': scope_val,
+            'area': (areas[i] if i < len(areas) else '') or '',
+            'package_group': (pkg_groups[i] if i < len(pkg_groups) else '') or '',
+            'package_tier': (pkg_tiers[i] if i < len(pkg_tiers) else '') or '',
+            'package_recommended': _flag_at(pkg_recs),
+            'hide_qty': _flag_at(hide_qtys),
+            'hide_price': _flag_at(hide_prices),
+            'hide_lines': _flag_at(hide_lines),
+            'section_total_only': _flag_at(total_onlys),
+            'bundle_parent': (bundle_parents[i] if i < len(bundle_parents) else '') or '',
         })
     return lines
 
@@ -2270,6 +2624,9 @@ def quote_fields_from_form(form):
     miles = parse_milestones_from_form(form)
     if miles is not None:
         data['milestones'] = miles
+    group_by = (form.get('proposal_group_by') or '').strip().lower()
+    if group_by in ('system', 'area'):
+        data['proposal_group_by'] = group_by
     return data
 
 
@@ -2442,11 +2799,12 @@ def register(fo):
                     if sell <= 0:
                         sell = sell_from_cost(cost)
                     when = now_iso()
-                    conn.execute(
-                        'INSERT INTO catalog_items (name,sku,unit,category,cost,sell,active,created_at,updated_at) VALUES (?,?,?,?,?,?,1,?,?)',
+                    cur = conn.execute(
+                        'INSERT INTO catalog_items (name,sku,unit,category,cost,sell,active,created_at,updated_at,bundle_json) VALUES (?,?,?,?,?,?,1,?,?,?)',
                         (name[:200], (request.form.get('sku') or '').strip()[:40],
                          (request.form.get('unit') or '').strip()[:20],
-                         (request.form.get('category') or '').strip()[:80], cost, sell, when, when))
+                         (request.form.get('category') or '').strip()[:80], cost, sell, when, when,
+                         json.dumps(parse_bundle_from_form(request.form))))
                     conn.commit(); msg = 'Item added. Sell price is frozen on a quote when you add it there.'
             elif action == 'save' and request.form.get('id'):
                 try:
@@ -2459,12 +2817,12 @@ def register(fo):
                     sell = sell_from_cost(cost)
                 if cid:
                     conn.execute(
-                        'UPDATE catalog_items SET name=?,sku=?,unit=?,category=?,cost=?,sell=?,updated_at=? WHERE id=?',
+                        'UPDATE catalog_items SET name=?,sku=?,unit=?,category=?,cost=?,sell=?,updated_at=?,bundle_json=? WHERE id=?',
                         ((request.form.get('name') or '').strip()[:200],
                          (request.form.get('sku') or '').strip()[:40],
                          (request.form.get('unit') or '').strip()[:20],
                          (request.form.get('category') or '').strip()[:80],
-                         cost, sell, now_iso(), cid))
+                         cost, sell, now_iso(), json.dumps(parse_bundle_from_form(request.form)), cid))
                     conn.commit(); msg = 'Saved.'
             elif action in ('off', 'on') and request.form.get('id'):
                 try:
@@ -2538,7 +2896,7 @@ def register(fo):
                     body += '<button class="plat-btn plat-btn-ghost" type="submit" name="action" value="off">Off</button>'
                 else:
                     body += '<button class="plat-btn plat-btn-ghost" type="submit" name="action" value="on">On</button>'
-                body += '</span></form>'
+                body += '</span>' + catalog_bundle_editor_html(catalog_bundle_of(r)) + '</form>'
             body += '</div></div>'
         else:
             body += '<div class="muted">The catalog is empty.</div>'
@@ -2589,8 +2947,9 @@ def register(fo):
             c['id'], ' selected' if str(c['id']) == str(vals.get('company_id') or '') else '', h(c['name']))
             for c in companies)
         cat_opts = ''.join(
-            '<option value="%d" data-sell="%s" data-cost="%s" data-unit="%s">%s%s</option>' % (
+            '<option value="%d" data-sell="%s" data-cost="%s" data-unit="%s" data-bundle="%s">%s%s</option>' % (
                 c['id'], c['sell'] or 0, c['cost'] or 0, h(c['unit'] or ''),
+                h(json.dumps(catalog_bundle_of(c), separators=(',', ':'))),
                 h(c['name']), (' · ' + money(c['sell'])) if c['sell'] else '')
             for c in catalog)
         qbo_doc = (vals.get('qbo_doc_number') or '').strip()
@@ -2601,6 +2960,14 @@ def register(fo):
         today = date.today().isoformat()
         qdate = (vals.get('quote_date') or today)[:10]
         vu_manual = 1 if vals.get('valid_until_manual') in (1, '1', True, 'true') else 0
+        group_by = (vals.get('proposal_group_by') or 'system')
+        if group_by not in ('system', 'area'):
+            group_by = 'system'
+        group_by_opts = (
+            '<option value="system"%s>By system</option><option value="area"%s>By area</option>' % (
+                ' selected' if group_by == 'system' else '',
+                ' selected' if group_by == 'area' else '')
+        )
         vuntil = (vals.get('valid_until') or add_days(qdate, VALID_DAYS) or add_days(today, VALID_DAYS))[:10]
         try:
             trate = float(vals.get('tax_rate') or tax_rate_percent(DEFAULT_TAX_RATE))
@@ -2612,6 +2979,23 @@ def register(fo):
             '<button type="button" data-template="%s">%s</button>' % (h(t.get('body') or ''), h(t.get('title') or 'Template'))
             for t in templates
         )
+
+        def extra_inputs(ln, skip=()):
+            def hv(name, val):
+                if name in skip:
+                    return ''
+                return '<input type="hidden" name="%s" value="%s">' % (name, h('' if val in (None, False) else ('1' if val is True else str(val))))
+            return (
+                hv('line_area', ln.get('area'))
+                + hv('line_package_group', ln.get('package_group'))
+                + hv('line_package_tier', ln.get('package_tier'))
+                + hv('line_package_recommended', '1' if ln.get('package_recommended') else '0')
+                + hv('line_hide_qty', '1' if ln.get('hide_qty') else '0')
+                + hv('line_hide_price', '1' if ln.get('hide_price') else '0')
+                + hv('line_hide_lines', '1' if ln.get('hide_lines') else '0')
+                + hv('line_section_total_only', '1' if ln.get('section_total_only') else '0')
+                + hv('line_bundle_parent', ln.get('bundle_parent') or '')
+            )
 
         def hidden_row(ln):
             kind = ln.get('kind') or 'item'
@@ -2634,92 +3018,108 @@ def register(fo):
                 '<input type="hidden" name="line_item_type" value="">'
                 '<input type="hidden" name="line_hours" value="">'
                 '<input type="hidden" name="line_scope" value="">'
+                '%s'
                 '</div>' % (
                     h(kind), h(ln.get('name') or ''), h(ln.get('description') or ''),
                     ln.get('qty') if ln.get('qty') not in (None, '') else 0,
                     (('%g' % ln['cost']) if ln.get('cost') not in (None, '') else ''),
                     sell_s, h(str(ln.get('catalog_id') or '')), h(ln.get('unit') or ''),
-                    h(kind), h(amt_s))
+                    h(kind), h(amt_s), extra_inputs(ln))
             )
 
         def item_row(ln):
             typ = infer_item_type(ln) or 'material'
-            if typ == 'monthly':
+            if typ == 'monthly' or is_monthly_line(ln):
                 typ = 'monthly'
-            taxable = '1' if ln.get('taxable') else '0'
             optional = '1' if ln.get('optional') else '0'
+            taxable = '1' if ln.get('taxable') else '0'
+            qty = ln.get('qty')
+            qty_s = ('' if qty in (None, '') else ('%g' % qty))
             sell_val = ln.get('sell')
-            sell_s = ('%.6g' % float(sell_val)) if sell_val not in (None, '') else ''
-            cost_s = (('%g' % ln['cost']) if ln.get('cost') not in (None, '') else '')
-            qty = ln.get('qty') if ln.get('qty') not in (None, '') else 1
+            sell_s = ('' if sell_val in (None, '') else ('%.6g' % float(sell_val)))
+            cost_val = ln.get('cost')
+            cost_s = ('' if cost_val in (None, '') else ('%g' % cost_val))
+            hours_s = '' if ln.get('hours') in (None, '', 0, 0.0) else ('%g' % ln.get('hours'))
+            amt_s = '' if ln.get('amount') in (None, '') else ('%g' % ln.get('amount'))
             try:
                 ext = money(round(float(qty or 0) * float(sell_val or 0), 2))
             except (TypeError, ValueError):
-                ext = '$0.00'
-            amt_s = '' if ln.get('amount') in (None, '') else ('%g' % ln.get('amount'))
-            hours_s = ''
-            if ln.get('hours') not in (None, '', 0, '0'):
-                try:
-                    hv = float(ln.get('hours'))
-                    hours_s = ('%g' % hv) if hv else ''
-                except (TypeError, ValueError):
-                    hours_s = ''
-            cost_cell = (
-                '<td class="qe-num"><input name="line_cost" type="number" step="0.01" min="0" value="%s"></td>' % cost_s
-                if show_cost else
-                '<td class="qe-hidden"><input type="hidden" name="line_cost" value="%s"></td>' % cost_s
-            )
-            def opt(val, label):
+                ext = money(0)
+            def typ_opt(val, label):
                 return '<option value="%s"%s>%s</option>' % (val, ' selected' if typ == val else '', label)
+            cost_input = (
+                '<label>Cost <input name="line_cost" type="number" step="0.01" min="0" value="%s"></label>' % cost_s
+                if show_cost else '<input type="hidden" name="line_cost" value="%s">' % cost_s
+            )
             return (
-                '<tr data-line data-kind="item">'
-                '<td class="qe-num"><input name="line_qty" type="number" step="any" min="0" value="%s"></td>'
-                '<td class="qe-desc"><input name="line_name" value="%s" placeholder="Item">'
-                '<textarea name="line_description" rows="1" placeholder="Description">%s</textarea></td>'
-                '<td class="qe-unit"><input name="line_unit" value="%s" placeholder="Unit"></td>'
-                '<td class="qe-num qe-hrs"><input name="line_hours" type="number" step="any" min="0" value="%s" title="Hours (office only)"></td>'
-                '%s'
-                '<td class="qe-num"><input name="line_sell" type="number" step="any" min="0" value="%s"%s></td>'
+                '<tr class="qe-line" data-line data-kind="item">'
+                '<td class="qe-grip"><button type="button" class="qe-drag" draggable="true" title="Drag to reorder" aria-label="Drag">::</button>'
+                '<button type="button" class="qe-up" title="Move up">Up</button>'
+                '<button type="button" class="qe-down" title="Move down">Down</button></td>'
+                '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="%s"></td>'
+                '<td class="qe-desc"><input name="line_name" value="%s" placeholder="Description">'
+                '<textarea name="line_description" rows="1" placeholder="Notes">%s</textarea></td>'
+                '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="%s"%s></td>'
                 '<td class="qe-ext">%s</td>'
-                '<td class="qe-type"><select name="line_item_type">%s%s%s%s</select></td>'
-                '<td class="qe-check"><input type="checkbox" data-taxable-box value="1"%s>'
-                '<input type="hidden" name="line_taxable" value="%s"></td>'
-                '<td class="qe-check"><input type="checkbox" data-optional-box value="1"%s>'
-                '<input type="hidden" name="line_optional" value="%s"></td>'
                 '<td class="qe-row-actions">'
-                '<button type="button" class="qe-dup-row" title="Duplicate this row">Dup</button>'
-                '<button type="button" class="qe-del-row" title="Remove this row">X</button>'
+                '<button type="button" class="qe-toggle" aria-expanded="false">Details</button>'
+                '<button type="button" class="qe-dup-row" title="Duplicate this row">Duplicate</button>'
+                '<button type="button" class="qe-del-row" title="Remove this row">Remove</button>'
                 '<input type="hidden" name="line_catalog_id" value="%s">'
                 '<input type="hidden" name="line_kind" value="item">'
                 '<input type="hidden" name="line_amount" value="%s">'
                 '<input type="hidden" name="line_scope" value="">'
+                '%s'
+                '</td>'
+                '<td class="qe-expand" hidden>'
+                '%s'
+                '<label>Unit <input name="line_unit" value="%s" placeholder="ea"></label>'
+                '<label>Hours <input name="line_hours" type="number" step="any" min="0" value="%s"></label>'
+                '<label>Type <select name="line_item_type">%s%s%s%s</select></label>'
+                '<label class="qe-check"><input type="checkbox" data-taxable-box value="1"%s> Tax'
+                '<input type="hidden" name="line_taxable" value="%s"></label>'
+                '<label class="qe-check"><input type="checkbox" data-optional-box value="1"%s> Optional'
+                '<input type="hidden" name="line_optional" value="%s"></label>'
+                '<label>Area <input name="line_area" value="%s" placeholder="Area or room" data-area-box></label>'
+                '<label class="qe-check"><input type="checkbox" data-monthly-box value="1"%s> Monthly</label>'
                 '</td></tr>' % (
-                    qty, h(ln.get('name') or ''), h(ln.get('description') or ''), h(ln.get('unit') or ''), hours_s,
-                    cost_cell, sell_s, ' placeholder="Rate / mo"' if typ == 'monthly' else '', ext,
-                    opt('material', 'Material'), opt('labor', 'Labor'), opt('service', 'Service'), opt('monthly', 'Monthly'),
+                    qty_s, h(ln.get('name') or ''), h(ln.get('description') or ''),
+                    sell_s, ' placeholder="Rate / mo"' if typ == 'monthly' else '',
+                    ext, h(str(ln.get('catalog_id') or '')), h(amt_s),
+                    extra_inputs({k: ln.get(k) for k in (
+                        'package_group', 'package_tier', 'package_recommended',
+                        'hide_qty', 'hide_price', 'hide_lines', 'section_total_only',
+                        'bundle_parent')}, skip=('line_area',)),
+                    cost_input, h(ln.get('unit') or ''), hours_s,
+                    typ_opt('material', 'Product'), typ_opt('labor', 'Labor'),
+                    typ_opt('service', 'Service'), typ_opt('monthly', 'Monthly'),
                     ' checked' if taxable == '1' else '', taxable,
                     ' checked' if optional == '1' else '', optional,
-                    h(str(ln.get('catalog_id') or '')), h(amt_s))
+                    h(ln.get('area') or ''),
+                    ' checked' if typ == 'monthly' else '')
             )
 
         def table_head():
-            return ('<thead><tr><th>Qty</th><th>Item</th><th>Unit</th><th>Hrs</th>'
-                    + ('<th>Cost</th>' if show_cost else '')
-                    + '<th>Sell</th><th>Ext</th><th>Type</th><th>Tax</th><th>Opt</th><th></th></tr></thead>')
+            return ('<thead><tr><th class="qe-grip"></th><th>Qty</th><th>Description</th>'
+                    '<th>Unit price</th><th>Total</th><th></th></tr></thead>')
 
         def section_block(sec, open_first=False):
             br = section_breakdown(sec, selected=None, tax_rate=trate / 100.0 if trate > 1 else trate,
-                                   manual_quote_tax=has_manual_tax_lines(lines))
+                                   manual_quote_tax=has_manual_tax_lines(lines), lines=lines)
             name = sec.get('name') or 'Section'
             hidden = ''.join(hidden_row(e['line']) for e in (sec.get('tax_lines') or []))
             if sec.get('subtotal_line'):
                 hidden += hidden_row(sec['subtotal_line'])
             body_rows = ''.join(item_row(ln) for ln in (sec.get('items') or []) if (ln.get('kind') or 'item') in ('item', '', 'monthly'))
-            # text notes that stayed in the section
             notes = ''.join(hidden_row(ln) if (ln.get('kind') or '') not in ('item', '', 'monthly') else ''
                             for ln in (sec.get('items') or []))
-            sec_opt = '1' if (sec.get('optional') or (sec.get('header') or {}).get('optional')) else '0'
-            scope = h((sec.get('header') or {}).get('scope') or '')
+            header = sec.get('header') or {}
+            sec_opt = '1' if (sec.get('optional') or header.get('optional')) else '0'
+            scope = h(header.get('scope') or '')
+            pkg = h(header.get('package_group') or '')
+            tier = (header.get('package_tier') or '').strip().lower()
+            def tier_opt(val, label):
+                return '<option value="%s"%s>%s</option>' % (val, ' selected' if tier == val else '', label)
             hours_sum = 0.0
             for ln in (sec.get('items') or []):
                 try:
@@ -2729,7 +3129,9 @@ def register(fo):
             hrs_lab = ('%g' % hours_sum) if hours_sum else '0'
             return (
                 '<details class="qe-sec%s"%s>'
-                '<summary class="qe-sec-head"><div class="qe-sec-title">'
+                '<summary class="qe-sec-head">'
+                '<button type="button" class="qe-drag qe-sec-drag" draggable="true" title="Drag to reorder" aria-label="Drag section">::</button>'
+                '<div class="qe-sec-title">'
                 '<span data-line data-kind="group">'
                 '<input type="hidden" name="line_description" value="">'
                 '<input type="hidden" name="line_qty" value="0">'
@@ -2743,8 +3145,18 @@ def register(fo):
                 '<input type="hidden" name="line_optional" value="%s">'
                 '<input type="hidden" name="line_item_type" value="">'
                 '<input type="hidden" name="line_hours" value="">'
+                '<input type="hidden" name="line_area" value="">'
+                '<input type="hidden" name="line_bundle_parent" value="">'
                 '<input name="line_name" value="%s" placeholder="Section name">'
-                '<input name="line_scope" class="qe-scope" value="%s" placeholder="Short scope for the client"></span></div>'
+                '<input name="line_scope" class="qe-scope" value="%s" placeholder="Short scope for the client">'
+                '<input type="hidden" name="line_package_group" value="%s" data-pkg-group>'
+                '<input type="hidden" name="line_package_tier" value="%s" data-pkg-tier>'
+                '<input type="hidden" name="line_package_recommended" value="%s" data-pkg-rec>'
+                '<input type="hidden" name="line_hide_qty" value="%s" data-hide-qty>'
+                '<input type="hidden" name="line_hide_price" value="%s" data-hide-price>'
+                '<input type="hidden" name="line_hide_lines" value="%s" data-hide-lines>'
+                '<input type="hidden" name="line_section_total_only" value="%s" data-total-only>'
+                '</span></div>'
                 '<div class="qe-sec-meta">'
                 '<span class="qe-count">%s</span>'
                 '<span class="qe-mat">Product %s</span>'
@@ -2753,14 +3165,32 @@ def register(fo):
                 '<span class="qe-sec-tax">Tax %s</span>'
                 '<b class="qe-sec-total">%s</b>'
                 '<span class="qe-sec-actions">'
+                '<button type="button" class="qe-up" title="Move section up">Up</button>'
+                '<button type="button" class="qe-down" title="Move section down">Down</button>'
                 '%s'
-                '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate section</button>'
+                '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate</button>'
                 '</span></div></summary>'
-                '<div class="qe-sec-body"><table class="qe-table">%s<tbody>%s</tbody></table>'
+                '<div class="qe-sec-body">'
+                '<div class="qe-sec-tools" onclick="event.stopPropagation()">'
+                '<label>Package <input data-pkg-group-box value="%s" placeholder="Name to group Good / Better / Best"></label>'
+                '<label>Tier <select data-pkg-tier-box>%s%s%s%s</select></label>'
+                '<label class="qe-check"><input type="checkbox" data-pkg-rec-box value="1"%s> Recommended</label>'
+                '<label class="qe-check"><input type="checkbox" data-hide-qty-box value="1"%s> Hide qty</label>'
+                '<label class="qe-check"><input type="checkbox" data-hide-price-box value="1"%s> Hide unit price</label>'
+                '<label class="qe-check"><input type="checkbox" data-total-only-box value="1"%s> Show section total only</label>'
+                '</div>'
+                '<table class="qe-table">%s<tbody>%s</tbody></table>'
+                '<button type="button" class="qe-add-line">+ Add line</button>'
                 '<div class="qe-hidden-lines">%s%s</div></div></details>' % (
                     ' qe-sec-optional' if sec_opt == '1' else '',
                     ' open' if open_first else '',
                     sec_opt, h(name), scope,
+                    pkg, h(tier),
+                    '1' if header.get('package_recommended') else '0',
+                    '1' if header.get('hide_qty') else '0',
+                    '1' if header.get('hide_price') else '0',
+                    '1' if header.get('hide_lines') else '0',
+                    '1' if header.get('section_total_only') else '0',
                     '%d item%s' % (br['count'], '' if br['count'] == 1 else 's'),
                     money(br['materials']),
                     money(money_tax(float(br['labor'] or 0) + float(br['services'] or 0))),
@@ -2769,6 +3199,13 @@ def register(fo):
                     ('<label class="qe-sec-opt" onclick="event.stopPropagation()">'
                      '<input type="checkbox" data-section-optional value="1" checked> Optional</label>')
                     if sec_opt == '1' else '',
+                    pkg,
+                    tier_opt('', 'None'), tier_opt('good', 'Good'),
+                    tier_opt('better', 'Better'), tier_opt('best', 'Best'),
+                    ' checked' if header.get('package_recommended') else '',
+                    ' checked' if header.get('hide_qty') else '',
+                    ' checked' if header.get('hide_price') else '',
+                    ' checked' if (header.get('section_total_only') or header.get('hide_lines')) else '',
                     table_head(), body_rows, hidden, notes)
             )
 
@@ -2780,7 +3217,8 @@ def register(fo):
                 '<details class="qe-sec" id="%s"%s>'
                 '<summary class="qe-sec-head"><div class="qe-sec-title"><b>%s</b></div>'
                 '<div class="qe-sec-meta"><span class="muted">%s</span></div></summary>'
-                '<div class="qe-sec-body"><table class="qe-table">%s<tbody>%s</tbody></table></div></details>' % (
+                '<div class="qe-sec-body"><table class="qe-table">%s<tbody>%s</tbody></table>'
+                '<button type="button" class="qe-add-line">+ Add line</button></div></details>' % (
                     eid, ' open' if rows else '', title, note, table_head(), body)
             )
 
@@ -2803,9 +3241,10 @@ def register(fo):
                 lab = lab + ' · ' + money(c['sell'])
             fav_chips += (
                 '<span class="fav-chip-wrap">'
-                '<button type="button" class="plat-btn plat-btn-ghost fav-chip" data-id="%s" data-sell="%s" data-cost="%s" data-unit="%s" data-name="%s" onclick="foAddFav(this)">%s</button>'
+                '<button type="button" class="plat-btn plat-btn-ghost fav-chip" data-id="%s" data-sell="%s" data-cost="%s" data-unit="%s" data-name="%s" data-bundle="%s" onclick="foAddFav(this)">%s</button>'
                 '<button type="button" class="fav-btn on" data-kind="catalog" data-key="%s" title="Remove favorite" onclick="foUnstarCat(this)">&#9733;</button></span>'
-                % (c['id'], c['sell'] or 0, c['cost'] or 0, h(c['unit'] or ''), h(c['name'] or ''), lab, c['id'])
+                % (c['id'], c['sell'] or 0, c['cost'] or 0, h(c['unit'] or ''), h(c['name'] or ''),
+                   h(json.dumps(catalog_bundle_of(c), separators=(',', ':'))), lab, c['id'])
             )
         fav_block = (
             '<div id="fav-catalog" class="fav-catalog">'
@@ -2873,6 +3312,7 @@ def register(fo):
             '<label>Quote date<input type="date" name="quote_date" id="quote_date" value="%s"></label>'
             '<label>Valid until<input type="date" name="valid_until" id="valid_until" value="%s"></label>'
             '<label>Tax rate (%%)<input type="number" name="tax_rate" id="tax_rate" step="0.01" min="0" value="%s"></label>'
+            '<label>Client view<select name="proposal_group_by">%s</select></label>'
             '</div>'
             '<input type="hidden" name="valid_until_manual" id="valid_until_manual" value="%s">'
             '<label>Notes (shown on the client link)</label><textarea name="notes" rows="3">%s</textarea>%s'
@@ -2883,7 +3323,6 @@ def register(fo):
             '<div class="qe-search"><label>Find an item<input type="search" id="qe-search" placeholder="Search items"></label></div>'
             '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddSection()">Add section</button>'
             '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddOptionalSection()">Add optional section</button>'
-            '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddBlank()">Add blank line</button>'
             '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddMonthly()">Add monthly item</button>'
             '</div>'
             '<div class="plat-row" style="align-items:flex-end"><div style="flex:2"><label>Add from catalog</label>'
@@ -2922,6 +3361,7 @@ def register(fo):
                 h(str(vals.get('opportunity_id') or '')), h(str(vals.get('job_id') or '')),
                 h(str(vals.get('parent_id') or '')),
                 h(qdate), h(vuntil), h(('%g' % trate)),
+                group_by_opts,
                 '1' if vu_manual else '0',
                 h(strip_import_scope_note(vals.get('notes') or '')),
                 qbo_banner, tmpl_btns, h(vals.get('clarifications') or ''),
@@ -2974,6 +3414,7 @@ def register(fo):
             'valid_until_manual': request.form.get('valid_until_manual') or '0',
             'tax_rate': request.form.get('tax_rate') or '',
             'milestones': parse_milestones_from_form(request.form) or default_milestones(),
+            'proposal_group_by': request.form.get('proposal_group_by') or 'system',
         }
         form = _editor(conn, vals, '/quotes/new', 'Save quote', companies, catalog)
         conn.close()
@@ -3099,6 +3540,7 @@ def register(fo):
             'milestones': milestones_of(row),
             'qbo_tax_amount': _rowcol(row, 'qbo_tax_amount', None),
             'qbo_discount_amount': _rowcol(row, 'qbo_discount_amount', None),
+            'proposal_group_by': proposal_group_by_of(row),
         }
         body = ''
         archived = quote_is_archived(row)
@@ -3384,6 +3826,23 @@ details.terms[open] summary:after{content:"Hide"}
 .pay-table th,.pay-table td{text-align:left;padding:8px 0;border-bottom:1px solid #eee}
 .pay-table .amt{text-align:right;white-space:nowrap}
 @media print{.prop-sticky{display:none !important}}
+.prop-gbb-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:12px 0 20px}
+.prop-gbb-card{display:block;position:relative;border:1px solid #ddd;border-radius:14px;padding:16px 16px 14px;background:#fff;cursor:pointer}
+.prop-gbb-card.is-recommended{border-color:var(--accent,#14332a);box-shadow:0 0 0 2px var(--accent,#14332a)}
+.prop-gbb-badge{position:absolute;top:-10px;right:12px;background:var(--accent,#14332a);color:#fff;font-size:.75rem;font-weight:700;letter-spacing:.02em;text-transform:uppercase;padding:3px 8px;border-radius:999px}
+.prop-gbb-tier{font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;color:#555;margin:0 0 4px}
+.prop-gbb-card h3{margin:0 0 6px;font-size:1.15rem}
+.prop-gbb-price{font-size:1.4rem;font-weight:800;margin:0 0 8px}
+.prop-gbb-card ul{margin:0 0 10px;padding:0 0 0 18px}
+.prop-gbb-card input[type=radio]{margin:10px 0 0}
+.prop-addrm [data-on]{display:none}
+.prop-addrm input:checked + .prop-addrm-lab [data-off]{display:none}
+.prop-addrm input:checked + .prop-addrm-lab [data-on]{display:inline}
+.prop-hide-qty .est-table .qty,.prop-hide-price .est-table .rate{display:none}
+.prop-total-only .est-table{display:none}
+.prop-sec-total{font-weight:700;margin:0 0 8px;text-align:right}
+.prop-pick-err{background:#fde8e8;color:#8a1f11;padding:10px 12px;border-radius:10px;margin:0 0 14px}
+
 </style></head><body>
 <div class="wrap">
 <header class="hdr">
@@ -3412,7 +3871,7 @@ details.terms[open] summary:after{content:"Hide"}
 {% if not accepted %}
 <aside class="prop-sticky noprint" id="prop-sticky">
   <div class="prop-sticky-tot">
-    <div>Total <b id="sticky-tot">{{ money(totals.total) }}</b></div>
+    <div>Total Due <b id="sticky-tot">{{ money(totals.total) }}</b></div>
     <div class="prop-sticky-dep" id="sticky-dep-wrap"{% if not deposit %} style="display:none"{% endif %}><span id="sticky-dep-label">{{ deposit_label }}</span> <b id="sticky-dep">{{ money(deposit) if deposit else "$0.00" }}</b></div>
   </div>
   <a href="#est-form">Accept and Sign</a>
@@ -3428,11 +3887,46 @@ details.terms[open] summary:after{content:"Hide"}
 </tr>
 {% endfor %}
 {% endmacro %}
+{% if pick_err %}<div class="prop-pick-err">Pick one package before you sign.</div>{% endif %}
+{% if package_groups %}
+<section class="est-block prop-gbb">
+<h2>Choose a package</h2>
+<p class="muted">Pick one. The total and payment schedule follow your pick.</p>
+{% for g in package_groups %}
+<div class="prop-gbb-row" data-package-group="{{ g.id }}">
+{% for t in g.tiers %}
+<label class="prop-gbb-card{% if t.package_recommended %} is-recommended{% endif %}">
+{% if t.package_recommended %}<span class="prop-gbb-badge">Recommended</span>{% endif %}
+<div class="prop-gbb-tier">{{ (t.package_tier or t.name)|capitalize }}</div>
+<h3>{{ t.name }}</h3>
+<div class="prop-gbb-price">{{ money(t.total) }}</div>
+{% if t.scope %}<p class="prop-blurb">{{ t.scope }}</p>{% endif %}
+{% if not t.section_total_only and t.item_list %}
+<ul>
+{% for ln in t.item_list %}
+{% if (ln.kind or 'item') in ('item', '', 'monthly') %}<li>{{ ln.name }}{% if not t.hide_qty and ln.qty_label %} &middot; {{ ln.qty_label }}{% endif %}</li>{% endif %}
+{% endfor %}
+</ul>
+{% endif %}
+<div class="prop-split"><div>Product <b>{{ money(t.product) }}</b></div><div>Labor <b>{{ money(t.labor) }}</b></div></div>
+{% if not accepted and t.header_idx is not none %}
+<input type="radio" name="package_{{ g.id }}" value="{{ t.header_idx }}" form="est-form" data-package-toggle {% if t.package_recommended %}checked{% endif %} onchange="foTot()">
+{% endif %}
+{% for ln in t.item_list %}
+<span hidden class="amt" data-amt="{{ ln.amt_value }}" data-kind="{{ ln.kind }}" data-taxable="{{ 1 if ln.taxable else 0 }}" data-monthly="0"></span>
+{% endfor %}
+</label>
+{% endfor %}
+</div>
+{% endfor %}
+</section>
+{% endif %}
 {% for sec in required_sections %}
-<section class="est-block prop-sec">
-{% if sec.name and (sec.name != 'Section' or required_sections|length > 1 or option_sections) %}<h2>{{ sec.name }}</h2>{% endif %}
+<section class="est-block prop-sec{% if sec.hide_qty %} prop-hide-qty{% endif %}{% if sec.hide_price %} prop-hide-price{% endif %}{% if sec.section_total_only %} prop-total-only{% endif %}">
+{% if sec.name and (sec.name != 'Section' or required_sections|length > 1 or option_sections or package_groups) %}<h2>{{ sec.name }}</h2>{% endif %}
 {% if sec.scope %}<p class="prop-blurb">{{ sec.scope }}</p>{% endif %}
 <div class="prop-split"><div>Product <b>{{ money(sec.product) }}</b></div><div>Labor <b>{{ money(sec.labor) }}</b></div></div>
+{% if sec.section_total_only %}<div class="prop-sec-total">{{ money(sec.total) }}</div>{% endif %}
 <div class="card est-card">
 <table class="est-table">
 <thead><tr><th>Item</th><th class="qty">Qty</th><th class="rate">Rate</th><th class="amt">Amount</th></tr></thead>
@@ -3455,7 +3949,7 @@ details.terms[open] summary:after{content:"Hide"}
 <div class="prop-opt-head">
   <h2>{{ sec.name }}</h2>
   {% if not accepted and sec.header_idx is not none %}
-  <label class="addon-lab"><input type="checkbox" name="addon" value="{{ sec.header_idx }}" form="est-form" data-section-toggle {% if sec.header_idx in selected %}checked{% endif %} onchange="foTot()"> Add to quote</label>
+  <label class="addon-lab prop-addrm"><input type="checkbox" name="addon" value="{{ sec.header_idx }}" form="est-form" data-section-toggle {% if sec.header_idx in selected %}checked{% endif %} onchange="foTot()"><span class="prop-addrm-lab"> <span data-off>Add to quote</span><span data-on>Remove from quote</span></span></label>
   {% endif %}
 </div>
 {% if sec.scope %}<p class="prop-blurb">{{ sec.scope }}</p>{% endif %}
@@ -3556,10 +4050,10 @@ c.addEventListener("pointerdown",function(e){on=true;var q=p(e);x.beginPath();x.
 c.addEventListener("pointermove",function(e){if(!on)return;var q=p(e);x.lineTo(q[0],q[1]);x.stroke();estDrawn=true});
 c.addEventListener("pointerup",function(){on=false})})();
 function estClear(){var c=document.getElementById("est-pad");c.getContext("2d").clearRect(0,0,c.width,c.height);estDrawn=false}
-function estSubmit(){var terms=document.querySelector("input[name=agree_terms]");if(terms&&!terms.checked){alert("Please agree to the terms and conditions");return false}if(!estDrawn){alert("Please sign in the box");return false}document.getElementById("est-sig").value=document.getElementById("est-pad").toDataURL("image/png");return true}
+function estSubmit(){var terms=document.querySelector("input[name=agree_terms]");if(terms&&!terms.checked){alert("Please agree to the terms and conditions");return false}var pkgs=document.querySelectorAll("[data-package-group]");for(var i=0;i<pkgs.length;i++){if(!pkgs[i].querySelector("input[data-package-toggle]:checked")){alert("Pick one package before you sign.");return false}}if(!estDrawn){alert("Please sign in the box");return false}document.getElementById("est-sig").value=document.getElementById("est-pad").toDataURL("image/png");return true}
 function foMoney(v){return "$"+(Number(v)||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}
 function foHalfUp(v){var sign=v<0?-1:1;var parts=Math.abs(Number(v)||0).toFixed(8).split(".");var whole=parseInt(parts[0],10);var frac=(parts[1]||"0")+"00000000";var cents=whole*100+parseInt(frac.slice(0,2),10);if(parseInt(frac.slice(2),10)>=500000)cents+=1;return sign*(cents/100)}
-function foMiles(){try{var el=document.getElementById("prop-milestones");return el?JSON.parse(el.textContent||"[]"):[]}catch(e){return []}}function foSchedule(total){var miles=foMiles();if(!miles.length)miles=[{name:"Deposit",mode:"percent",value:50},{name:"Completion",mode:"percent",value:50}];var out=[],assigned=0;for(var i=0;i<miles.length;i++){var amt;if(i===miles.length-1)amt=foHalfUp(total-assigned);else if((miles[i].mode||"percent")==="amount")amt=foHalfUp(miles[i].value);else amt=foHalfUp(total*(Number(miles[i].value)||0)/100);out.push(amt);assigned+=amt}return out}function foTot(){var t=0,taxable=0;document.querySelectorAll("[data-amt]").forEach(function(cell){if((cell.getAttribute("data-kind")||"item")!=="item")return;if(cell.getAttribute("data-monthly")==="1")return;var sec=cell.closest(".prop-sec, .prop-opt");var secBox=sec&&sec.querySelector("input[data-section-toggle]");if(secBox&&!secBox.checked)return;var box=cell.closest("tr");var itemBox=box&&box.querySelector("input[name=addon]:not([data-section-toggle])");if(itemBox&&!itemBox.checked)return;var amt=parseFloat(cell.getAttribute("data-amt")||0);t+=amt;if(cell.getAttribute("data-taxable")==="1")taxable+=amt});var box=document.querySelector(".totals");var mode=(box&&box.getAttribute("data-tax-mode"))||"manual";var rate=parseFloat((box&&box.getAttribute("data-tax-rate"))||0);var tax=parseFloat((box&&box.getAttribute("data-tax"))||0);var disc=parseFloat((box&&box.getAttribute("data-discount"))||0);var min=parseFloat((box&&box.getAttribute("data-deposit-min"))||0);if(mode==="auto"){tax=Math.round(taxable*rate*100)/100;var taxEl=document.getElementById("tax");if(taxEl)taxEl.textContent=foMoney(tax)}var sub=document.getElementById("sub");if(sub)sub.textContent=foMoney(t);t=t-disc+tax;var tot=document.getElementById("tot");if(tot)tot.textContent=foMoney(t);var sticky=document.getElementById("sticky-tot");if(sticky)sticky.textContent=foMoney(t);var row=document.querySelector(".deposit");var dep=document.getElementById("dep");var depWrap=document.getElementById("sticky-dep-wrap");var stickyDep=document.getElementById("sticky-dep");var sched=foSchedule(t);var show=t>=min&&t>0;var depAmt=show&&sched.length?sched[0]:0;if(row&&dep){if(show){row.style.display="";dep.textContent=foMoney(depAmt)}else{row.style.display="none"}}if(depWrap&&stickyDep){if(show){depWrap.style.display="";stickyDep.textContent=foMoney(depAmt)}else{depWrap.style.display="none"}}document.querySelectorAll("[data-ms-amt]").forEach(function(cell,i){if(i<sched.length)cell.textContent=foMoney(sched[i])});
+function foMiles(){try{var el=document.getElementById("prop-milestones");return el?JSON.parse(el.textContent||"[]"):[]}catch(e){return []}}function foSchedule(total){var miles=foMiles();if(!miles.length)miles=[{name:"Deposit",mode:"percent",value:50},{name:"Completion",mode:"percent",value:50}];var out=[],assigned=0;for(var i=0;i<miles.length;i++){var amt;if(i===miles.length-1)amt=foHalfUp(total-assigned);else if((miles[i].mode||"percent")==="amount")amt=foHalfUp(miles[i].value);else amt=foHalfUp(total*(Number(miles[i].value)||0)/100);out.push(amt);assigned+=amt}return out}function foTot(){var t=0,taxable=0;document.querySelectorAll("[data-amt]").forEach(function(cell){if((cell.getAttribute("data-kind")||"item")!=="item")return;if(cell.getAttribute("data-monthly")==="1")return;var sec=cell.closest(".prop-sec, .prop-opt");var secBox=sec&&sec.querySelector("input[data-section-toggle]");if(secBox&&!secBox.checked)return;var pkgCard=cell.closest(".prop-gbb-card");var pkgBox=pkgCard&&pkgCard.querySelector("input[data-package-toggle]");if(pkgBox&&!pkgBox.checked)return;var box=cell.closest("tr");var itemBox=box&&box.querySelector("input[name=addon]:not([data-section-toggle])");if(itemBox&&!itemBox.checked)return;var amt=parseFloat(cell.getAttribute("data-amt")||0);t+=amt;if(cell.getAttribute("data-taxable")==="1")taxable+=amt});var box=document.querySelector(".totals");var mode=(box&&box.getAttribute("data-tax-mode"))||"manual";var rate=parseFloat((box&&box.getAttribute("data-tax-rate"))||0);var tax=parseFloat((box&&box.getAttribute("data-tax"))||0);var disc=parseFloat((box&&box.getAttribute("data-discount"))||0);var min=parseFloat((box&&box.getAttribute("data-deposit-min"))||0);if(mode==="auto"){tax=Math.round(taxable*rate*100)/100;var taxEl=document.getElementById("tax");if(taxEl)taxEl.textContent=foMoney(tax)}var sub=document.getElementById("sub");if(sub)sub.textContent=foMoney(t);t=t-disc+tax;var tot=document.getElementById("tot");if(tot)tot.textContent=foMoney(t);var sticky=document.getElementById("sticky-tot");if(sticky)sticky.textContent=foMoney(t);var row=document.querySelector(".deposit");var dep=document.getElementById("dep");var depWrap=document.getElementById("sticky-dep-wrap");var stickyDep=document.getElementById("sticky-dep");var sched=foSchedule(t);var show=t>=min&&t>0;var depAmt=show&&sched.length?sched[0]:0;if(row&&dep){if(show){row.style.display="";dep.textContent=foMoney(depAmt)}else{row.style.display="none"}}if(depWrap&&stickyDep){if(show){depWrap.style.display="";stickyDep.textContent=foMoney(depAmt)}else{depWrap.style.display="none"}}document.querySelectorAll("[data-ms-amt]").forEach(function(cell,i){if(i<sched.length)cell.textContent=foMoney(sched[i])});
 </script>
 {% endif %}
 <div class="foot">{{ brand_name }} &middot; License {{ license }}</div>
@@ -3620,6 +4114,17 @@ function foMiles(){try{var el=document.getElementById("prop-milestones");return 
                 selected.append(int(v))
             except ValueError:
                 pass
+        for key, val in request.form.items():
+            if not (key or '').startswith('package_'):
+                continue
+            try:
+                selected.append(int(val))
+            except (TypeError, ValueError):
+                pass
+        if missing_package_picks(lines_of(row), selected):
+            tok = token
+            conn.close()
+            return redirect('/q/' + tok + '?err=package')
         ip = (request.headers.get('X-Forwarded-For') or request.remote_addr or '').split(',')[0].strip()
         accept_quote(conn, row, selected, name, sig, ip, fo=fo)
         conn.commit(); conn.close()
@@ -3628,7 +4133,8 @@ function foMiles(){try{var el=document.getElementById("prop-milestones");return 
     def _render_quote_client(row, company, print_mode=False):
         from flask import render_template_string, Response
         selected = set(range(len(lines_of(row)))) if row['status'] == 'accepted' else set()
-        sel_for_totals = selected if row['status'] == 'accepted' else set()
+        # Unsigned: recommended package is in the running total. Optionals stay out.
+        sel_for_totals = selected if row['status'] == 'accepted' else None
         lines, totals, rate_label = decorate_client_lines(row, sel_for_totals)
         terms = terms_of(row) or ''
         if not terms:
@@ -3636,7 +4142,7 @@ function foMiles(){try{var el=document.getElementById("prop-milestones");return 
         dep_min = get_deposit_min()
         _qb = quote_brand(row)
         main_lines, after_lines = split_print_lines(lines)
-        required_sections, option_sections, option_lines, monthly_lines, after_notes = proposal_model(
+        required_sections, option_sections, option_lines, monthly_lines, after_notes, package_groups = proposal_model(
             row, lines, sel_for_totals)
         manual_tax = has_manual_tax_lines(lines_of(row), sel_for_totals)
         miles = milestones_of(row)
@@ -3648,8 +4154,10 @@ function foMiles(){try{var el=document.getElementById("prop-milestones");return 
         html = render_template_string(
             CLIENT_HTML, q=row, company=company, lines=main_lines, after_lines=after_lines, money=money,
             totals=totals, accepted=row['status'] == 'accepted',
-            selected=selected, has_addons=bool(option_sections or option_lines),
+            selected=selected, has_addons=bool(option_sections or option_lines or package_groups),
             required_sections=required_sections, option_sections=option_sections,
+            package_groups=package_groups or [],
+            pick_err=(request.args.get('err') == 'package'),
             option_lines=option_lines, monthly_lines=monthly_lines, after_notes=after_notes,
             tax_mode='manual' if (manual_tax or _rowcol(row, 'qbo_tax_amount', None) not in (None, '')) else 'auto',
             tax_rate_value=quote_tax_rate(row),

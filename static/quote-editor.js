@@ -279,6 +279,24 @@
     el('qm-mpct', mp.toFixed(1));
     el('qm-upct', up.toFixed(1));
   }
+
+  function esc(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  }
+  function extraInputs(opts) {
+    opts = opts || {};
+    function hv(name, val) {
+      return '<input type="hidden" name="' + name + '" value="' + esc(val || '') + '">';
+    }
+    return hv('line_package_group', opts.package_group)
+      + hv('line_package_tier', opts.package_tier)
+      + hv('line_package_recommended', opts.package_recommended ? '1' : '0')
+      + hv('line_hide_qty', opts.hide_qty ? '1' : '0')
+      + hv('line_hide_price', opts.hide_price ? '1' : '0')
+      + hv('line_hide_lines', opts.hide_lines ? '1' : '0')
+      + hv('line_section_total_only', opts.section_total_only ? '1' : '0')
+      + hv('line_bundle_parent', opts.bundle_parent || '');
+  }
   function rowHtml(opts) {
     opts = opts || {};
     var kind = opts.kind || 'item';
@@ -288,12 +306,14 @@
     var qty = opts.qty == null || opts.qty === '' ? (kind === 'item' ? '1' : '') : String(opts.qty);
     var cost = opts.cost == null || opts.cost === '' ? '' : String(opts.cost);
     var sell = opts.sell == null || opts.sell === '' ? '' : String(opts.sell);
-    var name = (opts.name || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-    var desc = (opts.description || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
-    var unit = (opts.unit || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    var name = esc(opts.name);
+    var desc = esc(opts.description).replace(/&quot;/g, '"'); // textarea
+    desc = (opts.description || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    var unit = esc(opts.unit);
     var cid = opts.catalog_id || '';
     var amt = opts.amount == null || opts.amount === '' ? '' : String(opts.amount);
     var hours = opts.hours == null || opts.hours === '' ? '' : String(opts.hours);
+    var area = esc(opts.area);
     if (kind === 'group') {
       return '<input type="hidden" name="line_description" value="">' +
         '<input type="hidden" name="line_qty" value="0">' +
@@ -306,7 +326,9 @@
         '<input type="hidden" name="line_taxable" value="0">' +
         '<input type="hidden" name="line_optional" value="' + optional + '">' +
         '<input type="hidden" name="line_item_type" value="">' +
-        '<input type="hidden" name="line_hours" value="">';
+        '<input type="hidden" name="line_hours" value="">' +
+        '<input type="hidden" name="line_area" value="">' +
+        '<input type="hidden" name="line_bundle_parent" value="">';
     }
     if (kind === 'tax' || kind === 'subtotal' || kind === 'text' || kind === 'discount') {
       return '<div class="qe-hidden" data-line data-kind="' + kind + '">' +
@@ -324,33 +346,44 @@
         '<input type="hidden" name="line_item_type" value="">' +
         '<input type="hidden" name="line_hours" value="">' +
         '<input type="hidden" name="line_scope" value="">' +
+        extraInputs(opts) +
+        '<input type="hidden" name="line_area" value="">' +
         '</div>';
     }
-    var costCell = showCost
-      ? '<td class="qe-num"><input name="line_cost" type="number" step="0.01" min="0" value="' + cost + '" data-autofill="' + (opts.autofill ? '1' : '0') + '"></td>'
-      : '<td class="qe-hidden"><input type="hidden" name="line_cost" value="' + cost + '"></td>';
-    return '<td class="qe-num"><input name="line_qty" type="number" step="any" min="0" value="' + qty + '"></td>' +
-      '<td class="qe-desc"><input name="line_name" value="' + name + '" placeholder="Item">' +
-      '<textarea name="line_description" rows="1" placeholder="Description">' + desc + '</textarea></td>' +
-      '<td class="qe-unit"><input name="line_unit" value="' + unit + '" placeholder="Unit"></td>' +
-      '<td class="qe-num qe-hrs"><input name="line_hours" type="number" step="any" min="0" value="' + hours + '" title="Hours (office only)"></td>' +
-      costCell +
-      '<td class="qe-num"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + (opts.sell_manual ? '1' : '0') + '"' + (typ === 'monthly' ? ' placeholder="Rate / mo"' : '') + '></td>' +
+    var costInput = showCost
+      ? '<label>Cost <input name="line_cost" type="number" step="0.01" min="0" value="' + cost + '" data-autofill="' + (opts.autofill ? '1' : '0') + '"></label>'
+      : '<input type="hidden" name="line_cost" value="' + cost + '">';
+    return '<td class="qe-grip"><button type="button" class="qe-drag" draggable="true" title="Drag to reorder" aria-label="Drag">::</button>' +
+      '<button type="button" class="qe-up" title="Move up">Up</button>' +
+      '<button type="button" class="qe-down" title="Move down">Down</button></td>' +
+      '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="' + qty + '"></td>' +
+      '<td class="qe-desc"><input name="line_name" value="' + name + '" placeholder="Description">' +
+      '<textarea name="line_description" rows="1" placeholder="Notes">' + desc + '</textarea></td>' +
+      '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + (opts.sell_manual ? '1' : '0') + '"' + (typ === 'monthly' ? ' placeholder="Rate / mo"' : '') + '></td>' +
       '<td class="qe-ext">' + money(halfUp(n(qty) * n(sell))) + '</td>' +
-      '<td class="qe-type"><select name="line_item_type">' +
-      opt('material', typ, 'Material') + opt('labor', typ, 'Labor') + opt('service', typ, 'Service') + opt('monthly', typ, 'Monthly') +
-      '</select></td>' +
-      '<td class="qe-check"><input type="checkbox" data-taxable-box value="1"' + (taxable === '1' ? ' checked' : '') + '>' +
-      '<input type="hidden" name="line_taxable" value="' + taxable + '"></td>' +
-      '<td class="qe-check"><input type="checkbox" data-optional-box value="1"' + (optional === '1' ? ' checked' : '') + '>' +
-      '<input type="hidden" name="line_optional" value="' + optional + '"></td>' +
       '<td class="qe-row-actions">' +
-      '<button type="button" class="qe-dup-row" title="Duplicate this row">Dup</button>' +
-      '<button type="button" class="qe-del-row" title="Remove this row">X</button>' +
+      '<button type="button" class="qe-toggle" aria-expanded="false">Details</button>' +
+      '<button type="button" class="qe-dup-row" title="Duplicate this row">Duplicate</button>' +
+      '<button type="button" class="qe-del-row" title="Remove this row">Remove</button>' +
       '<input type="hidden" name="line_catalog_id" value="' + cid + '">' +
       '<input type="hidden" name="line_kind" value="' + (kind === 'monthly' ? 'item' : kind) + '">' +
       '<input type="hidden" name="line_amount" value="' + amt + '">' +
       '<input type="hidden" name="line_scope" value="">' +
+      extraInputs(opts) +
+      '</td>' +
+      '<td class="qe-expand" hidden>' +
+      costInput +
+      '<label>Unit <input name="line_unit" value="' + unit + '" placeholder="ea"></label>' +
+      '<label>Hours <input name="line_hours" type="number" step="any" min="0" value="' + hours + '"></label>' +
+      '<label>Type <select name="line_item_type">' +
+      opt('material', typ, 'Product') + opt('labor', typ, 'Labor') + opt('service', typ, 'Service') + opt('monthly', typ, 'Monthly') +
+      '</select></label>' +
+      '<label class="qe-check"><input type="checkbox" data-taxable-box value="1"' + (taxable === '1' ? ' checked' : '') + '> Tax' +
+      '<input type="hidden" name="line_taxable" value="' + taxable + '"></label>' +
+      '<label class="qe-check"><input type="checkbox" data-optional-box value="1"' + (optional === '1' ? ' checked' : '') + '> Optional' +
+      '<input type="hidden" name="line_optional" value="' + optional + '"></label>' +
+      '<label>Area <input name="line_area" value="' + area + '" placeholder="Area or room"></label>' +
+      '<label class="qe-check"><input type="checkbox" data-monthly-box value="1"' + (typ === 'monthly' ? ' checked' : '') + '> Monthly</label>' +
       '</td>';
   }
   function opt(value, current, label) {
@@ -358,12 +391,29 @@
   }
   function makeItemRow(opts) {
     var tr = document.createElement('tr');
+    tr.className = 'qe-line';
     tr.setAttribute('data-line', '');
     tr.setAttribute('data-kind', opts && opts.kind === 'monthly' ? 'item' : (opts && opts.kind) || 'item');
     tr.innerHTML = rowHtml(opts);
     return tr;
   }
-  function makeSection(name, rows, hiddenExtras, optional) {
+  function sectionTools(opts) {
+    opts = opts || {};
+    var pkg = esc(opts.package_group);
+    var tier = opts.package_tier || '';
+    return '<div class="qe-sec-tools" onclick="event.stopPropagation()">' +
+      '<label>Package <input data-pkg-group-box value="' + pkg + '" placeholder="Name to group Good / Better / Best"></label>' +
+      '<label>Tier <select data-pkg-tier-box>' +
+      opt('', tier, 'None') + opt('good', tier, 'Good') + opt('better', tier, 'Better') + opt('best', tier, 'Best') +
+      '</select></label>' +
+      '<label class="qe-check"><input type="checkbox" data-pkg-rec-box value="1"' + (opts.package_recommended ? ' checked' : '') + '> Recommended</label>' +
+      '<label class="qe-check"><input type="checkbox" data-hide-qty-box value="1"' + (opts.hide_qty ? ' checked' : '') + '> Hide qty</label>' +
+      '<label class="qe-check"><input type="checkbox" data-hide-price-box value="1"' + (opts.hide_price ? ' checked' : '') + '> Hide unit price</label>' +
+      '<label class="qe-check"><input type="checkbox" data-total-only-box value="1"' + (opts.section_total_only || opts.hide_lines ? ' checked' : '') + '> Show section total only</label>' +
+      '</div>';
+  }
+  function makeSection(name, rows, hiddenExtras, optional, opts) {
+    opts = opts || {};
     var sec = document.createElement('details');
     sec.className = 'qe-sec' + (optional ? ' qe-sec-optional' : '');
     sec.open = false;
@@ -373,11 +423,26 @@
       ? '<label class="qe-sec-opt" onclick="event.stopPropagation()">' +
         '<input type="checkbox" data-section-optional value="1" checked> Optional</label>'
       : '';
-    sum.innerHTML = '<div class="qe-sec-title">' +
-      '<span data-line data-kind="group">' + rowHtml({ kind: 'group', name: name, optional: !!optional }) +
-      '<input name="line_name" value="' + (name || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '" placeholder="Section name">' +
-      '<input name="line_scope" class="qe-scope" value="" placeholder="Short scope for the client"></span>' +
-      '</div>' +
+    var groupOpts = {
+      kind: 'group', name: name, optional: !!optional,
+      package_group: opts.package_group, package_tier: opts.package_tier,
+      package_recommended: opts.package_recommended,
+      hide_qty: opts.hide_qty, hide_price: opts.hide_price,
+      hide_lines: opts.hide_lines, section_total_only: opts.section_total_only
+    };
+    sum.innerHTML = '<button type="button" class="qe-drag qe-sec-drag" draggable="true" title="Drag to reorder" aria-label="Drag section">::</button>' +
+      '<div class="qe-sec-title">' +
+      '<span data-line data-kind="group">' + rowHtml(groupOpts) +
+      '<input name="line_name" value="' + esc(name) + '" placeholder="Section name">' +
+      '<input name="line_scope" class="qe-scope" value="" placeholder="Short scope for the client">' +
+      '<input type="hidden" name="line_package_group" value="' + esc(opts.package_group) + '" data-pkg-group>' +
+      '<input type="hidden" name="line_package_tier" value="' + esc(opts.package_tier) + '" data-pkg-tier>' +
+      '<input type="hidden" name="line_package_recommended" value="' + (opts.package_recommended ? '1' : '0') + '" data-pkg-rec>' +
+      '<input type="hidden" name="line_hide_qty" value="' + (opts.hide_qty ? '1' : '0') + '" data-hide-qty>' +
+      '<input type="hidden" name="line_hide_price" value="' + (opts.hide_price ? '1' : '0') + '" data-hide-price>' +
+      '<input type="hidden" name="line_hide_lines" value="' + (opts.hide_lines ? '1' : '0') + '" data-hide-lines>' +
+      '<input type="hidden" name="line_section_total_only" value="' + (opts.section_total_only ? '1' : '0') + '" data-total-only>' +
+      '</span></div>' +
       '<div class="qe-sec-meta">' +
       '<span class="qe-count">0 items</span>' +
       '<span class="qe-mat">Product $0.00</span>' +
@@ -385,17 +450,26 @@
       '<span class="qe-hrs" style="display:none"></span>' +
       '<span class="qe-sec-tax">Tax $0.00</span>' +
       '<b class="qe-sec-total">$0.00</b>' +
-      '<span class="qe-sec-actions">' + optBox +
-      '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate section</button>' +
+      '<span class="qe-sec-actions">' +
+      '<button type="button" class="qe-up" title="Move section up">Up</button>' +
+      '<button type="button" class="qe-down" title="Move section down">Down</button>' +
+      optBox +
+      '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate</button>' +
       '</span></div>';
     var body = document.createElement('div');
     body.className = 'qe-sec-body';
+    body.innerHTML = sectionTools(opts);
     var table = document.createElement('table');
     table.className = 'qe-table';
     table.innerHTML = tableHead();
     var tb = table.querySelector('tbody');
     (rows || []).forEach(function (row) { tb.appendChild(row); });
     body.appendChild(table);
+    var add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'qe-add-line';
+    add.textContent = '+ Add line';
+    body.appendChild(add);
     if (hiddenExtras) {
       var wrap = document.createElement('div');
       wrap.className = 'qe-hidden-lines';
@@ -408,9 +482,7 @@
   }
   function tableHead() {
     return '<thead><tr>' +
-      '<th>Qty</th><th>Item</th><th>Unit</th><th>Hrs</th>' +
-      (showCost ? '<th>Cost</th>' : '') +
-      '<th>Sell</th><th>Ext</th><th>Type</th><th>Tax</th><th>Opt</th><th></th>' +
+      '<th class="qe-grip"></th><th>Qty</th><th>Description</th><th>Unit price</th><th>Total</th><th></th>' +
       '</tr></thead><tbody></tbody>';
   }
   function afterSection() {
@@ -423,7 +495,7 @@
     after.open = true;
     after.innerHTML = '<summary class="qe-sec-head"><div class="qe-sec-title"><b>Options</b></div>' +
       '<div class="qe-sec-meta"><span class="muted">Not included in the total unless the client ticks them</span></div></summary>' +
-      '<div class="qe-sec-body"><table class="qe-table">' + tableHead() + '</table></div>';
+      '<div class="qe-sec-body"><table class="qe-table">' + tableHead() + '</table><button type="button" class="qe-add-line">+ Add line</button></div>';
     var monthly = qs(box, '#qe-monthly');
     if (monthly) box.insertBefore(after, monthly);
     else box.appendChild(after);
@@ -439,7 +511,7 @@
     monthly.open = true;
     monthly.innerHTML = '<summary class="qe-sec-head"><div class="qe-sec-title"><b>Monthly</b></div>' +
       '<div class="qe-sec-meta"><span class="muted">Billed separately. Not included in the job total or deposit</span></div></summary>' +
-      '<div class="qe-sec-body"><table class="qe-table">' + tableHead() + '</table></div>';
+      '<div class="qe-sec-body"><table class="qe-table">' + tableHead() + '</table><button type="button" class="qe-add-line">+ Add line</button></div>';
     box.appendChild(monthly);
     return monthly;
   }
@@ -489,34 +561,64 @@
   window.foAddMonthly = function () {
     addItem({ name: '', qty: 1, item_type: 'monthly', kind: 'item', taxable: false, monthly: true, unit: 'mo' });
   };
+  function parseBundle(raw) {
+    if (!raw) return [];
+    try { var data = JSON.parse(raw); return Array.isArray(data) ? data : []; }
+    catch (e) { return []; }
+  }
+  function addCatalogPick(opts, bundleRaw, qty) {
+    qty = qty == null ? 1 : n(qty);
+    if (qty <= 0) qty = 1;
+    var parent = addItem({
+      name: opts.name || '',
+      qty: qty,
+      cost: opts.cost || '',
+      sell: opts.sell || '',
+      unit: opts.unit || '',
+      catalog_id: opts.catalog_id || '',
+      item_type: opts.item_type || 'material',
+      taxable: opts.taxable == null ? true : !!opts.taxable
+    });
+    parseBundle(bundleRaw).forEach(function (part) {
+      if (!part || !part.name) return;
+      var typ = part.item_type || 'material';
+      addItem({
+        name: part.name,
+        qty: qty * (n(part.qty_ratio) || n(part.qty) || 1),
+        cost: part.cost || '',
+        sell: part.sell || '',
+        unit: part.unit || '',
+        catalog_id: part.catalog_id || '',
+        item_type: typ,
+        taxable: typ === 'material',
+        monthly: typ === 'monthly',
+        bundle_parent: opts.catalog_id || ''
+      });
+    });
+    return parent;
+  }
   window.foAddCat = function () {
     var s = document.getElementById('cat-pick');
     if (!s || !s.value) return;
     var o = s.options[s.selectedIndex];
     var name = o.textContent.split(' · ')[0];
-    addItem({
+    addCatalogPick({
       name: name,
-      qty: 1,
       cost: o.dataset.cost || '',
       sell: o.dataset.sell || '',
       unit: o.dataset.unit || '',
-      catalog_id: s.value,
-      item_type: 'material',
-      taxable: true
-    });
+      catalog_id: s.value
+    }, o.getAttribute('data-bundle'));
     s.value = '';
   };
   window.foAddFav = function (btn) {
-    addItem({
+    addCatalogPick({
       name: btn.getAttribute('data-name') || '',
-      qty: 1,
       cost: btn.getAttribute('data-cost') || '',
       sell: btn.getAttribute('data-sell') || '',
       unit: btn.getAttribute('data-unit') || '',
-      catalog_id: btn.getAttribute('data-id') || '',
-      item_type: 'material',
-      taxable: true
-    });
+      catalog_id: btn.getAttribute('data-id') || ''
+    }, btn.getAttribute('data-bundle'));
   };
   window.foStarPicked = function () {
     var s = document.getElementById('cat-pick');
@@ -650,9 +752,58 @@
     sec.parentNode.insertBefore(copy, sec.nextSibling);
     recalc();
   }
+  function moveEl(el, dir) {
+    if (!el || !el.parentNode) return;
+    if (dir < 0 && el.previousElementSibling) el.parentNode.insertBefore(el, el.previousElementSibling);
+    if (dir > 0 && el.nextElementSibling) el.parentNode.insertBefore(el.nextElementSibling, el);
+  }
   function onFormClick(e) {
     var btn = e.target.closest('button');
     if (!btn) return;
+    if (btn.classList.contains('qe-toggle')) {
+      e.preventDefault();
+      var row = btn.closest('[data-line]');
+      var panel = row && qs(row, '.qe-expand');
+      if (!panel) return;
+      var on = panel.hasAttribute('hidden');
+      if (on) panel.removeAttribute('hidden');
+      else panel.setAttribute('hidden', '');
+      btn.setAttribute('aria-expanded', on ? 'true' : 'false');
+      return;
+    }
+    if (btn.classList.contains('qe-add-line')) {
+      e.preventDefault();
+      var sec = btn.closest('.qe-sec');
+      var body = sec && qs(sec, 'tbody');
+      if (!body) return;
+      var monthly = sec && sec.id === 'qe-monthly';
+      var optional = sec && (sec.id === 'qe-after' || isOptionalSection(sec));
+      var row = makeItemRow({
+        name: '', qty: 1,
+        item_type: monthly ? 'monthly' : 'material',
+        taxable: !monthly,
+        monthly: !!monthly,
+        optional: !!optional && sec.id === 'qe-after',
+        unit: monthly ? 'mo' : '',
+        autofill: true
+      });
+      body.appendChild(row);
+      if (sec) sec.open = true;
+      recalc();
+      var name = qs(row, '[name="line_name"]');
+      if (name) name.focus();
+      return;
+    }
+    if (btn.classList.contains('qe-up') || btn.classList.contains('qe-down')) {
+      e.preventDefault();
+      var dir = btn.classList.contains('qe-up') ? -1 : 1;
+      var row = btn.closest('tr[data-line]');
+      var sec = btn.closest('.qe-sec');
+      if (row) moveEl(row, dir);
+      else if (sec && sec.id !== 'qe-after' && sec.id !== 'qe-monthly') moveEl(sec, dir);
+      recalc();
+      return;
+    }
     if (btn.classList.contains('qe-dup-row')) {
       var row = btn.closest('[data-line]');
       if (!row) return;
@@ -665,7 +816,7 @@
       recalc();
     } else if (btn.classList.contains('qe-dup-sec')) {
       var sec = btn.closest('.qe-sec');
-      if (sec && sec.id !== 'qe-after') cloneSection(sec);
+      if (sec && sec.id !== 'qe-after' && sec.id !== 'qe-monthly') cloneSection(sec);
     }
   }
   function onFormInput(e) {
@@ -721,6 +872,41 @@
     if (t.name === 'line_sell' && e.type === 'input') {
       if (t.dataset && t.dataset._prog) return;
       t.setAttribute('data-manual', '1');
+    }
+    if (t.getAttribute('data-monthly-box') != null && row) {
+      var typSel = qs(row, '[name="line_item_type"]');
+      if (t.checked) {
+        if (typSel) typSel.value = 'monthly';
+        var unit = qs(row, '[name="line_unit"]');
+        if (unit && !unit.value) unit.value = 'mo';
+        var sell = qs(row, '[name="line_sell"]');
+        if (sell) sell.setAttribute('placeholder', 'Rate / mo');
+        setVal(row, 'line_taxable', '0');
+        var taxBox = qs(row, '[data-taxable-box]');
+        if (taxBox) taxBox.checked = false;
+      } else if (typSel && typSel.value === 'monthly') {
+        typSel.value = 'material';
+      }
+    }
+    var tool = t.closest('.qe-sec-tools');
+    if (tool) {
+      var sec = t.closest('.qe-sec');
+      var group = sec && sec.querySelector('[data-kind="group"]');
+      if (group) {
+        if (t.hasAttribute('data-pkg-group-box')) setVal(group, 'line_package_group', t.value);
+        if (t.hasAttribute('data-pkg-tier-box')) setVal(group, 'line_package_tier', t.value);
+        if (t.hasAttribute('data-pkg-rec-box')) setVal(group, 'line_package_recommended', t.checked ? '1' : '0');
+        if (t.hasAttribute('data-hide-qty-box')) setVal(group, 'line_hide_qty', t.checked ? '1' : '0');
+        if (t.hasAttribute('data-hide-price-box')) setVal(group, 'line_hide_price', t.checked ? '1' : '0');
+        if (t.hasAttribute('data-total-only-box')) {
+          setVal(group, 'line_section_total_only', t.checked ? '1' : '0');
+          setVal(group, 'line_hide_lines', t.checked ? '1' : '0');
+        }
+      }
+    }
+    if (t.name === 'line_item_type' && row) {
+      var monthlyBox = qs(row, '[data-monthly-box]');
+      if (monthlyBox) monthlyBox.checked = t.value === 'monthly';
     }
     if (t.id === 'qe-search') filterItems(t.value);
     recalc();
@@ -786,5 +972,44 @@
   if (tbox) tbox.addEventListener('click', onTemplate);
   var file = document.getElementById('qe-import-file');
   if (file) file.addEventListener('change', fileImport);
+  bindDnD();
   recalc();
+
+  function bindDnD() {
+    var box = linesBox();
+    if (!box || box.getAttribute('data-dnd') === '1') return;
+    box.setAttribute('data-dnd', '1');
+    var dragEl = null;
+    box.addEventListener('dragstart', function (e) {
+      var handle = e.target.closest('.qe-drag');
+      if (!handle) { e.preventDefault(); return; }
+      dragEl = handle.classList.contains('qe-sec-drag') ? handle.closest('.qe-sec') : handle.closest('tr[data-line]');
+      if (!dragEl) { e.preventDefault(); return; }
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', 'row'); } catch (err) {}
+      dragEl.classList.add('qe-dragging');
+    });
+    box.addEventListener('dragover', function (e) {
+      if (!dragEl) return;
+      e.preventDefault();
+      var over = dragEl.classList && dragEl.classList.contains('qe-sec')
+        ? e.target.closest('.qe-sec')
+        : e.target.closest('tr[data-line]');
+      if (!over || over === dragEl) return;
+      if (dragEl.classList.contains('qe-sec')) {
+        if (over.id === 'qe-after' || over.id === 'qe-monthly') return;
+        var rect = over.getBoundingClientRect();
+        over.parentNode.insertBefore(dragEl, (e.clientY - rect.top) < rect.height / 2 ? over : over.nextSibling);
+      } else {
+        var rect = over.getBoundingClientRect();
+        over.parentNode.insertBefore(dragEl, (e.clientY - rect.top) < rect.height / 2 ? over : over.nextSibling);
+      }
+    });
+    box.addEventListener('drop', function (e) { e.preventDefault(); });
+    box.addEventListener('dragend', function () {
+      if (dragEl) dragEl.classList.remove('qe-dragging');
+      dragEl = null;
+      recalc();
+    });
+  }
 })();
