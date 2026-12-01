@@ -182,6 +182,33 @@ class EstimatorTests(unittest.TestCase):
         self.assertTrue(any(s['id']=='TS-EST-P' for s in d['surveys']))
         self.assertIn('followups', d)
 
+    def test_estimator_can_edit_default_terms(self):
+        name, pw = self.add_estimator('Kelly Terms', 'Estimator9!t')
+        self.login(name, pw)
+        r = self.c.get('/settings', follow_redirects=False)
+        self.assertEqual(r.status_code, 403)
+        r = self.c.get('/quote/terms')
+        self.assertEqual(r.status_code, 200)
+        html = r.get_data(as_text=True)
+        self.assertIn('Estimate terms and conditions', html)
+        self.assertNotIn('Deposit on estimates', html)
+        r = self.c.post('/quote/terms', data={
+            'action': 'save_quote_terms',
+            'quote_terms': 'Estimator terms for this company.\nValid 15 days.',
+        }, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        conn = fo.get_db()
+        saved = quote.get_saved_terms(conn)
+        conn.close()
+        self.assertIn('Estimator terms for this company', saved)
+        # still cannot send a quote or open invoices
+        r = self.c.post('/quotes/1', data={'action': 'link'}, follow_redirects=False)
+        self.assertEqual(r.status_code, 403)
+        r = self.c.get('/api/invoice-drafts', follow_redirects=False)
+        self.assertEqual(r.status_code, 403)
+
+
+
 
 if __name__ == '__main__':
     unittest.main()

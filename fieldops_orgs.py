@@ -453,6 +453,71 @@ def _seed_env_user_orgs(conn):
         pass
 
 
+
+# Exact Datacom term replacements approved by Roland. Idempotent.
+DATACOM_RETAINAGE_NEW = (
+    "If a contract requires retainage, it may not exceed 5% and is due on substantial completion of Contractor\u2019s scope"
+)
+DATACOM_HOURS_NEW = (
+    "Pricing assumes normal working hours, Monday through Friday, 7:00 AM to 5:00 PM, with clear access. "
+    "After-hours or weekend work, and extra trips caused by others, are billed as extra."
+)
+DATACOM_PERMITS_NEW = (
+    "Permits are included only as listed in the proposal. Allowance permit fees are adjusted to actual. "
+    "Other permits, inspections or engineering required by the AHJ are extra."
+)
+DATACOM_BRIVO_NEW = (
+    "Brivo service has a 12-month initial term from activation and then continues month to month. "
+    "The rate is subject to manufacturer changes."
+)
+
+
+def apply_datacom_terms_updates(text):
+    """Update the four approved Datacom points in place. Leave any other wording alone."""
+    import re
+    src = text or ''
+    if not src:
+        return src
+    # 1. Retainage 10% -> 5%, released -> due
+    src = re.sub(
+        r'If a contract requires retainage, it may not exceed 10%\s+and is released at substantial completion of Contractor(?:\'|\u2019)s scope',
+        DATACOM_RETAINAGE_NEW,
+        src,
+        flags=re.I,
+    )
+    src = re.sub(
+        r'it may not exceed 5%\s+and is released at substantial completion of Contractor(?:\'|\u2019)s scope',
+        'it may not exceed 5% and is due on substantial completion of Contractor\u2019s scope',
+        src,
+        flags=re.I,
+    )
+    # 2. Replace auto-renew / 30-day notice wording with 12-month then month-to-month Brivo term
+    if '12-month initial term from activation' not in src:
+        src = re.sub(
+            r', and renew automatically until canceled in writing with 30 days(?:\'|\u2019) notice\.',
+            '. ' + DATACOM_BRIVO_NEW,
+            src,
+            count=1,
+            flags=re.I,
+        )
+    # 3. Working hours, if not already present
+    if '7:00 AM to 5:00 PM' not in src:
+        marker = '5. Delays & Remobilization'
+        if marker in src:
+            src = src.replace(marker, DATACOM_HOURS_NEW + '\n\n' + marker, 1)
+        else:
+            src = src.rstrip() + '\n\n' + DATACOM_HOURS_NEW + '\n'
+    # 4. Permits
+    src = re.sub(
+        r'Customer is responsible for permit fees unless stated otherwise\.',
+        DATACOM_PERMITS_NEW,
+        src,
+        count=1,
+        flags=re.I,
+    )
+    return src
+
+
 def terms_for_org(org_id, source_terms):
     """Same official terms, with the company name and license swapped for Datacom."""
     text = source_terms or ''
@@ -472,7 +537,7 @@ def terms_for_org(org_id, source_terms):
     ]
     for a, b in repls:
         text = text.replace(a, b)
-    return text
+    return apply_datacom_terms_updates(text)
 
 
 def agreement_for_org(org_id, source_body):
@@ -493,6 +558,22 @@ def _seed_datacom_terms_and_agreement(conn):
             conn.execute(
                 'INSERT OR REPLACE INTO org_settings (org_id,key,value) VALUES (?,?,?)',
                 (ORG_DATACOM, 'quote_terms', terms_for_org(ORG_DATACOM, src)))
+        else:
+            updated = apply_datacom_terms_updates(existing['value'])
+            if updated != existing['value']:
+                conn.execute(
+                    'UPDATE org_settings SET value=? WHERE org_id=? AND key=?',
+                    (updated, ORG_DATACOM, 'quote_terms'))
+        # Patch frozen terms on Datacom quotes that still have the old four clauses.
+        # Never touches title, notes or clarifications.
+        if 'quotes' in _tables(conn) and 'terms_text' in _cols(conn, 'quotes'):
+            for row in conn.execute(
+                    "SELECT id, terms_text FROM quotes WHERE org_id=? AND IFNULL(terms_text,'')!=''",
+                    (ORG_DATACOM,)):
+                raw = row['terms_text'] or ''
+                updated = apply_datacom_terms_updates(raw)
+                if updated != raw:
+                    conn.execute('UPDATE quotes SET terms_text=? WHERE id=?', (updated, row['id']))
     # Datacom sub agreement copy: same text, Datacom name and license.
     if 'agreements' in _tables(conn) and 'org_id' in _cols(conn, 'agreements'):
         has = conn.execute(

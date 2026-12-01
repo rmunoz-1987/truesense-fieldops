@@ -13,11 +13,14 @@ import json
 import re
 import secrets
 from datetime import datetime, timedelta, date
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 
 DEFAULT_MARKUP = 1.25
+DEFAULT_TAX_RATE = 0.0825
 QUOTE_TERMS_KEY = 'quote_terms'
+QUOTE_TEMPLATES_KEY = 'quote_text_templates'
 QUOTE_DEPOSIT_MIN_KEY = 'quote_deposit_min'
 DEFAULT_DEPOSIT_MIN = 1000.0
 LICENSE_NO = 'B31163401'
@@ -132,6 +135,12 @@ def quote_number(row):
 
 
 def estimate_date(row):
+    try:
+        qd = (row['quote_date'] or '') if 'quote_date' in row.keys() else ''
+    except Exception:
+        qd = ''
+    if qd:
+        return str(qd)[:10]
     sent = ''
     try:
         sent = (row['sent_at'] or '') if 'sent_at' in row.keys() else ''
@@ -287,6 +296,8 @@ def tax_rate_label(rate):
         return ''
     if not rate:
         return ''
+    if 0 < rate <= 1:
+        rate = rate * 100.0
     text = ('%g' % rate)
     return text + '%'
 
@@ -310,6 +321,406 @@ def sell_from_cost(cost, markup=DEFAULT_MARKUP):
     except (TypeError, ValueError):
         cost = 0
     return round(cost * markup, 2)
+
+
+def money_tax(n):
+    """Round currency with half-up so section tax matches bid letters."""
+    try:
+        d = n if isinstance(n, Decimal) else Decimal(str(n))
+    except (TypeError, ValueError, Exception):
+        return 0.0
+    return float(d.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
+
+DEFAULT_TEXT_TEMPLATES = [
+    {'title': 'Drywall and paint', 'body': 'Drywall patching and painting by others.'},
+    {'title': 'Doors and frames', 'body': 'Existing doors and frames to be in proper working order.'},
+    {'title': 'Door hardware by others', 'body': 'Electric locks, electric strikes, electrified exit devices, power transfers and other door hardware are by the door hardware package. We can furnish these if requested.'},
+    {'title': 'Fire alarm by others', 'body': 'Fire alarm system, devices and fire alarm interface wiring by others.'},
+    {'title': 'Power and pathway', 'body': '120V power, conduit, back boxes, sleeves and underground pathway by the electrical contractor.'},
+    {'title': 'Network by others', 'body': 'Wireless access points and network switches by the owner or GC unless specified.'},
+    {'title': 'Internet and ISP', 'body': 'Internet service, owner network configuration and ISP coordination.'},
+    {'title': 'Bonds', 'body': 'Payment and performance bonds are not included. If required, bond cost will be added at cost.'},
+    {'title': 'Deviations', 'body': 'Any deviation from the prints will be noted and priced as an alternate.'},
+]
+
+
+def quote_tax_rate(row=None, default=None):
+    if default is None:
+        default = DEFAULT_TAX_RATE
+    raw = _rowcol(row, 'qbo_tax_rate', None) if row is not None else None
+    if raw in (None, ''):
+        return default
+    try:
+        rate = float(raw)
+    except (TypeError, ValueError):
+        return default
+    if rate > 1:
+        rate = rate / 100.0
+    if rate < 0:
+        return default
+    return rate
+
+
+def tax_rate_percent(rate):
+    try:
+        rate = float(rate)
+    except (TypeError, ValueError):
+        return 0.0
+    if 0 < rate <= 1:
+        rate = rate * 100.0
+    return rate
+
+
+def normalize_item_type(raw):
+    text = (raw or '').strip().lower()
+    aliases = {
+        'material': 'material', 'materials': 'material', 'equipment': 'material',
+        'part': 'material', 'parts': 'material',
+        'labor': 'labor', 'labour': 'labor',
+        'service': 'service', 'services': 'service', 'trip': 'service', 'trips': 'service',
+        'monthly': 'monthly',
+    }
+    return aliases.get(text, '')
+
+
+def is_monthly_line(ln):
+    kind = ln.get('kind') or 'item'
+    if kind in ('group', 'tax', 'subtotal', 'discount'):
+        return False
+    if kind == 'monthly':
+        return True
+    if normalize_item_type(ln.get('item_type')) == 'monthly':
+        return True
+    unit = (ln.get('unit') or '').strip().lower()
+    if unit in ('mo', 'month', 'months', '/mo', 'monthly'):
+        return True
+    text = ((ln.get('name') or '') + ' ' + (ln.get('description') or '')).lower()
+    if 'billed separately' in text or 'per month' in text or '/mo' in text or 'monthly' in text:
+        return True
+    return False
+
+
+def infer_item_type(ln):
+    explicit = normalize_item_type(ln.get('item_type') or ln.get('type') or ln.get('category'))
+    if explicit:
+        return explicit
+    kind = ln.get('kind') or 'item'
+    if kind != 'item':
+        return ''
+    if is_monthly_line(ln):
+        return 'monthly'
+    unit = (ln.get('unit') or '').strip().lower()
+    name = ((ln.get('name') or '') + ' ' + (ln.get('description') or '')).lower()
+    if 'h/' in unit or unit in ('hr', 'hrs', 'hour', 'hours', 'h') or re.search(r'\d+(?:\.\d+)?\s*h(?:\b|/)', unit):
+        return 'labor'
+    if unit in ('trip', 'trips') or name.strip().startswith('trip charges') or 'plan design' in name or 'permit fee' in name or 'as-built' in name:
+        return 'service'
+    if ln.get('taxable'):
+        return 'material'
+    return 'material'
+
+
+def default_taxable_for_type(item_type):
+    return item_type == 'material'
+
+
+def is_after_total_line(ln):
+    kind = ln.get('kind') or 'item'
+    if kind in ('group', 'tax', 'subtotal', 'discount'):
+        return False
+    if ln.get('optional'):
+        return True
+    return is_monthly_line(ln)
+
+
+def has_manual_tax_lines(lines, selected=None):
+    for i, ln in enumerate(lines or []):
+        if (ln.get('kind') or '') != 'tax':
+            continue
+        if ln.get('optional') and selected is not None and i not in selected:
+            continue
+        return True
+    return False
+
+
+def included_item(ln, i, selected):
+    kind = ln.get('kind') or 'item'
+    if kind not in ('item', ''):
+        return False
+    if is_monthly_line(ln) and not ln.get('optional'):
+        return False
+    if ln.get('optional'):
+        return selected is not None and i in selected
+    return True
+
+
+def section_groups(lines, selected=None):
+    """Split lines into named sections plus after-total (options and monthly) lines."""
+    sections = []
+    after = []
+    current = {'name': '', 'items': [], 'indexes': [], 'tax_lines': [], 'subtotal_line': None, 'header': None}
+
+    def flush():
+        nonlocal current
+        if current['name'] or current['items'] or current['tax_lines'] or current['header']:
+            sections.append(current)
+        current = {'name': '', 'items': [], 'indexes': [], 'tax_lines': [], 'subtotal_line': None, 'header': None}
+
+    for i, ln in enumerate(lines or []):
+        kind = ln.get('kind') or 'item'
+        if is_after_total_line(ln):
+            after.append({'idx': i, 'line': ln})
+            continue
+        if kind == 'group':
+            if current['name'] or current['items'] or current['tax_lines'] or current['header']:
+                flush()
+            current['name'] = (ln.get('name') or '').strip()
+            current['header'] = ln
+            current['header_idx'] = i
+            continue
+        if kind == 'tax':
+            current['tax_lines'].append({'idx': i, 'line': ln})
+            continue
+        if kind == 'subtotal':
+            current['subtotal_line'] = ln
+            current['subtotal_idx'] = i
+            continue
+        current['items'].append(ln)
+        current['indexes'].append(i)
+    if current['name'] or current['items'] or current['tax_lines'] or current['header']:
+        flush()
+    return sections, after
+
+
+def section_breakdown(section, selected=None, tax_rate=DEFAULT_TAX_RATE, manual_quote_tax=False):
+    mat = lab = svc = 0.0
+    taxable_base = 0.0
+    for ln, i in zip(section.get('items') or [], section.get('indexes') or []):
+        if not included_item(ln, i, selected):
+            continue
+        amt = line_amount(ln)
+        typ = infer_item_type(ln)
+        if typ == 'labor':
+            lab += amt
+        elif typ == 'service':
+            svc += amt
+        else:
+            mat += amt
+        if ln.get('taxable'):
+            taxable_base += amt
+    if manual_quote_tax:
+        tax = 0.0
+        for entry in section.get('tax_lines') or []:
+            ln = entry['line']
+            tax += float(ln.get('amount') or ln.get('sell') or ln.get('line_total') or 0)
+        tax = money_tax(tax)
+    else:
+        tax = money_tax(Decimal(str(taxable_base)) * Decimal(str(tax_rate or 0)))
+    total = money_tax(mat + lab + svc + tax)
+    return {
+        'name': section.get('name') or '',
+        'count': len(section.get('indexes') or []),
+        'materials': money_tax(mat),
+        'labor': money_tax(lab),
+        'services': money_tax(svc),
+        'tax': tax,
+        'total': total,
+        'taxable_base': money_tax(taxable_base),
+    }
+
+
+def get_text_templates(conn, org_id=None):
+    try:
+        import fieldops_orgs as _orgs
+        raw = _orgs.org_setting(conn, QUOTE_TEMPLATES_KEY, org_id=org_id, default='')
+    except Exception:
+        try:
+            row = conn.execute('SELECT value FROM settings WHERE key=?', (QUOTE_TEMPLATES_KEY,)).fetchone()
+            raw = (row['value'] if row else '') or ''
+        except Exception:
+            raw = ''
+    templates = []
+    text = (raw or '').strip()
+    if text:
+        try:
+            data = json.loads(text)
+            if isinstance(data, list):
+                for item in data:
+                    if not isinstance(item, dict):
+                        continue
+                    title = (item.get('title') or '').strip()[:80]
+                    body = (item.get('body') or '').strip()[:1000]
+                    if title or body:
+                        templates.append({'title': title or 'Template', 'body': body})
+        except Exception:
+            templates = []
+    if not templates:
+        templates = [dict(x) for x in DEFAULT_TEXT_TEMPLATES]
+    return templates
+
+
+def set_text_templates(conn, templates, org_id=None):
+    clean = []
+    for item in templates or []:
+        if not isinstance(item, dict):
+            continue
+        title = (item.get('title') or '').strip()[:80]
+        body = (item.get('body') or '').strip()[:1000]
+        if title or body:
+            clean.append({'title': title or 'Template', 'body': body})
+    payload = json.dumps(clean)
+    try:
+        import fieldops_orgs as _orgs
+        _orgs.set_org_setting(conn, QUOTE_TEMPLATES_KEY, payload, org_id=org_id)
+        return None
+    except Exception:
+        conn.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',
+                     (QUOTE_TEMPLATES_KEY, payload))
+        return None
+
+
+def parse_quote_lines_csv(text):
+    """Parse pasted or uploaded line-item CSV. Returns (lines, errors)."""
+    lines = []
+    errors = []
+    raw = (text or '').lstrip('\ufeff').strip()
+    if not raw:
+        return lines, ['Nothing to import.']
+    f = io.StringIO(raw)
+    sample = raw[:4096]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=',\t;')
+    except Exception:
+        dialect = csv.excel
+    first = sample.splitlines()[0] if sample.splitlines() else ''
+    header_bits = re.split(r'[,\t;]', first.lower())
+    known = {'qty', 'quantity', 'desc', 'description', 'name', 'item', 'unit', 'uom',
+             'sell', 'price', 'rate', 'unit_price', 'sell_price', 'taxable', 'tax',
+             'section', 'package', 'group', 'cost', 'type', 'item_type', 'category',
+             'optional', 'option'}
+    has_header = any((h or '').strip().strip('"') in known for h in header_bits)
+    if has_header:
+        reader = csv.DictReader(f, dialect=dialect)
+        fields = {(n or '').strip().lower().replace(' ', '_'): n for n in (reader.fieldnames or [])}
+
+        def cell(row, *keys):
+            for k in keys:
+                src = fields.get(k)
+                if src and row.get(src) not in (None, ''):
+                    return str(row.get(src)).strip()
+            return ''
+
+        rows = list(reader)
+        start = 2
+    else:
+        reader = csv.reader(f, dialect=dialect)
+        rows = list(reader)
+        start = 1
+        fields = {}
+
+        def cell(row, *keys):
+            return ''
+
+    current_section = ''
+    for offset, row in enumerate(rows):
+        i = start + offset
+        if has_header:
+            if not any((v or '').strip() for v in row.values()):
+                continue
+            name = cell(row, 'name', 'item')
+            desc = cell(row, 'desc', 'description')
+            qty_s = cell(row, 'qty', 'quantity')
+            unit = cell(row, 'unit', 'uom')
+            sell_s = cell(row, 'sell', 'price', 'rate', 'unit_price', 'sell_price')
+            cost_s = cell(row, 'cost')
+            tax_s = cell(row, 'taxable', 'tax')
+            section = cell(row, 'section', 'package', 'group')
+            typ = normalize_item_type(cell(row, 'item_type', 'type', 'category'))
+            opt_s = cell(row, 'optional', 'option')
+        else:
+            if not any((v or '').strip() for v in row):
+                continue
+            # qty, desc, unit, sell, taxable, section, [cost]
+            vals = list(row) + [''] * 8
+            qty_s, desc, unit, sell_s, tax_s, section = [str(vals[j] or '').strip() for j in range(6)]
+            cost_s = str(vals[6] or '').strip()
+            typ = ''
+            opt_s = ''
+            name = ''
+        if section:
+            current_section = section
+        if not name and not desc:
+            if section:
+                continue
+            errors.append('Row %d: description is required.' % i)
+            continue
+        try:
+            qty = float(qty_s) if qty_s != '' else 1
+        except ValueError:
+            errors.append('Row %d: qty must be a number.' % i)
+            continue
+        try:
+            sell = float(sell_s) if sell_s != '' else 0
+        except ValueError:
+            errors.append('Row %d: sell must be a number.' % i)
+            continue
+        cost = 0
+        if cost_s:
+            try:
+                cost = float(cost_s)
+            except ValueError:
+                errors.append('Row %d: cost must be a number.' % i)
+                continue
+            if sell_s == '' and cost > 0:
+                sell = sell_from_cost(cost)
+        typ = typ or infer_item_type({'name': name or desc, 'description': desc, 'unit': unit,
+                                      'taxable': False, 'item_type': typ})
+        if typ == 'monthly':
+            typ = 'monthly'
+        tax_s_l = tax_s.lower()
+        if tax_s_l in ('1', 'y', 'yes', 'true', 'on', 't'):
+            taxable = True
+        elif tax_s_l in ('0', 'n', 'no', 'false', 'off', 'f'):
+            taxable = False
+        else:
+            taxable = default_taxable_for_type(typ if typ != 'monthly' else 'service')
+        optional = opt_s.lower() in ('1', 'y', 'yes', 'true', 'on', 't', 'optional', 'option')
+        if typ == 'monthly':
+            optional = False
+        lines.append({
+            'name': (name or desc.split('\n', 1)[0])[:300],
+            'description': desc,
+            'qty': qty,
+            'unit': unit[:20],
+            'cost': cost,
+            'sell': sell,
+            'taxable': taxable,
+            'optional': optional,
+            'kind': 'monthly' if typ == 'monthly' else 'item',
+            'item_type': 'monthly' if typ == 'monthly' else typ,
+            'section': current_section,
+        })
+    # Insert group headers when section changes
+    out = []
+    last = None
+    for ln in lines:
+        sec = (ln.get('section') or '').strip()
+        if sec and sec != last:
+            out.append({'name': sec, 'description': '', 'qty': 0, 'unit': '', 'cost': 0, 'sell': 0,
+                        'taxable': False, 'optional': False, 'kind': 'group', 'item_type': '', 'section': sec})
+            last = sec
+        out.append(ln)
+    return out, errors
+
+
+
+def add_days(iso_date, days=VALID_DAYS):
+    try:
+        return (datetime.strptime(str(iso_date)[:10], '%Y-%m-%d').date() + timedelta(days=days)).isoformat()
+    except (TypeError, ValueError):
+        return ''
+
 
 
 def init_schema(conn):
@@ -355,7 +766,8 @@ def init_schema(conn):
     for col in ('terms_text TEXT', 'clarifications TEXT', 'sent_at TEXT', 'terms_agreed_at TEXT',
                 'qbo_customer_memo TEXT', 'qbo_bill_to TEXT', 'qbo_ship_to TEXT', 'qbo_expiration TEXT',
                 'qbo_tax_rate REAL', 'qbo_tax_amount REAL', 'qbo_discount_amount REAL', 'qbo_subtotal REAL',
-                'qbo_import_hash TEXT', 'qbo_imported_at TEXT'):
+                'qbo_import_hash TEXT', 'qbo_imported_at TEXT',
+                'quote_date TEXT', 'valid_until_manual INTEGER DEFAULT 0'):
         _add_col(conn, 'quotes', col)
     try:
         seed_default_terms(conn)
@@ -373,7 +785,7 @@ def lines_of(row):
 
 
 def freeze_line(name, qty, cost, sell, optional=False, catalog_id=None, unit='', source='', plan_key='',
-                description='', kind='item', amount=None, taxable=False, qbo_line_id=''):
+                description='', kind='item', amount=None, taxable=False, qbo_line_id='', item_type=''):
     kind = (kind or 'item') or 'item'
     try:
         qty = float(qty if qty is not None else 0)
@@ -439,6 +851,10 @@ def freeze_line(name, qty, cost, sell, optional=False, catalog_id=None, unit='',
     if source:
         out['source'] = source
         out['plan_key'] = plan_key or ''
+    if kind == 'item':
+        out['item_type'] = normalize_item_type(item_type) or infer_item_type(out)
+    else:
+        out['item_type'] = normalize_item_type(item_type) or ('' if kind != 'monthly' else 'monthly')
     return out
 
 
@@ -461,8 +877,14 @@ def line_amount(ln):
         return 0.0
 
 
-def quote_totals(lines, selected=None, tax_amount=None, discount_amount=None):
-    """selected is a set of optional line indexes the client ticked. None means all required plus no add-ons."""
+def quote_totals(lines, selected=None, tax_amount=None, discount_amount=None, tax_rate=None):
+    """selected is a set of optional line indexes the client ticked. None means all required plus no add-ons.
+
+    Tax is taken from tax_amount if provided, else from manual kind=tax lines if any
+    exist (no auto-tax on top, so existing quotes keep their totals). Otherwise tax is
+    8.25% (or tax_rate) on taxable items, computed per section with half-up rounding.
+    Optional and monthly items are left out of the base total unless the client ticks an add-on.
+    """
     base = 0
     addons = 0
     discount = 0.0 if discount_amount is None else abs(float(discount_amount or 0))
@@ -481,6 +903,8 @@ def quote_totals(lines, selected=None, tax_amount=None, discount_amount=None):
             continue
         if kind not in ('item', ''):
             continue
+        if is_monthly_line(ln) and not ln.get('optional'):
+            continue
         amt = line_amount(ln)
         if ln.get('optional'):
             if selected is not None and i in selected:
@@ -489,7 +913,27 @@ def quote_totals(lines, selected=None, tax_amount=None, discount_amount=None):
             base += amt
     subtotal = round(base + addons, 2)
     discount = round(discount, 2)
-    tax = round(tax, 2)
+    if not saw_tax and not has_manual_tax_lines(lines, selected):
+        rate = DEFAULT_TAX_RATE if tax_rate is None else tax_rate
+        if rate > 1:
+            rate = rate / 100.0
+        sections, _after = section_groups(lines, selected)
+        tax = 0.0
+        if not sections:
+            sections = [{'name': '', 'items': [ln for i, ln in enumerate(lines or []) if included_item(ln, i, selected)],
+                         'indexes': [i for i, ln in enumerate(lines or []) if included_item(ln, i, selected)],
+                         'tax_lines': [], 'subtotal_line': None, 'header': None}]
+        for sec in sections:
+            tax += section_breakdown(sec, selected, tax_rate=rate, manual_quote_tax=False)['tax']
+        # selected optional add-ons that were pulled into after-total still need tax
+        for i, ln in enumerate(lines or []):
+            if ln.get('optional') and included_item(ln, i, selected) and ln.get('taxable'):
+                # if the optional lives in after, it is not in section items
+                if is_after_total_line(ln):
+                    tax += money_tax(Decimal(str(line_amount(ln))) * Decimal(str(rate or 0)))
+        tax = money_tax(tax)
+    else:
+        tax = round(tax, 2)
     total = round(subtotal - discount + tax, 2)
     return {
         'base': round(base, 2),
@@ -594,6 +1038,36 @@ def next_version(conn, opportunity_id, parent_id=None):
     return 1
 
 
+
+def _apply_quote_meta(conn, quote_id, data):
+    """Persist date, valid-until and tax rate when the editor sent them. Leaves other columns alone."""
+    if not data or not quote_id:
+        return
+    cols = _cols(conn, 'quotes')
+    sets, args = [], []
+    if 'quote_date' in data and 'quote_date' in cols:
+        val = (data.get('quote_date') or '')[:10] or None
+        sets.append('quote_date=?'); args.append(val)
+    if 'valid_until' in data and 'qbo_expiration' in cols:
+        val = (data.get('valid_until') or '')[:10] or None
+        sets.append('qbo_expiration=?'); args.append(val)
+    if 'valid_until_manual' in data and 'valid_until_manual' in cols:
+        sets.append('valid_until_manual=?'); args.append(1 if data.get('valid_until_manual') else 0)
+    if 'tax_rate' in data and 'qbo_tax_rate' in cols:
+        rate = data.get('tax_rate')
+        try:
+            rate = float(rate) if rate not in (None, '') else None
+        except (TypeError, ValueError):
+            rate = None
+        if rate is not None and rate > 1:
+            rate = rate / 100.0
+        sets.append('qbo_tax_rate=?'); args.append(rate)
+    if not sets:
+        return
+    args.append(quote_id)
+    conn.execute('UPDATE quotes SET ' + ', '.join(sets) + ' WHERE id=?', args)
+
+
 def save_quote(conn, data, quote_id=None, created_by=''):
     title = (data.get('title') or '').strip()[:200]
     if not title:
@@ -616,13 +1090,15 @@ def save_quote(conn, data, quote_id=None, created_by=''):
             optional=bool(ln.get('optional')), catalog_id=ln.get('catalog_id'), unit=ln.get('unit') or '',
             source=ln.get('source') or '', plan_key=ln.get('plan_key') or '',
             description=desc, kind=kind, amount=ln.get('amount'),
-            taxable=bool(ln.get('taxable')), qbo_line_id=ln.get('qbo_line_id') or ''))
+            taxable=bool(ln.get('taxable')), qbo_line_id=ln.get('qbo_line_id') or '',
+            item_type=ln.get('item_type') or ''))
     if not frozen:
         return None, 'Add at least one line.'
     tot = quote_totals(
         frozen,
         tax_amount=data.get('tax_amount'),
         discount_amount=data.get('discount_amount'),
+        tax_rate=data.get('tax_rate'),
     )['total']
     when = now_iso()
     if quote_id:
@@ -640,6 +1116,7 @@ def save_quote(conn, data, quote_id=None, created_by=''):
             (title, (data.get('notes') or '')[:2000], (data.get('clarifications') or '')[:4000], json.dumps(frozen), tot, when,
              data.get('company_id'), data.get('site_id'), data.get('contact_id'),
              data.get('opportunity_id'), data.get('job_id') or row['job_id'], quote_id))
+        _apply_quote_meta(conn, quote_id, data)
         return conn.execute('SELECT * FROM quotes WHERE id=?', (quote_id,)).fetchone(), None
     ver = next_version(conn, data.get('opportunity_id'), data.get('parent_id'))
     cur = conn.execute(
@@ -649,6 +1126,7 @@ def save_quote(conn, data, quote_id=None, created_by=''):
         (data.get('opportunity_id'), data.get('job_id'), data.get('company_id'), data.get('site_id'),
          data.get('contact_id'), title, ver, data.get('parent_id'),
          (data.get('notes') or '')[:2000], (data.get('clarifications') or '')[:4000], json.dumps(frozen), tot, created_by, when, when, _quote_org()))
+    _apply_quote_meta(conn, cur.lastrowid, data)
     return conn.execute('SELECT * FROM quotes WHERE id=?', (cur.lastrowid,)).fetchone(), None
 
 
@@ -1121,6 +1599,23 @@ def job_from_approved_estimate(conn, quote, fo=None, tech='', scheduled_date=Non
     return conn.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone(), None
 
 
+
+def split_print_lines(lines):
+    """Main estimate rows vs options/monthly (shown after the total). Tax rows are omitted."""
+    main, after = [], []
+    for ln in lines or []:
+        item = dict(ln)
+        item['monthly'] = is_monthly_line(ln)
+        kind = item.get('kind') or 'item'
+        if kind == 'tax':
+            continue
+        if is_after_total_line(ln):
+            after.append(item)
+        else:
+            main.append(item)
+    return main, after
+
+
 def trailing_duplicate_subtotal_index(lines, subtotal):
     """Index of a last-line subtotal that just repeats the summary subtotal, or None."""
     try:
@@ -1209,29 +1704,37 @@ def decorate_client_lines(row, selected=None):
         lines.append(item)
     tax = _rowcol(row, 'qbo_tax_amount', None)
     disc = _rowcol(row, 'qbo_discount_amount', None)
-    totals = quote_totals(raw, selected, tax_amount=tax, discount_amount=disc)
+    rate = quote_tax_rate(row)
+    totals = quote_totals(raw, selected, tax_amount=tax, discount_amount=disc, tax_rate=rate)
     hide = trailing_duplicate_subtotal_index(raw, totals.get('subtotal'))
     if hide is not None:
         lines = [ln for ln in lines if ln.get('idx') != hide]
-    rate = _rowcol(row, 'qbo_tax_rate', None)
     return lines, totals, tax_rate_label(rate)
 
 
 def parse_lines_from_form(form, catalog=None):
-    """Read repeated line fields name_i, qty_i, cost_i, sell_i, optional_i, catalog_id_i."""
+    """Read repeated line fields name, qty, cost, sell, optional, taxable, item type."""
     lines = []
-    # names come as line-name, or indexed
-    names = form.getlist('line_name') if hasattr(form, 'getlist') else [form.get('line_name')]
-    qtys = form.getlist('line_qty') if hasattr(form, 'getlist') else []
-    costs = form.getlist('line_cost') if hasattr(form, 'getlist') else []
-    sells = form.getlist('line_sell') if hasattr(form, 'getlist') else []
-    opts = form.getlist('line_optional') if hasattr(form, 'getlist') else []
-    cids = form.getlist('line_catalog_id') if hasattr(form, 'getlist') else []
-    units = form.getlist('line_unit') if hasattr(form, 'getlist') else []
-    descs = form.getlist('line_description') if hasattr(form, 'getlist') else []
-    kinds = form.getlist('line_kind') if hasattr(form, 'getlist') else []
-    amts = form.getlist('line_amount') if hasattr(form, 'getlist') else []
-    taxes = form.getlist('line_taxable') if hasattr(form, 'getlist') else []
+    if not hasattr(form, 'getlist'):
+        return lines
+    names = form.getlist('line_name')
+    qtys = form.getlist('line_qty')
+    costs = form.getlist('line_cost')
+    sells = form.getlist('line_sell')
+    opts = form.getlist('line_optional')
+    cids = form.getlist('line_catalog_id')
+    units = form.getlist('line_unit')
+    descs = form.getlist('line_description')
+    kinds = form.getlist('line_kind')
+    amts = form.getlist('line_amount')
+    taxes = form.getlist('line_taxable')
+    types = form.getlist('line_item_type') if hasattr(form, 'getlist') else []
+    # New editor sends a 0/1 flag per line. Older forms sent checked indexes or line_optional_%d.
+    use_flag_lists = (
+        len(opts) == len(names) and all((v or '0') in ('0', '1', 'on', 'true', 'True', '') for v in opts)
+    ) or (
+        len(taxes) == len(names) and all((v or '0') in ('0', '1', 'on', 'true', 'True', '') for v in taxes)
+    )
     opt_set = set(opts)
     for i, name in enumerate(names):
         name = (name or '').strip()
@@ -1245,15 +1748,48 @@ def parse_lines_from_form(form, catalog=None):
         cid = cids[i] if i < len(cids) else ''
         unit = units[i] if i < len(units) else ''
         amount = amts[i] if i < len(amts) else ''
-        taxable = (taxes[i] if i < len(taxes) else '') in ('1', 'on', 'true', 'True')
-        optional = (str(i) in opt_set) or (form.get('line_optional_%d' % i) == '1')
+        typ = types[i] if i < len(types) else ''
+        if use_flag_lists and i < len(taxes):
+            taxable = (taxes[i] or '') in ('1', 'on', 'true', 'True')
+        else:
+            taxable = (taxes[i] if i < len(taxes) else '') in ('1', 'on', 'true', 'True')
+        if use_flag_lists and i < len(opts):
+            optional = (opts[i] or '') in ('1', 'on', 'true', 'True')
+        else:
+            optional = (str(i) in opt_set) or (form.get('line_optional_%d' % i) == '1')
         lines.append({
             'name': name, 'qty': qty, 'cost': cost, 'sell': sell,
             'optional': optional, 'catalog_id': int(cid) if str(cid).isdigit() else None,
             'unit': unit, 'description': desc, 'kind': kind,
             'amount': amount or None, 'taxable': taxable,
+            'item_type': typ,
         })
     return lines
+
+
+
+def quote_fields_from_form(form):
+    """Common editor fields, including dates and tax rate, for new and edit saves."""
+    data = {
+        'title': form.get('title'),
+        'notes': form.get('notes'),
+        'clarifications': form.get('clarifications'),
+        'company_id': int(form.get('company_id') or 0) or None,
+        'opportunity_id': int(form.get('opportunity_id') or 0) or None,
+        'job_id': (form.get('job_id') or '').strip() or None,
+        'lines': parse_lines_from_form(form),
+        'quote_date': (form.get('quote_date') or '').strip()[:10],
+        'valid_until': (form.get('valid_until') or '').strip()[:10],
+        'valid_until_manual': (form.get('valid_until_manual') or '') in ('1', 'on', 'true'),
+    }
+    rate = (form.get('tax_rate') or '').strip()
+    if rate:
+        try:
+            data['tax_rate'] = float(rate)
+        except (TypeError, ValueError):
+            pass
+    return data
+
 
 
 def register(fo):
@@ -1286,31 +1822,72 @@ def register(fo):
             + (('<div class="plat-msg">%s</div>' % h(msg)) if msg else '')
             + body, back=False)
 
+    def quote_matches_query(row, company, needle):
+        if not needle:
+            return True
+        number = quote_number(row)
+        doc = ''
+        try:
+            doc = (row['qbo_doc_number'] or '') if 'qbo_doc_number' in row.keys() else ''
+        except Exception:
+            doc = ''
+        hay = ' '.join([number, str(row['id']), doc, row['title'] or '', company or '']).lower()
+        if needle in hay:
+            return True
+        compact = needle[2:] if needle.startswith('q-') else needle
+        num_compact = number.lower()[2:] if number.lower().startswith('q-') else number.lower()
+        if compact and compact == num_compact:
+            return True
+        if compact.isdigit() and (compact == str(row['id']) or compact in number.lower() or compact in (doc or '').lower()):
+            return True
+        return False
+
     def quote_home_extra(conn):
+        q = ''
+        try:
+            q = (request.args.get('q') or '').strip()
+        except Exception:
+            q = ''
+        needle = ' '.join(q.lower().split())
         rows = conn.execute(
-            '''SELECT q.*, c.name AS company FROM quotes q
-               LEFT JOIN companies c ON c.id=q.company_id
-               WHERE q.org_id=?
-               ORDER BY q.updated_at DESC LIMIT 80''',
+            "SELECT q.*, c.name AS company FROM quotes q "
+            "LEFT JOIN companies c ON c.id=q.company_id "
+            "WHERE q.org_id=? "
+            "ORDER BY q.updated_at DESC LIMIT 300",
             (_quote_org(),)
         ).fetchall()
         body = '<div class="plat-panel-h" style="margin:0 0 10px"><h2 style="margin:0">Quotes</h2></div>'
-        if not rows:
-            body += '<div class="muted" style="margin-bottom:16px">No quotes yet. Start one from an opportunity, or add a catalog and write a quote here.</div>'
+        body += (
+            '<form method="get" action="%s" class="plat-form" style="margin:0 0 14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">'
+            '<input type="search" name="q" value="%s" placeholder="Search by number, title or customer" style="flex:1;min-width:180px">'
+            '<button class="plat-btn plat-btn-ghost" type="submit">Search</button></form>' % (
+                h(request.path or '/quote'), h(q))
+        )
+        shown = []
+        for r in rows:
+            company = r['company'] if 'company' in r.keys() else ''
+            if quote_matches_query(r, company or '', needle):
+                shown.append((r, company or ''))
+        if not shown:
+            if needle:
+                body += '<div class="muted" style="margin-bottom:16px">No quotes match "%s".</div>' % h(q)
+            else:
+                body += '<div class="muted" style="margin-bottom:16px">No quotes yet. Start one from an opportunity, or add a catalog and write a quote here.</div>'
         else:
             body += '<div class="plat-cards">'
-            for r in rows:
+            for r, company in shown[:80]:
                 lab = {'draft': 'Draft', 'ready': 'Ready for Roland', 'sent': 'Link ready', 'accepted': 'Accepted'}.get(r['status'] or 'draft', r['status'])
                 if is_approved_estimate(r) and (r['status'] or '') != 'accepted':
                     lab = 'Approved'
                 opened = ''
                 if r['open_count']:
                     opened = ' · Opened %d time%s' % (r['open_count'], '' if r['open_count'] == 1 else 's')
+                number = quote_number(r)
                 body += (
                     '<a class="plat-card" href="/quotes/%d"><b>%s</b> <span class="plat-pill">%s</span>'
-                    '<div>Version %d</div><div class="muted">%s · %s%s</div></a>' % (
-                        r['id'], h(r['title'] or 'Quote'), h(lab), r['version'] or 1,
-                        h(r['company'] or ''), money(r['total'] or 0), opened))
+                    '<div>%s</div><div class="muted">Version %d · %s · %s%s</div></a>' % (
+                        r['id'], h(number), h(lab), h(r['title'] or 'Quote'), r['version'] or 1,
+                        h(company or ''), money(r['total'] or 0), opened))
             body += '</div>'
         return body
 
@@ -1486,7 +2063,8 @@ def register(fo):
         fav_items.sort(key=lambda c: order.get(str(c['id']), 999))
         lines = vals.get('lines') or []
         if not lines:
-            lines = [{'name': '', 'qty': 1, 'cost': '', 'sell': '', 'optional': False}]
+            lines = [{'name': '', 'qty': 1, 'cost': '', 'sell': '', 'optional': False,
+                      'taxable': True, 'item_type': 'material', 'kind': 'item'}]
         co_opts = ''.join('<option value="%d"%s>%s</option>' % (
             c['id'], ' selected' if str(c['id']) == str(vals.get('company_id') or '') else '', h(c['name']))
             for c in companies)
@@ -1500,49 +2078,165 @@ def register(fo):
         if qbo_doc:
             qbo_banner = ('<p class="muted">QuickBooks estimate %s. This note is office only '
                           'and is not shown on the client link.</p>' % h(qbo_doc))
-        form = (
-            '<form class="plat-form" method="post" action="%s" id="quote-form">'
-            '<label>Title</label><input name="title" required maxlength="200" value="%s">'
-            '<label>Company</label><select name="company_id" required><option value="">Pick a company</option>%s</select>'
-            '<input type="hidden" name="opportunity_id" value="%s">'
-            '<input type="hidden" name="job_id" value="%s">'
-            '<input type="hidden" name="parent_id" value="%s">'
-            '<label>Notes (shown on the client link)</label><textarea name="notes" rows="3">%s</textarea>%s'
-            '<label>Clarifications (job-specific, shown above the terms)</label><textarea name="clarifications" rows="3" placeholder="Lift work billed extra. Fire alarm by others.">%s</textarea>'
-            '<h2>Lines</h2><p class="muted">Sell prices are copied from the catalog and then frozen on this quote. Mark a line as an add-on if the client can tick it on or off. The one estimate still has a single total.</p>'
-            '<div id="quote-lines">' % (
-                h(action), h(vals.get('title') or ''), co_opts,
-                h(str(vals.get('opportunity_id') or '')), h(str(vals.get('job_id') or '')),
-                h(str(vals.get('parent_id') or '')), h(strip_import_scope_note(vals.get('notes') or '')),
-                qbo_banner,
-                h(vals.get('clarifications') or ''))
+        today = date.today().isoformat()
+        qdate = (vals.get('quote_date') or today)[:10]
+        vu_manual = 1 if vals.get('valid_until_manual') in (1, '1', True, 'true') else 0
+        vuntil = (vals.get('valid_until') or add_days(qdate, VALID_DAYS) or add_days(today, VALID_DAYS))[:10]
+        try:
+            trate = float(vals.get('tax_rate') or tax_rate_percent(DEFAULT_TAX_RATE))
+        except (TypeError, ValueError):
+            trate = tax_rate_percent(DEFAULT_TAX_RATE)
+        templates = get_text_templates(conn)
+        show_cost = True
+        tmpl_btns = ''.join(
+            '<button type="button" data-template="%s">%s</button>' % (h(t.get('body') or ''), h(t.get('title') or 'Template'))
+            for t in templates
         )
-        for i, ln in enumerate(lines):
+
+        def hidden_row(ln):
+            kind = ln.get('kind') or 'item'
             sell_val = ln.get('sell')
             sell_s = ('%.6g' % float(sell_val)) if sell_val not in (None, '') else ''
             amt_s = '' if ln.get('amount') in (None, '') else ('%g' % ln.get('amount'))
-            form += (
-                '<div class="plat-panel" style="margin:8px 0;padding:12px" data-line>'
-                '<label>Item</label><input name="line_name" value="%s">'
-                '<label>Description</label><textarea name="line_description" rows="3">%s</textarea>'
-                '<div class="plat-row"><div><label>Qty</label><input name="line_qty" type="number" step="any" min="0" value="%s"></div>'
-                '<div><label>Cost $</label><input name="line_cost" type="number" step="0.01" min="0" value="%s"></div>'
-                '<div><label>Rate $</label><input name="line_sell" type="number" step="any" min="0" value="%s"></div></div>'
+            return (
+                '<div class="qe-hidden" data-line data-kind="%s">'
+                '<input type="hidden" name="line_name" value="%s">'
+                '<input type="hidden" name="line_description" value="%s">'
+                '<input type="hidden" name="line_qty" value="%s">'
+                '<input type="hidden" name="line_cost" value="%s">'
+                '<input type="hidden" name="line_sell" value="%s">'
                 '<input type="hidden" name="line_catalog_id" value="%s">'
                 '<input type="hidden" name="line_unit" value="%s">'
                 '<input type="hidden" name="line_kind" value="%s">'
                 '<input type="hidden" name="line_amount" value="%s">'
-                '<input type="hidden" name="line_taxable" value="%s">'
-                '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="line_optional" value="%d"%s style="width:auto"> Optional add-on the client can tick</label>'
+                '<input type="hidden" name="line_taxable" value="0">'
+                '<input type="hidden" name="line_optional" value="0">'
+                '<input type="hidden" name="line_item_type" value="">'
                 '</div>' % (
-                    h(ln.get('name') or ''), h(ln.get('description') or ''),
-                    ln.get('qty') if ln.get('qty') not in (None, '') else 1,
+                    h(kind), h(ln.get('name') or ''), h(ln.get('description') or ''),
+                    ln.get('qty') if ln.get('qty') not in (None, '') else 0,
                     (('%g' % ln['cost']) if ln.get('cost') not in (None, '') else ''),
-                    sell_s,
-                    h(str(ln.get('catalog_id') or '')), h(ln.get('unit') or ''),
-                    h(ln.get('kind') or 'item'), h(amt_s),
-                    '1' if ln.get('taxable') else '',
-                    i, ' checked' if ln.get('optional') else ''))
+                    sell_s, h(str(ln.get('catalog_id') or '')), h(ln.get('unit') or ''),
+                    h(kind), h(amt_s))
+            )
+
+        def item_row(ln):
+            typ = infer_item_type(ln) or 'material'
+            if typ == 'monthly':
+                typ = 'monthly'
+            taxable = '1' if ln.get('taxable') else '0'
+            optional = '1' if ln.get('optional') else '0'
+            sell_val = ln.get('sell')
+            sell_s = ('%.6g' % float(sell_val)) if sell_val not in (None, '') else ''
+            cost_s = (('%g' % ln['cost']) if ln.get('cost') not in (None, '') else '')
+            qty = ln.get('qty') if ln.get('qty') not in (None, '') else 1
+            try:
+                ext = money(round(float(qty or 0) * float(sell_val or 0), 2))
+            except (TypeError, ValueError):
+                ext = '$0.00'
+            amt_s = '' if ln.get('amount') in (None, '') else ('%g' % ln.get('amount'))
+            cost_cell = (
+                '<td class="qe-num"><input name="line_cost" type="number" step="0.01" min="0" value="%s"></td>' % cost_s
+                if show_cost else
+                '<td class="qe-hidden"><input type="hidden" name="line_cost" value="%s"></td>' % cost_s
+            )
+            def opt(val, label):
+                return '<option value="%s"%s>%s</option>' % (val, ' selected' if typ == val else '', label)
+            return (
+                '<tr data-line data-kind="item">'
+                '<td class="qe-num"><input name="line_qty" type="number" step="any" min="0" value="%s"></td>'
+                '<td class="qe-desc"><input name="line_name" value="%s" placeholder="Item">'
+                '<textarea name="line_description" rows="1" placeholder="Description">%s</textarea></td>'
+                '<td class="qe-unit"><input name="line_unit" value="%s" placeholder="Unit"></td>'
+                '%s'
+                '<td class="qe-num"><input name="line_sell" type="number" step="any" min="0" value="%s"></td>'
+                '<td class="qe-ext">%s</td>'
+                '<td class="qe-type"><select name="line_item_type">%s%s%s%s</select></td>'
+                '<td class="qe-check"><input type="checkbox" data-taxable-box value="1"%s>'
+                '<input type="hidden" name="line_taxable" value="%s"></td>'
+                '<td class="qe-check"><input type="checkbox" data-optional-box value="1"%s>'
+                '<input type="hidden" name="line_optional" value="%s"></td>'
+                '<td class="qe-row-actions">'
+                '<button type="button" class="qe-dup-row" title="Duplicate this row">Dup</button>'
+                '<button type="button" class="qe-del-row" title="Remove this row">X</button>'
+                '<input type="hidden" name="line_catalog_id" value="%s">'
+                '<input type="hidden" name="line_kind" value="item">'
+                '<input type="hidden" name="line_amount" value="%s">'
+                '</td></tr>' % (
+                    qty, h(ln.get('name') or ''), h(ln.get('description') or ''), h(ln.get('unit') or ''),
+                    cost_cell, sell_s, ext,
+                    opt('material', 'Material'), opt('labor', 'Labor'), opt('service', 'Service'), opt('monthly', 'Monthly'),
+                    ' checked' if taxable == '1' else '', taxable,
+                    ' checked' if optional == '1' else '', optional,
+                    h(str(ln.get('catalog_id') or '')), h(amt_s))
+            )
+
+        def table_head():
+            return ('<thead><tr><th>Qty</th><th>Item</th><th>Unit</th>'
+                    + ('<th>Cost</th>' if show_cost else '')
+                    + '<th>Sell</th><th>Ext</th><th>Type</th><th>Tax</th><th>Opt</th><th></th></tr></thead>')
+
+        def section_block(sec, open_first=False):
+            br = section_breakdown(sec, selected=None, tax_rate=trate / 100.0 if trate > 1 else trate,
+                                   manual_quote_tax=has_manual_tax_lines(lines))
+            name = sec.get('name') or 'Section'
+            hidden = ''.join(hidden_row(e['line']) for e in (sec.get('tax_lines') or []))
+            if sec.get('subtotal_line'):
+                hidden += hidden_row(sec['subtotal_line'])
+            body_rows = ''.join(item_row(ln) for ln in (sec.get('items') or []) if (ln.get('kind') or 'item') in ('item', '', 'monthly'))
+            # text notes that stayed in the section
+            notes = ''.join(hidden_row(ln) if (ln.get('kind') or '') not in ('item', '', 'monthly') else ''
+                            for ln in (sec.get('items') or []))
+            return (
+                '<details class="qe-sec"%s>'
+                '<summary class="qe-sec-head"><div class="qe-sec-title">'
+                '<span data-line data-kind="group">'
+                '<input type="hidden" name="line_description" value="">'
+                '<input type="hidden" name="line_qty" value="0">'
+                '<input type="hidden" name="line_cost" value="">'
+                '<input type="hidden" name="line_sell" value="">'
+                '<input type="hidden" name="line_catalog_id" value="">'
+                '<input type="hidden" name="line_unit" value="">'
+                '<input type="hidden" name="line_kind" value="group">'
+                '<input type="hidden" name="line_amount" value="">'
+                '<input type="hidden" name="line_taxable" value="0">'
+                '<input type="hidden" name="line_optional" value="0">'
+                '<input type="hidden" name="line_item_type" value="">'
+                '<input name="line_name" value="%s" placeholder="Section name"></span></div>'
+                '<div class="qe-sec-meta">'
+                '<span class="qe-count">%s</span>'
+                '<span class="qe-mat">Mat %s</span>'
+                '<span class="qe-lab">Labor %s</span>'
+                '<span class="qe-svc">Svc %s</span>'
+                '<span class="qe-sec-tax">Tax %s</span>'
+                '<b class="qe-sec-total">%s</b>'
+                '<span class="qe-sec-actions">'
+                '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate section</button>'
+                '</span></div></summary>'
+                '<div class="qe-sec-body"><table class="qe-table">%s<tbody>%s</tbody></table>'
+                '<div class="qe-hidden-lines">%s%s</div></div></details>' % (
+                    ' open' if open_first else '',
+                    h(name),
+                    '%d item%s' % (br['count'], '' if br['count'] == 1 else 's'),
+                    money(br['materials']), money(br['labor']), money(br['services']),
+                    money(br['tax']), money(br['total']),
+                    table_head(), body_rows, hidden, notes)
+            )
+
+        sections, after = section_groups(lines)
+        if not sections:
+            sections = [{'name': 'Section', 'items': [ln for ln in lines if (ln.get('kind') or 'item') in ('item', '') and not is_after_total_line(ln)],
+                         'indexes': [], 'tax_lines': [], 'subtotal_line': None, 'header': {'name': 'Section'}}]
+        sec_html = ''.join(section_block(sec, open_first=(i == 0 and len(sections) == 1)) for i, sec in enumerate(sections))
+        after_rows = ''.join(item_row(e['line']) if (e['line'].get('kind') or 'item') in ('item', '', 'monthly') else hidden_row(e['line']) for e in after)
+        after_html = (
+            '<details class="qe-sec" id="qe-after"%s>'
+            '<summary class="qe-sec-head"><div class="qe-sec-title"><b>Options and monthly items</b></div>'
+            '<div class="qe-sec-meta"><span class="muted">Not included in the total</span></div></summary>'
+            '<div class="qe-sec-body"><table class="qe-table">%s<tbody>%s</tbody></table></div></details>' % (
+                ' open' if after else '', table_head(), after_rows)
+        )
+
         fav_chips = ''
         for c in fav_items:
             lab = h(c['name'] or '')
@@ -1561,89 +2255,82 @@ def register(fo):
             '<button type="button" class="plat-btn plat-btn-ghost" onclick="foStarPicked()">Star selected item</button>'
             '</div>'
         )
-        form += (
+        ct = quote_cost_totals(lines)
+        terms = get_default_terms(conn) or ''
+        dep_min = get_deposit_min(conn)
+        cfg = json.dumps({
+            'markup': DEFAULT_MARKUP,
+            'taxRate': (trate / 100.0) if trate > 1 else trate,
+            'depositMin': dep_min,
+            'validDays': VALID_DAYS,
+            'showCost': show_cost,
+        })
+        form = (
+            '<link rel="stylesheet" href="/static/quote-editor.css">'
+            '<form class="plat-form qe-form" method="post" action="%s" id="quote-form">'
+            '<label>Title</label><input name="title" required maxlength="200" value="%s">'
+            '<label>Company</label><select name="company_id" required><option value="">Pick a company</option>%s</select>'
+            '<input type="hidden" name="opportunity_id" value="%s">'
+            '<input type="hidden" name="job_id" value="%s">'
+            '<input type="hidden" name="parent_id" value="%s">'
+            '<div class="qe-dates">'
+            '<label>Quote date<input type="date" name="quote_date" id="quote_date" value="%s"></label>'
+            '<label>Valid until<input type="date" name="valid_until" id="valid_until" value="%s"></label>'
+            '<label>Tax rate (%%)<input type="number" name="tax_rate" id="tax_rate" step="0.01" min="0" value="%s"></label>'
             '</div>'
-            + fav_block +
+            '<input type="hidden" name="valid_until_manual" id="valid_until_manual" value="%s">'
+            '<label>Notes (shown on the client link)</label><textarea name="notes" rows="3">%s</textarea>%s'
+            '<label>Clarifications and exclusions</label>'
+            '<div id="qe-template-box" class="qe-templates">%s</div>'
+            '<textarea name="clarifications" id="clarifications" rows="5" placeholder="Job-specific clarifications and exclusions.">%s</textarea>'
+            '<div class="qe-toolbar">'
+            '<div class="qe-search"><label>Find an item<input type="search" id="qe-search" placeholder="Search items"></label></div>'
+            '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddSection()">Add section</button>'
+            '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddBlank()">Add blank line</button>'
+            '</div>'
             '<div class="plat-row" style="align-items:flex-end"><div style="flex:2"><label>Add from catalog</label>'
             '<select id="cat-pick"><option value="">Pick an item</option>%s</select></div>'
             '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddCat()">Add item</button></div>'
-            '<button class="plat-btn plat-btn-ghost" type="button" onclick="foAddBlank()">Add blank line</button> '
-            '<button class="plat-btn plat-btn-gold" type="submit">%s</button></form>'
-            '<script>function foAddBlank(){const box=document.getElementById("quote-lines");'
-            'const n=box.querySelectorAll("[data-line]").length;'
-            'const d=document.createElement("div");d.className="plat-panel";d.style.cssText="margin:8px 0;padding:12px";d.setAttribute("data-line","");'
-            'd.innerHTML=\'<label>Item</label><input name="line_name">'
-            + '<label>Description</label><textarea name="line_description" rows="3"></textarea>'
-            + '<div class="plat-row"><div><label>Qty</label><input name="line_qty" type="number" step="any" min="0" value="1"></div>'
-            + '<div><label>Cost $</label><input name="line_cost" type="number" step="0.01" min="0"></div>'
-            + '<div><label>Rate $</label><input name="line_sell" type="number" step="any" min="0"></div></div>'
-            + '<input type="hidden" name="line_catalog_id"><input type="hidden" name="line_unit">'
-            + '<input type="hidden" name="line_kind" value="item"><input type="hidden" name="line_amount"><input type="hidden" name="line_taxable">'
-            + '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="line_optional" value="\'+n+\'" style="width:auto"> Optional add-on the client can tick</label>\';'
-            'box.appendChild(d)}'
-            'function foAddCat(){const s=document.getElementById("cat-pick");if(!s.value)return;'
-            'const o=s.options[s.selectedIndex];const box=document.getElementById("quote-lines");'
-            'const n=box.querySelectorAll("[data-line]").length;'
-            'const d=document.createElement("div");d.className="plat-panel";d.style.cssText="margin:8px 0;padding:12px";d.setAttribute("data-line","");'
-            'const name=o.textContent.split(" · ")[0];'
-            'd.innerHTML=\'<label>Item</label><input name="line_name" value="\'+name.replace(/"/g,"&quot;")+\'">'
-            + '<label>Description</label><textarea name="line_description" rows="3"></textarea>'
-            + '<div class="plat-row"><div><label>Qty</label><input name="line_qty" type="number" step="any" min="0" value="1"></div>'
-            + '<div><label>Cost $</label><input name="line_cost" type="number" step="0.01" min="0" value="\'+o.dataset.cost+\'"></div>'
-            + '<div><label>Rate $</label><input name="line_sell" type="number" step="any" min="0" value="\'+o.dataset.sell+\'"></div></div>'
-            + '<input type="hidden" name="line_catalog_id" value="\'+s.value+\'"><input type="hidden" name="line_unit" value="\'+(o.dataset.unit||"")+\'">'
-            + '<input type="hidden" name="line_kind" value="item"><input type="hidden" name="line_amount"><input type="hidden" name="line_taxable">'
-            + '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="line_optional" value="\'+n+\'" style="width:auto"> Optional add-on the client can tick</label>\';'
-            'box.appendChild(d);s.value=""}</script>'
-        ) % (cat_opts, h(submit))
-        form += (
-            '<style>.fav-catalog{margin:14px 0 8px}.fav-chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}'
-            '.fav-chip-wrap{display:inline-flex;align-items:center;gap:0;border:1px solid #ecece6;border-radius:10px;overflow:hidden;background:#fff}'
-            '.fav-chip-wrap .fav-chip{border:0;border-radius:0;margin:0}'
-            '.fav-chip-wrap .fav-btn{width:40px;height:40px;border:0;background:var(--soft);color:var(--accent);cursor:pointer}'
-            '</style>'
-            '<script>'
-            'function foAddFav(btn){const box=document.getElementById("quote-lines");const n=box.querySelectorAll("[data-line]").length;const d=document.createElement("div");d.className="plat-panel";d.style.cssText="margin:8px 0;padding:12px";d.setAttribute("data-line","");const name=(btn.getAttribute("data-name")||"").replace(/"/g,"&quot;");'
-            'd.innerHTML="<label>Item</label><input name=\\"line_name\\" value=\\""+name+"\\"><label>Description</label><textarea name=\\"line_description\\" rows=\\"3\\"></textarea><div class=\\"plat-row\\"><div><label>Qty</label><input name=\\"line_qty\\" type=\\"number\\" step=\\"any\\" min=\\"0\\" value=\\"1\\"></div><div><label>Cost $</label><input name=\\"line_cost\\" type=\\"number\\" step=\\"0.01\\" min=\\"0\\" value=\\""+(btn.getAttribute("data-cost")||"")+"\\"></div><div><label>Rate $</label><input name=\\"line_sell\\" type=\\"number\\" step=\\"any\\" min=\\"0\\" value=\\""+(btn.getAttribute("data-sell")||"")+"\\"></div></div><input type=\\"hidden\\" name=\\"line_catalog_id\\" value=\\""+(btn.getAttribute("data-id")||"")+"\\"><input type=\\"hidden\\" name=\\"line_unit\\" value=\\""+(btn.getAttribute("data-unit")||"")+"\\"><input type=\\"hidden\\" name=\\"line_kind\\" value=\\"item\\"><input type=\\"hidden\\" name=\\"line_amount\\"><input type=\\"hidden\\" name=\\"line_taxable\\"><label style=\\"display:flex;gap:8px;align-items:center\\"><input type=\\"checkbox\\" name=\\"line_optional\\" value=\\""+n+"\\" style=\\"width:auto\\"> Optional add-on the client can tick</label>";'
-            'box.appendChild(d)}'
-            'function foStarPicked(){const s=document.getElementById("cat-pick");if(!s||!s.value){alert("Pick an item first");return;}fetch("/api/favorites",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind:"catalog",item_key:String(s.value),on:true})}).then(function(r){return r.json().then(function(d){return {ok:r.ok,d:d}})}).then(function(res){if(!res.ok){alert((res.d&&res.d.error)||"Could not save favorite");return;}location.reload()}).catch(function(){alert("Could not save favorite")})}'
-            'function foUnstarCat(btn){const id=btn.getAttribute("data-key");fetch("/api/favorites",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind:"catalog",item_key:String(id),on:false})}).then(function(r){return r.json().then(function(d){return {ok:r.ok,d:d}})}).then(function(res){if(!res.ok){alert((res.d&&res.d.error)||"Could not save favorite");return;}var wrap=btn.closest(".fav-chip-wrap");if(wrap)wrap.remove()}).catch(function(){alert("Could not save favorite")})}'
-            '</script>'
-        )
-        ct = quote_cost_totals(lines)
-        terms = get_default_terms(conn) or ''
-        form += (
+            '<details class="qe-import" id="qe-import"><summary>Paste or import line items</summary>'
+            '<p class="muted">Columns: qty, desc, unit, sell, taxable, section. Cost is optional and stays in the office.</p>'
+            '<textarea id="qe-import-text" placeholder="qty,desc,unit,sell,taxable,section"></textarea>'
+            '<p><input type="file" id="qe-import-file" accept=".csv,text/csv,text/plain">'
+            '<button class="plat-btn plat-btn-ghost" type="button" onclick="foImportLines()">Add lines</button></p>'
+            '</details>'
+            '<div id="quote-lines">%s%s</div>'
+            '%s'
+            '<button class="plat-btn plat-btn-gold" type="submit">%s</button>'
+            '<div class="qe-sticky" id="qe-totals">'
+            '<div class="qe-tot-grid">'
+            '<span>Subtotal</span><b id="qe-subtotal">$0.00</b>'
+            '<span>Tax</span><b id="qe-tax">$0.00</b>'
+            '</div>'
+            '<div><div class="qe-grand" id="qe-total">$0.00</div>'
+            '<div class="muted" id="qe-deposit">No deposit on this total</div></div>'
+            '</div>'
+            '</form>'
             '<div class="plat-panel" id="quote-margin">'
             '<h2>Cost, markup and margin</h2>'
             '<p>Cost <b id="qm-cost">%s</b> · Sell <b id="qm-sell">%s</b> · Margin <b id="qm-margin">%s</b> '
             '(<span id="qm-mpct">%s</span>%% of sell) · Markup <span id="qm-upct">%s</span>%% on cost</p></div>'
             '<div class="plat-panel"><h2>Terms</h2>'
-            '<p class="muted">Terms are set by the office and are copied onto a client link when the office sends it. They are read-only here.</p>'
+            '<p class="muted">Default terms are copied onto a client link when the office sends it. '
+            '<a href="/quote/terms">View or edit default terms</a>. They are read-only here.</p>'
             '<div style="white-space:pre-wrap;max-height:240px;overflow:auto">%s</div></div>'
-            '<script>(function(){function n(v){var x=parseFloat(v);return isFinite(x)?x:0}'
-            'function money(v){var s=Math.abs(v).toFixed(2);return (v<0?"-":"")+"$"+s.replace(/\B(?=(\d{3})+(?!\d))/g,",")}'
-            'function qm(){var cost=0,sell=0;document.querySelectorAll("[data-line]").forEach(function(row){'
-            'var qty=n((row.querySelector("[name=line_qty]")||{}).value);'
-            'cost+=qty*n((row.querySelector("[name=line_cost]")||{}).value);'
-            'sell+=qty*n((row.querySelector("[name=line_sell]")||{}).value)});'
-            'var margin=sell-cost;var mp=sell?(margin/sell*100):0;var up=cost?(margin/cost*100):0;'
-            'function el(id,tx){var n=document.getElementById(id);if(n)n.textContent=tx}'
-            'el("qm-cost",money(cost));el("qm-sell",money(sell));el("qm-margin",money(margin));'
-            'el("qm-mpct",mp.toFixed(1));el("qm-upct",up.toFixed(1));}'
-            'var f=document.getElementById("quote-form");if(f)f.addEventListener("input",qm);'
-            '})();</script>'
-        ) % (money(ct['cost']), money(ct['sell']), money(ct['margin']), ct['margin_pct'], ct['markup_pct'], h(terms))
+            '<script type="application/json" id="qe-config">%s</script>'
+            '<script src="/static/quote-editor.js"></script>' % (
+                h(action), h(vals.get('title') or ''), co_opts,
+                h(str(vals.get('opportunity_id') or '')), h(str(vals.get('job_id') or '')),
+                h(str(vals.get('parent_id') or '')),
+                h(qdate), h(vuntil), h(('%g' % trate)),
+                '1' if vu_manual else '0',
+                h(strip_import_scope_note(vals.get('notes') or '')),
+                qbo_banner, tmpl_btns, h(vals.get('clarifications') or ''),
+                cat_opts, sec_html, after_html, fav_block, h(submit),
+                money(ct['cost']), money(ct['sell']), money(ct['margin']), ct['margin_pct'], ct['markup_pct'],
+                h(terms), cfg.replace('<', r'\\u003c'))
+        )
         return form
-
-    # Fix checkbox: HTML forms only send checked boxes, so optional flags by index can drift.
-    # Use a hidden 0 plus checkbox named line_optional_flag as parallel list... 
-    # I'll parse: for each line_name, check if form.getlist('line_optional') contains that index.
-    # When adding via JS we set value to current index; when saving we also send line_opt_flags as 0/1 list.
-    # Safer parse in POST: I'll add hidden line_flag=0 and checkbox line_flag=1 with same name - last wins? No, getlist would have both.
-    # We'll use optional as a parallel getlist of hidden "0" and only checked add "1" - doesn't work.
-    # Best: parse in route with request.form getlist and a second getlist of line_is_optional all hidden default 0, JS sets? 
-    # I'll change checkboxes to name="line_optional_i" after all. parse_lines_from_form already checks line_optional_%d.
-    # Update the form to use line_optional_0 names... JS must increment. I'll fix parse to also treat getlist values that equal index.
 
     @app.route('/quotes/new', methods=['GET', 'POST'])
     def quote_new():
@@ -1659,16 +2346,8 @@ def register(fo):
         opp = conn.execute('SELECT * FROM opportunities WHERE id=?', (opp_id_i,)).fetchone() if opp_id_i else None
         msg = ''
         if request.method == 'POST':
-            data = {
-                'title': request.form.get('title'),
-                'notes': request.form.get('notes'),
-                'clarifications': request.form.get('clarifications'),
-                'company_id': int(request.form.get('company_id') or 0) or None,
-                'opportunity_id': int(request.form.get('opportunity_id') or 0) or None,
-                'job_id': (request.form.get('job_id') or '').strip() or None,
-                'parent_id': int(request.form.get('parent_id') or 0) or None,
-                'lines': parse_lines_from_form(request.form),
-            }
+            data = quote_fields_from_form(request.form)
+            data['parent_id'] = int(request.form.get('parent_id') or 0) or None
             row, err = save_quote(conn, data, created_by=fo.me())
             if err:
                 msg = err
@@ -1684,11 +2363,16 @@ def register(fo):
         vals = {
             'title': (request.form.get('title') or (opp['title'] if opp else '')),
             'notes': request.form.get('notes') or '',
+            'clarifications': request.form.get('clarifications') or '',
             'company_id': request.form.get('company_id') or (opp['company_id'] if opp else ''),
             'opportunity_id': request.form.get('opportunity_id') or (opp['id'] if opp else ''),
             'job_id': request.form.get('job_id') or (opp['job_id'] if opp else ''),
             'parent_id': request.form.get('parent_id') or '',
             'lines': parse_lines_from_form(request.form) if request.method == 'POST' else [],
+            'quote_date': request.form.get('quote_date') or '',
+            'valid_until': request.form.get('valid_until') or '',
+            'valid_until_manual': request.form.get('valid_until_manual') or '0',
+            'tax_rate': request.form.get('tax_rate') or '',
         }
         form = _editor(conn, vals, '/quotes/new', 'Save quote', companies, catalog)
         conn.close()
@@ -1711,15 +2395,7 @@ def register(fo):
                 return ('', 404)
         msg = ''
         if request.method == 'POST' and request.form.get('action') == 'save':
-            data = {
-                'title': request.form.get('title'),
-                'notes': request.form.get('notes'),
-                'clarifications': request.form.get('clarifications'),
-                'company_id': int(request.form.get('company_id') or 0) or None,
-                'opportunity_id': int(request.form.get('opportunity_id') or 0) or None,
-                'job_id': (request.form.get('job_id') or '').strip() or None,
-                'lines': parse_lines_from_form(request.form),
-            }
+            data = quote_fields_from_form(request.form)
             row, err = save_quote(conn, data, quote_id=qid, created_by=fo.me())
             if err:
                 msg = err
@@ -1777,6 +2453,10 @@ def register(fo):
             'company_id': row['company_id'] or '', 'opportunity_id': row['opportunity_id'] or '',
             'job_id': row['job_id'] or '', 'lines': lines_of(row),
             'qbo_doc_number': (row['qbo_doc_number'] or '') if 'qbo_doc_number' in row.keys() else '',
+            'quote_date': estimate_date(row),
+            'valid_until': valid_until(row),
+            'valid_until_manual': _rowcol(row, 'valid_until_manual', 0) or 0,
+            'tax_rate': tax_rate_percent(quote_tax_rate(row)),
         }
         body = ''
         approved = is_approved_estimate(row)
@@ -2032,15 +2712,15 @@ details.terms[open] summary:after{content:"Hide"}
 <tbody>
 {% for ln in lines %}
 <tr class="kind-{{ ln.kind or 'item' }}">
-<td class="item">{% if ln.optional and not accepted and ln.kind == 'item' %}<label class="addon-lab"><input type="checkbox" name="addon" value="{{ ln.idx }}" form="est-form" {% if ln.idx in selected %}checked{% endif %} onchange="foTot()"> <span class="ln-name">{{ ln.name }}</span> <em class="addon-tag">Add-on</em></label>{% else %}<span class="ln-name">{{ ln.name }}</span>{% if ln.optional %} <em class="addon-tag">Add-on</em>{% endif %}{% endif %}{% if ln.description and ln.description != ln.name %}<div class="desc">{{ ln.description }}</div>{% endif %}{% if (ln.kind or 'item') == 'item' %}<div class="ln-foot"><span class="ln-meta">{{ ln.qty_rate_label }}</span><span class="ln-amt">{{ ln.amount_label }}</span></div>{% endif %}</td>
+<td class="item">{% if ln.optional and not accepted and ln.kind == 'item' %}<label class="addon-lab"><input type="checkbox" name="addon" value="{{ ln.idx }}" form="est-form" {% if ln.idx in selected %}checked{% endif %} onchange="foTot()"> <span class="ln-name">{{ ln.name }}</span> <em class="addon-tag">Add-on</em></label>{% else %}<span class="ln-name">{{ ln.name }}</span>{% if ln.optional %} <em class="addon-tag">Option</em>{% endif %}{% endif %}{% if ln.description and ln.description != ln.name %}<div class="desc">{{ ln.description }}</div>{% endif %}{% if (ln.kind or 'item') == 'item' %}<div class="ln-foot"><span class="ln-meta">{{ ln.qty_rate_label }}</span><span class="ln-amt">{{ ln.amount_label }}</span></div>{% endif %}</td>
 <td class="qty">{{ ln.qty_label }}</td>
 <td class="rate">{% if ln.show_rate %}{{ money(ln.rate) }}{% endif %}</td>
-<td class="amt" data-amt="{{ ln.amt_value }}" data-kind="{{ ln.kind }}">{{ ln.amount_label }}</td>
+<td class="amt" data-amt="{{ ln.amt_value }}" data-kind="{{ ln.kind }}" data-taxable="{{ 1 if ln.taxable else 0 }}">{{ ln.amount_label }}</td>
 </tr>
 {% endfor %}
 </tbody>
 </table>
-<div class="totals" data-tax="{{ totals.tax }}" data-discount="{{ totals.discount }}" data-deposit-min="{{ deposit_min }}">
+<div class="totals" data-tax="{{ totals.tax }}" data-discount="{{ totals.discount }}" data-deposit-min="{{ deposit_min }}" data-tax-mode="{{ tax_mode }}" data-tax-rate="{{ tax_rate_value }}">
   <div class="breakdown">
     <span>Subtotal</span><b id="sub">{{ money(totals.subtotal) }}</b>
     {% if totals.discount %}<span>Discount</span><b id="disc">{{ money(totals.discount) }}</b>{% endif %}
@@ -2048,12 +2728,33 @@ details.terms[open] summary:after{content:"Hide"}
   </div>
   <div class="total" id="tot">{{ money(totals.total) }}</div>
   {% if deposit %}<div class="deposit">Deposit due to schedule (50%): <b id="dep">{{ money(deposit) }}</b></div>{% endif %}
-  <div class="muted" id="tot-note">This is the total for the items above{% if has_addons and not accepted %}, including any optional add-ons you tick{% endif %}. The balance is due upon completion, net 15.</div>
+  <div class="muted" id="tot-note">This is the total for the items above. Options and monthly items listed below are not included{% if has_addons and not accepted %} unless you tick them{% endif %}. The balance is due upon completion, net 15.</div>
 </div>
 </div>
 </section>
+{% if after_lines %}
+<section class="est-block est-after">
+<h2>Options and monthly items</h2>
+<p class="muted">Not included in the total above.</p>
+<div class="card est-card">
+<table class="est-table">
+<thead><tr><th>Item</th><th class="qty">Qty</th><th class="rate">Rate</th><th class="amt">Amount</th></tr></thead>
+<tbody>
+{% for ln in after_lines %}
+<tr class="kind-{{ ln.kind or 'item' }}">
+<td class="item">{% if ln.optional and not accepted and (ln.kind or 'item') == 'item' %}<label class="addon-lab"><input type="checkbox" name="addon" value="{{ ln.idx }}" form="est-form" {% if ln.idx in selected %}checked{% endif %} onchange="foTot()"> <span class="ln-name">{{ ln.name }}</span> <em class="addon-tag">Option</em></label>{% else %}<span class="ln-name">{{ ln.name }}</span>{% if ln.optional %} <em class="addon-tag">Option</em>{% endif %}{% if ln.monthly %}<em class="addon-tag">Monthly</em>{% endif %}{% endif %}{% if ln.description and ln.description != ln.name %}<div class="desc">{{ ln.description }}</div>{% endif %}{% if (ln.kind or 'item') == 'item' %}<div class="ln-foot"><span class="ln-meta">{{ ln.qty_rate_label }}</span><span class="ln-amt">{{ ln.amount_label }}</span></div>{% endif %}</td>
+<td class="qty">{{ ln.qty_label }}</td>
+<td class="rate">{% if ln.show_rate %}{{ money(ln.rate) }}{% endif %}</td>
+<td class="amt" data-amt="{{ ln.amt_value }}" data-kind="{{ ln.kind }}" data-taxable="{{ 1 if ln.taxable else 0 }}">{{ ln.amount_label }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</section>
+{% endif %}
 {% if clarifications %}
-<h2>Clarifications</h2>
+<h2>Clarifications and exclusions</h2>
 <div class="card pre">{{ clarifications }}</div>
 {% endif %}
 {% if terms %}
@@ -2084,7 +2785,7 @@ c.addEventListener("pointermove",function(e){if(!on)return;var q=p(e);x.lineTo(q
 c.addEventListener("pointerup",function(){on=false})})();
 function estClear(){var c=document.getElementById("est-pad");c.getContext("2d").clearRect(0,0,c.width,c.height);estDrawn=false}
 function estSubmit(){var terms=document.querySelector("input[name=agree_terms]");if(terms&&!terms.checked){alert("Please agree to the terms and conditions");return false}if(!estDrawn){alert("Please sign in the box");return false}document.getElementById("est-sig").value=document.getElementById("est-pad").toDataURL("image/png");return true}
-function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){var box=tr.querySelector("input[name=addon]");var cell=tr.querySelector("[data-amt]");if(!cell)return;var kind=cell.getAttribute("data-kind")||"item";if(kind!=="item")return;if(box&&!box.checked)return;t+=parseFloat(cell.getAttribute("data-amt")||0)});var box=document.querySelector(".totals");var tax=parseFloat((box&&box.getAttribute("data-tax"))||0);var disc=parseFloat((box&&box.getAttribute("data-discount"))||0);var min=parseFloat((box&&box.getAttribute("data-deposit-min"))||0);var sub=document.getElementById("sub");if(sub)sub.textContent="$"+t.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});t=t-disc+tax;document.getElementById("tot").textContent="$"+t.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});var row=document.querySelector(".deposit");var dep=document.getElementById("dep");if(row&&dep){if(t>=min&&t>0){row.style.display="";dep.textContent="$"+(t*0.5).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}else{row.style.display="none"}}}
+function foTot(){var t=0,taxable=0;document.querySelectorAll("tr").forEach(function(tr){var box=tr.querySelector("input[name=addon]");var cell=tr.querySelector("[data-amt]");if(!cell)return;var kind=cell.getAttribute("data-kind")||"item";if(kind!=="item")return;if(box&&!box.checked)return;var amt=parseFloat(cell.getAttribute("data-amt")||0);t+=amt;if(cell.getAttribute("data-taxable")==="1")taxable+=amt});var box=document.querySelector(".totals");var mode=(box&&box.getAttribute("data-tax-mode"))||"manual";var rate=parseFloat((box&&box.getAttribute("data-tax-rate"))||0);var tax=parseFloat((box&&box.getAttribute("data-tax"))||0);var disc=parseFloat((box&&box.getAttribute("data-discount"))||0);var min=parseFloat((box&&box.getAttribute("data-deposit-min"))||0);if(mode==="auto"){tax=Math.round(taxable*rate*100)/100;var taxEl=document.getElementById("tax");if(taxEl)taxEl.textContent="$"+tax.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}var sub=document.getElementById("sub");if(sub)sub.textContent="$"+t.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});t=t-disc+tax;document.getElementById("tot").textContent="$"+t.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});var row=document.querySelector(".deposit");var dep=document.getElementById("dep");if(row&&dep){if(t>=min&&t>0){row.style.display="";dep.textContent="$"+(t*0.5).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}else{row.style.display="none"}}}
 </script>
 {% endif %}
 <div class="foot">{{ brand_name }} &middot; License {{ license }}</div>
@@ -2133,10 +2834,14 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
         dep_min = get_deposit_min()
         dep = deposit_of(totals['total'], min_amount=dep_min)
         _qb = quote_brand(row)
+        main_lines, after_lines = split_print_lines(lines)
+        manual_tax = has_manual_tax_lines(lines_of(row), selected if row['status'] == 'accepted' else set())
         return render_template_string(
-            CLIENT_HTML, q=row, company=company, lines=lines, money=money,
+            CLIENT_HTML, q=row, company=company, lines=main_lines, after_lines=after_lines, money=money,
             totals=totals, accepted=row['status'] == 'accepted',
-            selected=selected, has_addons=any(ln.get('optional') for ln in lines),
+            selected=selected, has_addons=any(ln.get('optional') for ln in after_lines),
+            tax_mode='manual' if (manual_tax or _rowcol(row, 'qbo_tax_amount', None) not in (None, '')) else 'auto',
+            tax_rate_value=quote_tax_rate(row),
             terms=terms, clarifications=clar, est_date=est, valid_until=until,
             deposit=dep, deposit_min=dep_min, scope=client_scope_of(row),
             number=quote_number(row), license=_qb['license'],
@@ -2182,10 +2887,14 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
             conn = fo.get_db(); terms = get_default_terms(conn); conn.close()
         dep_min = get_deposit_min()
         _qb = quote_brand(row)
+        main_lines, after_lines = split_print_lines(lines)
+        manual_tax = has_manual_tax_lines(lines_of(row), selected if row['status'] == 'accepted' else set())
         html = render_template_string(
-            CLIENT_HTML, q=row, company=company, lines=lines, money=money,
+            CLIENT_HTML, q=row, company=company, lines=main_lines, after_lines=after_lines, money=money,
             totals=totals, accepted=row['status'] == 'accepted',
-            selected=selected, has_addons=any(ln.get('optional') for ln in lines),
+            selected=selected, has_addons=any(ln.get('optional') for ln in after_lines),
+            tax_mode='manual' if (manual_tax or _rowcol(row, 'qbo_tax_amount', None) not in (None, '')) else 'auto',
+            tax_rate_value=quote_tax_rate(row),
             terms=terms, clarifications=clarifications_of(row),
             est_date=estimate_date(row), valid_until=valid_until(row),
             deposit=deposit_of(totals['total'], min_amount=dep_min), deposit_min=dep_min,
@@ -2290,20 +2999,26 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
             body += '<div class="muted">No job estimates yet. New quotes appear in the list above.</div>'
         body += '<p class="muted">Catalog prices stay in the office. A quote freezes sell prices when you save it. The client sees one estimate, can tick optional add-ons, and signs on the link. The app does not send the link.</p>'
         actions = ('<a class="plat-btn plat-btn-ghost" href="/catalog">Catalog</a>'
+                   '<a class="plat-btn plat-btn-ghost" href="/quote/terms">Default terms</a>'
                    '<a class="plat-btn plat-btn-gold" href="/quotes/new">+ Quote</a>')
         return page('Estimates', body, kicker='Quote', actions=actions)
 
     # Replace the platform /quote view
     app.view_functions['quote_home'] = quote_home_rich
+    try:
+        app.add_url_rule('/quotes', 'quotes_list', quote_home_rich)
+    except Exception:
+        pass
 
     def quote_settings_html():
-        if not fo.is_office():
+        if not fo.may_estimate():
             return ''
         conn = fo.get_db()
-        text = get_saved_terms(conn)
+        text_val = get_saved_terms(conn)
         min_amt = get_deposit_min(conn)
+        templates = get_text_templates(conn)
         conn.close()
-        live = bool(text)
+        live = bool(text_val)
         body = (
             '<form method="post" class="plat-form" style="margin:18px 0">'
             '<input type="hidden" name="action" value="save_quote_terms">'
@@ -2311,35 +3026,71 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
         )
         if live:
             body += '<p class="muted">This text is copied onto a quote when you make the client link, so later edits here do not change a link that is already out. Nothing is sent.</p>'
-            body += '<textarea name="quote_terms" rows="22" style="width:100%">' + fo.h(text) + '</textarea>'
+            body += '<textarea name="quote_terms" rows="22" style="width:100%">' + fo.h(text_val) + '</textarea>'
             body += '<button class="plat-btn plat-btn-gold" type="submit" style="margin-top:10px">Save terms</button></form>'
         else:
             body += ('<p class="muted">No live default is set yet. Save the approved terms to use them on new client links. Nothing is sent.</p>')
             body += '<textarea name="quote_terms" rows="22" style="width:100%">' + fo.h(DEFAULT_TERMS) + '</textarea>'
             body += '<button class="plat-btn plat-btn-gold" type="submit" style="margin-top:10px">Save as live default</button></form>'
-        shown = fo.h('%g' % min_amt)
         body += (
             '<form method="post" class="plat-form" style="margin:28px 0">'
-            '<input type="hidden" name="action" value="save_quote_deposit_min">'
-            '<h2>Deposit on estimates</h2>'
-            '<p class="muted">A 50% deposit is shown on the client estimate and PDF when the total is '
-            'at least this amount. Estimates under this amount do not show a deposit line. '
-            'The default is $1,000, which covers small service quotes without asking for a deposit to schedule.</p>'
-            '<label>Ask for a 50% deposit when the total is at least ($)</label>'
-            '<input name="quote_deposit_min" type="number" step="0.01" min="0" value="' + shown + '" style="max-width:200px">'
-            '<button class="plat-btn plat-btn-gold" type="submit" style="margin-top:10px">Save deposit rule</button></form>'
+            '<input type="hidden" name="action" value="save_quote_templates">'
+            '<h2>Clarification and exclusion templates</h2>'
+            '<p class="muted">These one-click buttons appear on the estimate editor. Edit them for this company.</p>'
         )
+        for i, tmpl in enumerate(templates):
+            body += (
+                '<div class="plat-row" style="margin:8px 0;gap:8px">'
+                '<input name="tmpl_title" value="%s" placeholder="Title" style="max-width:220px">'
+                '<textarea name="tmpl_body" rows="2" style="flex:1">%s</textarea></div>' % (
+                    fo.h(tmpl.get('title') or ''), fo.h(tmpl.get('body') or ''))
+            )
+        body += (
+            '<div class="plat-row" style="margin:8px 0;gap:8px">'
+            '<input name="tmpl_title" value="" placeholder="New title" style="max-width:220px">'
+            '<textarea name="tmpl_body" rows="2" style="flex:1" placeholder="New template text"></textarea></div>'
+            '<button class="plat-btn plat-btn-gold" type="submit">Save templates</button></form>'
+        )
+        if fo.is_office():
+            shown = fo.h('%g' % min_amt)
+            body += (
+                '<form method="post" class="plat-form" style="margin:28px 0">'
+                '<input type="hidden" name="action" value="save_quote_deposit_min">'
+                '<h2>Deposit on estimates</h2>'
+                '<p class="muted">A 50% deposit is shown on the client estimate and PDF when the total is '
+                'at least this amount. Estimates under this amount do not show a deposit line. '
+                'The default is $1,000, which covers small service quotes without asking for a deposit to schedule.</p>'
+                '<label>Ask for a 50% deposit when the total is at least ($)</label>'
+                '<input name="quote_deposit_min" type="number" step="0.01" min="0" value="' + shown + '" style="max-width:200px">'
+                '<button class="plat-btn plat-btn-gold" type="submit" style="margin-top:10px">Save deposit rule</button></form>'
+            )
         return body
 
     def quote_settings_post():
+        if not fo.may_estimate():
+            return None
         action = request.form.get('action')
         if action == 'save_quote_deposit_min':
+            if not fo.is_office():
+                return 'Office only.'
             conn = fo.get_db()
             err = set_deposit_min(conn, request.form.get('quote_deposit_min'))
             if err:
                 conn.close(); return err
             conn.commit(); conn.close()
             return 'Deposit rule saved. It applies to the client estimate and PDF.'
+        if action == 'save_quote_templates':
+            titles = request.form.getlist('tmpl_title')
+            bodies = request.form.getlist('tmpl_body')
+            tmpls = []
+            for i, title in enumerate(titles):
+                body = bodies[i] if i < len(bodies) else ''
+                if (title or '').strip() or (body or '').strip():
+                    tmpls.append({'title': (title or '').strip(), 'body': (body or '').strip()})
+            conn = fo.get_db()
+            set_text_templates(conn, tmpls)
+            conn.commit(); conn.close()
+            return 'Templates saved. They appear as one-click buttons on the estimate editor.'
         if action != 'save_quote_terms':
             return None
         conn = fo.get_db()
@@ -2351,6 +3102,51 @@ function foTot(){var t=0;document.querySelectorAll("tr").forEach(function(tr){va
 
     fo.quote_settings_html = quote_settings_html
     fo.quote_settings_post = quote_settings_post
+
+    @app.route('/quote/terms', methods=['GET', 'POST'])
+    def quote_terms_page():
+        gate = office_only()
+        if gate:
+            return gate
+        msg = ''
+        if request.method == 'POST':
+            msg = quote_settings_post() or ''
+        body = quote_settings_html()
+        return page('Default terms', body or '<p class="muted">Terms are not available.</p>',
+                    back='/quote', kicker='Quote', msg=msg)
+
+    def quote_search(conn, like, hit, out, office):
+        if not office and not fo.is_estimator():
+            return
+        needle = ' '.join(((like or '').strip('%') or '').lower().split())
+        if not needle:
+            return
+        rows = conn.execute(
+            "SELECT q.*, c.name AS company FROM quotes q "
+            "LEFT JOIN companies c ON c.id=q.company_id "
+            "WHERE q.org_id=? ORDER BY q.updated_at DESC LIMIT 200",
+            (_quote_org(),)).fetchall()
+        found = []
+        for r in rows:
+            company = r['company'] if 'company' in r.keys() else ''
+            if quote_matches_query(r, company or '', needle):
+                found.append(r)
+        if not found:
+            return
+        cards = []
+        for r in found[:20]:
+            number = quote_number(r)
+            company = r['company'] if 'company' in r.keys() else ''
+            cards.append(
+                '<a class="card" href="/quotes/%d"><b>%s</b> %s<div class="muted">%s</div></a>' % (
+                    r['id'], h(number), h(r['title'] or 'Quote'), h(company or '')))
+        out.append('<h2>Estimates</h2>' + ''.join(cards))
+
+    try:
+        fo.SEARCH_HOOKS.append(quote_search)
+    except Exception:
+        pass
+
     fo.list_schedulable_estimates = list_schedulable_estimates
     fo.job_from_approved_estimate = job_from_approved_estimate
     fo.is_approved_estimate = is_approved_estimate

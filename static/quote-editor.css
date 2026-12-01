@@ -1,0 +1,61 @@
+/* Compact quote editor */
+.qe-form{padding-bottom:96px}
+.qe-dates{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+@media(max-width:700px){.qe-dates{grid-template-columns:1fr 1fr}}
+.qe-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:8px 0 12px}
+.qe-toolbar .qe-search{flex:1 1 180px;min-width:140px}
+.qe-templates{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px}
+.qe-templates button{font-size:.85rem;padding:6px 10px;border:1px solid #ddd;border-radius:8px;background:#fff;cursor:pointer}
+.qe-templates button:hover{background:var(--soft,#f6f6f1)}
+.qe-import{margin:8px 0 12px}
+.qe-import textarea{width:100%;min-height:90px;font-family:ui-monospace,Menlo,monospace;font-size:.85rem}
+.qe-sec{border:1px solid #ecece6;border-radius:12px;background:#fff;margin:0 0 10px;overflow:hidden}
+.qe-sec>summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:1fr auto;gap:8px 12px;align-items:center;padding:10px 12px;background:var(--soft,#f6f6f1)}
+.qe-sec>summary::-webkit-details-marker{display:none}
+.qe-sec-title{display:flex;gap:8px;align-items:center;min-width:0}
+.qe-sec-title input[name="line_name"]{font-weight:700;border:0;background:transparent;padding:4px 0;min-width:0;flex:1;font-size:1rem}
+.qe-sec-meta{display:flex;flex-wrap:wrap;gap:8px 14px;justify-content:flex-end;align-items:center;font-size:.9rem;color:#333}
+.qe-sec-meta b{font-variant-numeric:tabular-nums}
+.qe-sec-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.qe-sec-body{padding:0 0 8px}
+.qe-table{width:100%;border-collapse:collapse;table-layout:auto}
+.qe-table th{font-size:.75rem;text-transform:uppercase;letter-spacing:.04em;color:#6b6d60;text-align:left;padding:6px 6px;border-bottom:1px solid #eee;font-weight:700}
+.qe-table td{padding:4px 6px;border-bottom:1px solid #f1f1ec;vertical-align:top}
+.qe-table input,.qe-table select,.qe-table textarea{width:100%;border:1px solid #e3e3dc;border-radius:8px;padding:6px 8px;font:inherit;background:#fff}
+.qe-table textarea{min-height:38px;resize:vertical;line-height:1.3}
+.qe-table .qe-num,.qe-table .qe-ext{width:88px}
+.qe-table .qe-unit{width:72px}
+.qe-table .qe-type{width:100px}
+.qe-table .qe-ext{text-align:right;font-variant-numeric:tabular-nums;padding-top:10px;white-space:nowrap}
+.qe-table .qe-check{width:52px;text-align:center}
+.qe-table .qe-check input{width:18px;height:18px;margin:8px auto 0;display:block}
+.qe-table .qe-row-actions{width:70px;white-space:nowrap}
+.qe-table .qe-row-actions button{border:0;background:#f3f3ee;border-radius:8px;padding:6px 8px;cursor:pointer;font-size:.8rem;margin:0 2px 2px 0}
+.qe-table tr.qe-hit{outline:2px solid var(--accent,#8a8)}
+.qe-table tr.qe-filtered-out{display:none}
+.qe-sec.qe-filtered-out{display:none}
+.qe-hidden{display:none !important}
+.qe-sticky{position:sticky;bottom:0;z-index:20;background:#fff;border:1px solid #ecece6;border-radius:12px 12px 0 0;box-shadow:0 -6px 20px rgba(0,0,0,.06);padding:10px 14px;margin:16px -2px 0;display:grid;grid-template-columns:1fr auto;gap:6px 16px;align-items:center}
+.qe-sticky .qe-tot-grid{display:grid;grid-template-columns:auto auto;gap:2px 16px;justify-items:end;font-size:.95rem}
+.qe-sticky .qe-tot-grid span{justify-self:start;color:#6b6d60}
+.qe-sticky .qe-grand{font-size:1.25rem;font-weight:800}
+.qe-margin{font-size:.9rem;color:#333}
+@media(max-width:800px){
+  .qe-table,.qe-table tbody,.qe-table thead{display:block;width:100%}
+  .qe-table thead{display:none}
+  .qe-table tr[data-line]{display:grid;grid-template-columns:72px 1fr 88px;gap:6px;padding:8px 8px;border-bottom:1px solid #eee}
+  .qe-table td{border:0;padding:0}
+  .qe-table .qe-desc{grid-column:1 / -1}
+  .qe-table .qe-unit{grid-column:1}
+  .qe-table .qe-type{grid-column:2}
+  .qe-table .qe-ext{grid-column:3;text-align:right;padding-top:8px}
+  .qe-table .qe-num{width:auto}
+  .qe-table .qe-check,.qe-table .qe-row-actions{grid-column:auto}
+  .qe-sec>summary{grid-template-columns:1fr}
+  .qe-sticky{grid-template-columns:1fr}
+}
+.fav-catalog{margin:14px 0 8px}
+.fav-chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.fav-chip-wrap{display:inline-flex;align-items:center;gap:0;border:1px solid #ecece6;border-radius:10px;overflow:hidden;background:#fff}
+.fav-chip-wrap .fav-chip{border:0;border-radius:0;margin:0}
+.fav-chip-wrap .fav-btn{width:40px;height:40px;border:0;background:var(--soft);color:var(--accent);cursor:pointer}

@@ -283,6 +283,126 @@ class QuoteTests(unittest.TestCase):
             # The trailing duplicate summary line is gone; mid-list group subtotal remains.
             self.assertEqual(page.count('class="kind-subtotal"'), 1)
 
+    def test_auto_tax_and_manual_tax_do_not_double(self):
+        # Materials taxable, labor not. Auto tax is 8.25% per section, half-up.
+        lines = [
+            {'name': 'Network Cabling', 'kind': 'group'},
+            {'name': 'Cable', 'qty': 1, 'sell': 1000, 'taxable': True, 'item_type': 'material'},
+            {'name': 'Pull labor', 'qty': 2, 'sell': 75, 'unit': '1.0 h/ea', 'taxable': False, 'item_type': 'labor'},
+        ]
+        tot = quote.quote_totals(lines, tax_rate=0.0825)
+        self.assertEqual(tot['subtotal'], 1150.00)
+        self.assertEqual(tot['tax'], 82.50)
+        self.assertEqual(tot['total'], 1232.50)
+        # Manual tax lines are used as-is and not added on top of auto tax.
+        manual = lines + [
+            {'name': 'Sales tax (8.25% on materials)', 'kind': 'tax', 'amount': 82.50},
+        ]
+        # Flag materials taxable AND include a tax line; total must stay the same.
+        tot2 = quote.quote_totals(manual, tax_rate=0.0825)
+        self.assertEqual(tot2['tax'], 82.50)
+        self.assertEqual(tot2['total'], 1232.50)
+        # Optional and monthly items stay out of the total.
+        extra = lines + [
+            {'name': 'Each additional gate', 'qty': 1, 'sell': 1128.39, 'optional': True, 'taxable': False},
+            {'name': 'Brivo cloud service (billed separately)', 'kind': 'text',
+             'description': 'Brivo cloud service, $45.75 per month'},
+        ]
+        tot3 = quote.quote_totals(extra, tax_rate=0.0825)
+        self.assertEqual(tot3['total'], 1232.50)
+        tot4 = quote.quote_totals(extra, {3}, tax_rate=0.0825)
+        self.assertEqual(tot4['addons'], 1128.39)
+        self.assertEqual(tot4['total'], 2360.89)
+
+    def test_valid_until_defaults_and_manual_override(self):
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Date Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Dated quote', 'company_id': co['id'],
+            'lines': [{'name': 'Camera', 'qty': 1, 'sell': 100, 'cost': 40}],
+            'quote_date': '2026-11-30',
+            'valid_until': '2026-12-15',
+            'valid_until_manual': 0,
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        self.assertEqual(quote.estimate_date(row), '2026-11-30')
+        self.assertEqual(quote.valid_until(row), '2026-12-15')
+        row, err = quote.save_quote(conn, {
+            'title': 'Dated quote', 'company_id': co['id'],
+            'lines': [{'name': 'Camera', 'qty': 1, 'sell': 100, 'cost': 40}],
+            'quote_date': '2026-11-30',
+            'valid_until': '2026-12-20',
+            'valid_until_manual': 1,
+        }, quote_id=row['id'])
+        self.assertIsNone(err)
+        self.assertEqual(quote.valid_until(row), '2026-12-20')
+        conn.commit(); conn.close()
+
+    def test_line_csv_import_and_cost_stays_off_print(self):
+        lines, errors = quote.parse_quote_lines_csv(
+            'qty,desc,unit,sell,taxable,section,cost\n'
+            '2,Cat6 drop,ea,100,Y,Network Cabling,80\n'
+            '4,Pull labor,1.0 h/ea,75,N,Network Cabling,\n'
+        )
+        self.assertEqual(errors, [])
+        kinds = [ln['kind'] for ln in lines]
+        self.assertEqual(kinds[0], 'group')
+        self.assertEqual(lines[0]['name'], 'Network Cabling')
+        self.assertEqual(lines[1]['cost'], 80)
+        self.assertEqual(lines[1]['taxable'], True)
+        self.assertEqual(lines[2]['taxable'], False)
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Print Cost Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Hide cost', 'company_id': co['id'],
+            'lines': [
+                {'name': 'Cable', 'qty': 1, 'cost': 80, 'sell': 100, 'taxable': True, 'item_type': 'material'},
+                {'name': 'Labor', 'qty': 1, 'cost': 50, 'sell': 75, 'taxable': False, 'item_type': 'labor'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        sent = quote.ensure_token(conn, row['id'])
+        conn.commit(); conn.close()
+        printed = self.c.get('/q/%s/print' % sent['token']).get_data(as_text=True)
+        self.assertIn('$100.00', printed)
+        self.assertIn('$75.00', printed)
+        self.assertNotIn('$80.00', printed)
+        self.assertNotIn('$50.00', printed)
+        self.assertNotIn('Cost $', printed)
+        office = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        self.assertIn('quote-editor.js', office)
+        self.assertIn('name="line_cost"', office)
+        self.assertIn('Clarifications and exclusions', office)
+
+    def test_estimates_list_shows_and_searches_q_number(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'List Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Searchable lobby cameras', 'company_id': co['id'],
+            'lines': [{'name': 'Camera', 'qty': 1, 'sell': 100}],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        conn.commit(); conn.close()
+        number = quote.quote_number(row)
+        page = self.c.get('/quote').get_data(as_text=True)
+        self.assertIn(number, page)
+        self.assertIn('Searchable lobby cameras', page)
+        alt = self.c.get('/quotes').get_data(as_text=True)
+        self.assertIn(number, alt)
+        found = self.c.get('/quote?q=' + number).get_data(as_text=True)
+        self.assertIn('Searchable lobby cameras', found)
+        found2 = self.c.get('/quote?q=' + str(row['id'])).get_data(as_text=True)
+        self.assertIn('Searchable lobby cameras', found2)
+        miss = self.c.get('/quote?q=zz-no-such-quote').get_data(as_text=True)
+        self.assertNotIn('Searchable lobby cameras', miss)
+        search = self.c.get('/search?q=' + number).get_data(as_text=True)
+        self.assertIn(number, search)
+        self.assertIn('/quotes/%d' % row['id'], search)
+
+
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

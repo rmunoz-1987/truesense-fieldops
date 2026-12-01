@@ -1,0 +1,635 @@
+(function () {
+  var cfg = {};
+  try {
+    var el = document.getElementById('qe-config');
+    if (el) cfg = JSON.parse(el.textContent || '{}');
+  } catch (e) {
+    cfg = {};
+  }
+  var markup = Number(cfg.markup) || 1.25;
+  var taxRate = Number(cfg.taxRate);
+  if (!isFinite(taxRate) || taxRate < 0) taxRate = 0.0825;
+  if (taxRate > 1) taxRate = taxRate / 100;
+  var depositMin = Number(cfg.depositMin);
+  if (!isFinite(depositMin)) depositMin = 1000;
+  var validDays = Number(cfg.validDays) || 15;
+  var showCost = !!cfg.showCost;
+
+  function n(v) {
+    var x = parseFloat(v);
+    return isFinite(x) ? x : 0;
+  }
+  function money(v) {
+    var s = Math.abs(Number(v) || 0).toFixed(2);
+    return (v < 0 ? '-' : '') + '$' + s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+  function taxRound(v) {
+    return Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+  }
+  function halfUp(v) {
+    var sign = v < 0 ? -1 : 1;
+    return sign * (Math.floor(Math.abs(v) * 100 + 0.5) / 100);
+  }
+  function qs(root, sel) {
+    return (root || document).querySelector(sel);
+  }
+  function qsa(root, sel) {
+    return Array.prototype.slice.call((root || document).querySelectorAll(sel));
+  }
+  function form() {
+    return document.getElementById('quote-form');
+  }
+  function linesBox() {
+    return document.getElementById('quote-lines');
+  }
+  function val(row, name) {
+    var input = qs(row, '[name="' + name + '"]');
+    return input ? input.value : '';
+  }
+  function setVal(row, name, value) {
+    var input = qs(row, '[name="' + name + '"]');
+    if (input) input.value = value;
+  }
+  function kindOf(row) {
+    return (val(row, 'line_kind') || row.getAttribute('data-kind') || 'item');
+  }
+  function isMonthly(row) {
+    if (kindOf(row) === 'monthly') return true;
+    var typ = val(row, 'line_item_type');
+    if (typ === 'monthly') return true;
+    var unit = (val(row, 'line_unit') || '').toLowerCase();
+    if (['mo', 'month', 'months', '/mo', 'monthly'].indexOf(unit) >= 0) return true;
+    var text = ((val(row, 'line_name') || '') + ' ' + (val(row, 'line_description') || '')).toLowerCase();
+    return text.indexOf('billed separately') >= 0 || text.indexOf('per month') >= 0 || text.indexOf('/mo') >= 0 || text.indexOf('monthly') >= 0;
+  }
+  function isOptional(row) {
+    return val(row, 'line_optional') === '1';
+  }
+  function isAfter(row) {
+    var k = kindOf(row);
+    if (k === 'group' || k === 'tax' || k === 'subtotal' || k === 'discount') return false;
+    return isOptional(row) || isMonthly(row);
+  }
+  function itemType(row) {
+    var typ = val(row, 'line_item_type');
+    if (typ) return typ;
+    if (isMonthly(row)) return 'monthly';
+    var unit = (val(row, 'line_unit') || '').toLowerCase();
+    if (unit.indexOf('h/') >= 0 || ['hr', 'hrs', 'hour', 'hours', 'h'].indexOf(unit) >= 0 || /\d+(?:\.\d+)?\s*h(?:\b|\/)/.test(unit)) return 'labor';
+    var name = ((val(row, 'line_name') || '') + ' ' + (val(row, 'line_description') || '')).toLowerCase();
+    if (unit === 'trip' || unit === 'trips' || name.indexOf('trip charges') === 0 || name.indexOf('plan design') >= 0 || name.indexOf('permit fee') >= 0 || name.indexOf('as-built') >= 0) return 'service';
+    return 'material';
+  }
+  function extOf(row) {
+    if (kindOf(row) !== 'item' && kindOf(row) !== 'monthly' && kindOf(row) !== '') return 0;
+    return halfUp(n(val(row, 'line_qty')) * n(val(row, 'line_sell')));
+  }
+  function hasManualTax() {
+    return qsa(linesBox(), '[data-line]').some(function (row) {
+      return kindOf(row) === 'tax' && !isAfter(row);
+    });
+  }
+  function defaultTaxable(typ) {
+    return typ === 'material' ? '1' : '0';
+  }
+  function syncExt(row) {
+    var cell = qs(row, '.qe-ext');
+    if (cell) cell.textContent = money(extOf(row));
+  }
+  function sectionRows(sec) {
+    return qsa(sec, '[data-line]');
+  }
+  function updateSection(sec) {
+    var mat = 0, lab = 0, svc = 0, taxable = 0, count = 0, tax = 0;
+    var manual = hasManualTax();
+    sectionRows(sec).forEach(function (row) {
+      var k = kindOf(row);
+      if (k === 'group' || k === 'subtotal') return;
+      if (k === 'tax') {
+        if (manual) tax += n(val(row, 'line_amount') || val(row, 'line_sell'));
+        return;
+      }
+      if (isAfter(row)) return;
+      if (k !== 'item' && k !== '') return;
+      count += 1;
+      var amt = extOf(row);
+      var typ = itemType(row);
+      if (typ === 'labor') lab += amt;
+      else if (typ === 'service') svc += amt;
+      else mat += amt;
+      if (val(row, 'line_taxable') === '1') taxable += amt;
+      syncExt(row);
+    });
+    if (!manual) tax = halfUp(taxable * taxRate);
+    var total = halfUp(mat + lab + svc + tax);
+    function set(id, v) {
+      var node = qs(sec, id);
+      if (node) node.textContent = v;
+    }
+    set('.qe-count', String(count) + (count === 1 ? ' item' : ' items'));
+    set('.qe-mat', 'Mat ' + money(mat));
+    set('.qe-lab', 'Labor ' + money(lab));
+    set('.qe-svc', 'Svc ' + money(svc));
+    set('.qe-sec-tax', 'Tax ' + money(tax));
+    set('.qe-sec-total', money(total));
+    return { mat: mat, lab: lab, svc: svc, tax: tax, total: total, taxable: taxable, count: count };
+  }
+  function recalc() {
+    var box = linesBox();
+    if (!box) return;
+    var subtotal = 0, tax = 0, cost = 0, sell = 0;
+    var manual = hasManualTax();
+    qsa(box, '.qe-sec').forEach(function (sec) {
+      var s = updateSection(sec);
+      subtotal += s.mat + s.lab + s.svc;
+      tax += s.tax;
+    });
+    // After-total and ungrouped rows (options / monthly / leftover)
+    qsa(box, '[data-line]').forEach(function (row) {
+      if (row.closest && row.closest('.qe-sec') && !isAfter(row) && kindOf(row) !== 'tax') {
+        // already in section breakdown, still add cost/sell
+      }
+      var k = kindOf(row);
+      var qty = n(val(row, 'line_qty'));
+      if (k === 'item' || k === 'monthly' || k === '') {
+        cost += qty * n(val(row, 'line_cost'));
+        if (!isAfter(row)) sell += extOf(row);
+        if (isAfter(row)) syncExt(row);
+      }
+      if (k === 'tax' && !row.closest('.qe-sec') && manual) {
+        tax += n(val(row, 'line_amount') || val(row, 'line_sell'));
+      }
+    });
+    sell = halfUp(sell);
+    tax = halfUp(tax);
+    var total = halfUp(sell + tax);
+    var deposit = (total >= depositMin && total > 0) ? halfUp(total * 0.5) : 0;
+    var margin = sell - cost;
+    var mp = sell ? (margin / sell * 100) : 0;
+    var up = cost ? (margin / cost * 100) : 0;
+    function el(id, tx) {
+      var node = document.getElementById(id);
+      if (node) node.textContent = tx;
+    }
+    el('qe-subtotal', money(sell));
+    el('qe-tax', money(tax));
+    el('qe-total', money(total));
+    el('qe-deposit', deposit ? ('Deposit (50%): ' + money(deposit)) : 'No deposit on this total');
+    el('qm-cost', money(cost));
+    el('qm-sell', money(sell));
+    el('qm-margin', money(margin));
+    el('qm-mpct', mp.toFixed(1));
+    el('qm-upct', up.toFixed(1));
+  }
+  function rowHtml(opts) {
+    opts = opts || {};
+    var kind = opts.kind || 'item';
+    var typ = opts.item_type || (kind === 'group' ? '' : 'material');
+    var taxable = opts.taxable == null ? (typ === 'material' ? '1' : '0') : (opts.taxable ? '1' : '0');
+    var optional = opts.optional ? '1' : '0';
+    var qty = opts.qty == null || opts.qty === '' ? (kind === 'item' ? '1' : '') : String(opts.qty);
+    var cost = opts.cost == null || opts.cost === '' ? '' : String(opts.cost);
+    var sell = opts.sell == null || opts.sell === '' ? '' : String(opts.sell);
+    var name = (opts.name || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    var desc = (opts.description || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    var unit = (opts.unit || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    var cid = opts.catalog_id || '';
+    var amt = opts.amount == null || opts.amount === '' ? '' : String(opts.amount);
+    if (kind === 'group') {
+      return '<input type="hidden" name="line_description" value="">' +
+        '<input type="hidden" name="line_qty" value="0">' +
+        '<input type="hidden" name="line_cost" value="">' +
+        '<input type="hidden" name="line_sell" value="">' +
+        '<input type="hidden" name="line_catalog_id" value="">' +
+        '<input type="hidden" name="line_unit" value="">' +
+        '<input type="hidden" name="line_kind" value="group">' +
+        '<input type="hidden" name="line_amount" value="">' +
+        '<input type="hidden" name="line_taxable" value="0">' +
+        '<input type="hidden" name="line_optional" value="0">' +
+        '<input type="hidden" name="line_item_type" value="">';
+    }
+    if (kind === 'tax' || kind === 'subtotal' || kind === 'text' || kind === 'discount') {
+      return '<div class="qe-hidden" data-line data-kind="' + kind + '">' +
+        '<input type="hidden" name="line_name" value="' + name + '">' +
+        '<input type="hidden" name="line_description" value="' + desc.replace(/"/g, '&quot;') + '">' +
+        '<input type="hidden" name="line_qty" value="' + qty + '">' +
+        '<input type="hidden" name="line_cost" value="' + cost + '">' +
+        '<input type="hidden" name="line_sell" value="' + sell + '">' +
+        '<input type="hidden" name="line_catalog_id" value="' + cid + '">' +
+        '<input type="hidden" name="line_unit" value="' + unit + '">' +
+        '<input type="hidden" name="line_kind" value="' + kind + '">' +
+        '<input type="hidden" name="line_amount" value="' + amt + '">' +
+        '<input type="hidden" name="line_taxable" value="0">' +
+        '<input type="hidden" name="line_optional" value="0">' +
+        '<input type="hidden" name="line_item_type" value="">' +
+        '</div>';
+    }
+    var costCell = showCost
+      ? '<td class="qe-num"><input name="line_cost" type="number" step="0.01" min="0" value="' + cost + '" data-autofill="' + (opts.autofill ? '1' : '0') + '"></td>'
+      : '<td class="qe-hidden"><input type="hidden" name="line_cost" value="' + cost + '"></td>';
+    return '<td class="qe-num"><input name="line_qty" type="number" step="any" min="0" value="' + qty + '"></td>' +
+      '<td class="qe-desc"><input name="line_name" value="' + name + '" placeholder="Item">' +
+      '<textarea name="line_description" rows="1" placeholder="Description">' + desc + '</textarea></td>' +
+      '<td class="qe-unit"><input name="line_unit" value="' + unit + '" placeholder="Unit"></td>' +
+      costCell +
+      '<td class="qe-num"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + (opts.sell_manual ? '1' : '0') + '"></td>' +
+      '<td class="qe-ext">' + money(halfUp(n(qty) * n(sell))) + '</td>' +
+      '<td class="qe-type"><select name="line_item_type">' +
+      opt('material', typ, 'Material') + opt('labor', typ, 'Labor') + opt('service', typ, 'Service') + opt('monthly', typ, 'Monthly') +
+      '</select></td>' +
+      '<td class="qe-check"><input type="checkbox" data-taxable-box value="1"' + (taxable === '1' ? ' checked' : '') + '>' +
+      '<input type="hidden" name="line_taxable" value="' + taxable + '"></td>' +
+      '<td class="qe-check"><input type="checkbox" data-optional-box value="1"' + (optional === '1' ? ' checked' : '') + '>' +
+      '<input type="hidden" name="line_optional" value="' + optional + '"></td>' +
+      '<td class="qe-row-actions">' +
+      '<button type="button" class="qe-dup-row" title="Duplicate this row">Dup</button>' +
+      '<button type="button" class="qe-del-row" title="Remove this row">X</button>' +
+      '<input type="hidden" name="line_catalog_id" value="' + cid + '">' +
+      '<input type="hidden" name="line_kind" value="' + (kind === 'monthly' ? 'item' : kind) + '">' +
+      '<input type="hidden" name="line_amount" value="' + amt + '">' +
+      '</td>';
+  }
+  function opt(value, current, label) {
+    return '<option value="' + value + '"' + (current === value ? ' selected' : '') + '>' + label + '</option>';
+  }
+  function makeItemRow(opts) {
+    var tr = document.createElement('tr');
+    tr.setAttribute('data-line', '');
+    tr.setAttribute('data-kind', opts && opts.kind === 'monthly' ? 'item' : (opts && opts.kind) || 'item');
+    tr.innerHTML = rowHtml(opts);
+    return tr;
+  }
+  function makeSection(name, rows, hiddenExtras) {
+    var sec = document.createElement('details');
+    sec.className = 'qe-sec';
+    sec.open = false;
+    var sum = document.createElement('summary');
+    sum.className = 'qe-sec-head';
+    sum.innerHTML = '<div class="qe-sec-title">' +
+      '<span data-line data-kind="group">' + rowHtml({ kind: 'group', name: name }) +
+      '<input name="line_name" value="' + (name || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '" placeholder="Section name"></span>' +
+      '</div>' +
+      '<div class="qe-sec-meta">' +
+      '<span class="qe-count">0 items</span>' +
+      '<span class="qe-mat">Mat $0.00</span>' +
+      '<span class="qe-lab">Labor $0.00</span>' +
+      '<span class="qe-svc">Svc $0.00</span>' +
+      '<span class="qe-sec-tax">Tax $0.00</span>' +
+      '<b class="qe-sec-total">$0.00</b>' +
+      '<span class="qe-sec-actions">' +
+      '<button type="button" class="plat-btn plat-btn-ghost qe-dup-sec">Duplicate section</button>' +
+      '</span></div>';
+    var body = document.createElement('div');
+    body.className = 'qe-sec-body';
+    var table = document.createElement('table');
+    table.className = 'qe-table';
+    table.innerHTML = tableHead();
+    var tb = table.querySelector('tbody');
+    (rows || []).forEach(function (row) { tb.appendChild(row); });
+    body.appendChild(table);
+    if (hiddenExtras) {
+      var wrap = document.createElement('div');
+      wrap.className = 'qe-hidden-lines';
+      wrap.innerHTML = hiddenExtras;
+      body.appendChild(wrap);
+    }
+    sec.appendChild(sum);
+    sec.appendChild(body);
+    return sec;
+  }
+  function tableHead() {
+    return '<thead><tr>' +
+      '<th>Qty</th><th>Item</th><th>Unit</th>' +
+      (showCost ? '<th>Cost</th>' : '') +
+      '<th>Sell</th><th>Ext</th><th>Type</th><th>Tax</th><th>Opt</th><th></th>' +
+      '</tr></thead><tbody></tbody>';
+  }
+  function afterSection() {
+    var box = linesBox();
+    var after = qs(box, '#qe-after');
+    if (after) return after;
+    after = document.createElement('details');
+    after.className = 'qe-sec';
+    after.id = 'qe-after';
+    after.open = true;
+    after.innerHTML = '<summary class="qe-sec-head"><div class="qe-sec-title"><b>Options and monthly items</b></div>' +
+      '<div class="qe-sec-meta"><span class="muted">Not included in the total</span></div></summary>' +
+      '<div class="qe-sec-body"><table class="qe-table">' + tableHead() + '</table></div>';
+    box.appendChild(after);
+    return after;
+  }
+  function targetBody(optional, monthly) {
+    if (optional || monthly) {
+      return qs(afterSection(), 'tbody');
+    }
+    var box = linesBox();
+    var secs = qsa(box, '.qe-sec:not(#qe-after)');
+    var sec = secs[secs.length - 1];
+    if (!sec) {
+      sec = makeSection('Section');
+      box.insertBefore(sec, qs(box, '#qe-after'));
+    }
+    sec.open = true;
+    return qs(sec, 'tbody');
+  }
+  function addItem(opts) {
+    var typ = (opts && opts.item_type) || 'material';
+    var monthly = typ === 'monthly' || (opts && (opts.kind === 'monthly' || isMonthly({ getAttribute: function () { return 'item'; }, querySelector: function () { return { value: (opts && (opts.unit || '')) }; } })));
+    monthly = typ === 'monthly' || !!(opts && opts.monthly) || !!(opts && opts.kind === 'monthly');
+    var row = makeItemRow(opts || { item_type: typ, taxable: typ === 'material' });
+    targetBody(!!(opts && opts.optional), monthly).appendChild(row);
+    recalc();
+    return row;
+  }
+  window.foAddBlank = function () {
+    addItem({ name: '', qty: 1, item_type: 'material', taxable: true, autofill: true });
+  };
+  window.foAddSection = function () {
+    var box = linesBox();
+    var sec = makeSection('New section');
+    box.insertBefore(sec, qs(box, '#qe-after'));
+    sec.open = true;
+    recalc();
+  };
+  window.foAddCat = function () {
+    var s = document.getElementById('cat-pick');
+    if (!s || !s.value) return;
+    var o = s.options[s.selectedIndex];
+    var name = o.textContent.split(' · ')[0];
+    addItem({
+      name: name,
+      qty: 1,
+      cost: o.dataset.cost || '',
+      sell: o.dataset.sell || '',
+      unit: o.dataset.unit || '',
+      catalog_id: s.value,
+      item_type: 'material',
+      taxable: true
+    });
+    s.value = '';
+  };
+  window.foAddFav = function (btn) {
+    addItem({
+      name: btn.getAttribute('data-name') || '',
+      qty: 1,
+      cost: btn.getAttribute('data-cost') || '',
+      sell: btn.getAttribute('data-sell') || '',
+      unit: btn.getAttribute('data-unit') || '',
+      catalog_id: btn.getAttribute('data-id') || '',
+      item_type: 'material',
+      taxable: true
+    });
+  };
+  window.foStarPicked = function () {
+    var s = document.getElementById('cat-pick');
+    if (!s || !s.value) { alert('Pick an item first'); return; }
+    fetch('/api/favorites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'catalog', item_key: String(s.value), on: true }) })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) { if (!res.ok) { alert((res.d && res.d.error) || 'Could not save favorite'); return; } location.reload(); })
+      .catch(function () { alert('Could not save favorite'); });
+  };
+  window.foUnstarCat = function (btn) {
+    var id = btn.getAttribute('data-key');
+    fetch('/api/favorites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'catalog', item_key: String(id), on: false }) })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) { if (!res.ok) { alert((res.d && res.d.error) || 'Could not save favorite'); return; } var wrap = btn.closest('.fav-chip-wrap'); if (wrap) wrap.remove(); })
+      .catch(function () { alert('Could not save favorite'); });
+  };
+  function parseCsvText(text) {
+    text = (text || '').replace(/^\ufeff/, '').trim();
+    if (!text) return [];
+    var lines = text.split(/\r?\n/);
+    var delim = (lines[0].indexOf('\t') >= 0 && lines[0].split('\t').length >= lines[0].split(',').length) ? '\t' : ',';
+    function split(line) {
+      var out = [], cur = '', q = false;
+      for (var i = 0; i < line.length; i++) {
+        var ch = line[i];
+        if (ch === '"') {
+          if (q && line[i + 1] === '"') { cur += '"'; i++; }
+          else q = !q;
+        } else if (ch === delim && !q) { out.push(cur); cur = ''; }
+        else cur += ch;
+      }
+      out.push(cur);
+      return out;
+    }
+    var rows = lines.map(split).filter(function (r) { return r.some(function (c) { return String(c || '').trim(); }); });
+    if (!rows.length) return [];
+    var head = rows[0].map(function (c) { return String(c || '').trim().toLowerCase().replace(/ /g, '_'); });
+    var known = { qty: 1, quantity: 1, desc: 1, description: 1, name: 1, item: 1, unit: 1, uom: 1, sell: 1, price: 1, rate: 1, unit_price: 1, sell_price: 1, taxable: 1, tax: 1, section: 1, package: 1, group: 1, cost: 1, type: 1, item_type: 1, category: 1, optional: 1, option: 1 };
+    var hasHeader = head.some(function (h) { return known[h]; });
+    var start = 0;
+    var idx = {};
+    if (hasHeader) {
+      head.forEach(function (h, i) { if (idx[h] == null) idx[h] = i; });
+      start = 1;
+    }
+    function cell(row, keys, fallback) {
+      for (var i = 0; i < keys.length; i++) {
+        var j = hasHeader ? idx[keys[i]] : fallback[i];
+        if (j != null && row[j] != null && String(row[j]).trim() !== '') return String(row[j]).trim();
+      }
+      return '';
+    }
+    var out = [];
+    for (var r = start; r < rows.length; r++) {
+      var row = rows[r];
+      var name = cell(row, ['name', 'item'], [null]);
+      var desc = cell(row, ['desc', 'description'], [1]);
+      var qty = cell(row, ['qty', 'quantity'], [0]);
+      var unit = cell(row, ['unit', 'uom'], [2]);
+      var sell = cell(row, ['sell', 'price', 'rate', 'unit_price', 'sell_price'], [3]);
+      var taxable = cell(row, ['taxable', 'tax'], [4]);
+      var section = cell(row, ['section', 'package', 'group'], [5]);
+      var cost = cell(row, ['cost'], [6]);
+      var typ = (cell(row, ['item_type', 'type', 'category'], [null]) || '').toLowerCase();
+      var optional = cell(row, ['optional', 'option'], [null]);
+      if (!name && !desc) continue;
+      typ = typ.replace('materials', 'material').replace('labour', 'labor').replace('services', 'service');
+      if (typ !== 'material' && typ !== 'labor' && typ !== 'service' && typ !== 'monthly') typ = '';
+      var taxOn;
+      var tl = taxable.toLowerCase();
+      if (['1', 'y', 'yes', 'true', 'on', 't'].indexOf(tl) >= 0) taxOn = true;
+      else if (['0', 'n', 'no', 'false', 'off', 'f'].indexOf(tl) >= 0) taxOn = false;
+      else taxOn = (typ || 'material') === 'material';
+      var sellN = sell === '' ? 0 : n(sell);
+      var costN = cost === '' ? '' : n(cost);
+      if (sell === '' && costN !== '') sellN = Math.round(costN * markup * 100) / 100;
+      out.push({
+        name: name || desc,
+        description: desc,
+        qty: qty === '' ? 1 : n(qty),
+        unit: unit,
+        sell: sellN,
+        cost: costN,
+        taxable: taxOn,
+        optional: ['1', 'y', 'yes', 'true', 'on', 't', 'optional', 'option'].indexOf(optional.toLowerCase()) >= 0,
+        item_type: typ || (taxOn ? 'material' : 'labor'),
+        section: section
+      });
+    }
+    return out;
+  }
+  window.foImportLines = function () {
+    var area = document.getElementById('qe-import-text');
+    var items = parseCsvText(area ? area.value : '');
+    if (!items.length) { alert('Paste a header row plus lines (qty, desc, unit, sell, taxable, section).'); return; }
+    var lastSec = '';
+    items.forEach(function (it) {
+      if (it.section && it.section !== lastSec) {
+        var box = linesBox();
+        var sec = makeSection(it.section);
+        box.insertBefore(sec, qs(box, '#qe-after'));
+        lastSec = it.section;
+      }
+      addItem(it);
+    });
+    if (area) area.value = '';
+    var wrap = document.getElementById('qe-import');
+    if (wrap) wrap.open = false;
+    recalc();
+  };
+  function addDays(iso, days) {
+    if (!iso) return '';
+    var p = iso.split('-');
+    if (p.length !== 3) return '';
+    var d = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2])));
+    if (isNaN(d.getTime())) return '';
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  }
+  function syncValidUntil() {
+    var manual = document.getElementById('valid_until_manual');
+    if (manual && manual.value === '1') return;
+    var qd = document.getElementById('quote_date');
+    var vu = document.getElementById('valid_until');
+    if (qd && vu) vu.value = addDays(qd.value, validDays);
+  }
+  function cloneSection(sec) {
+    var copy = sec.cloneNode(true);
+    copy.open = true;
+    copy.removeAttribute('id');
+    sec.parentNode.insertBefore(copy, sec.nextSibling);
+    recalc();
+  }
+  function onFormClick(e) {
+    var btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.classList.contains('qe-dup-row')) {
+      var row = btn.closest('[data-line]');
+      if (!row) return;
+      var copy = row.cloneNode(true);
+      row.parentNode.insertBefore(copy, row.nextSibling);
+      recalc();
+    } else if (btn.classList.contains('qe-del-row')) {
+      var row = btn.closest('[data-line]');
+      if (row) row.remove();
+      recalc();
+    } else if (btn.classList.contains('qe-dup-sec')) {
+      var sec = btn.closest('.qe-sec');
+      if (sec && sec.id !== 'qe-after') cloneSection(sec);
+    }
+  }
+  function onFormInput(e) {
+    var t = e.target;
+    if (!t) return;
+    if (t.id === 'quote_date') syncValidUntil();
+    if (t.id === 'valid_until') {
+      var manual = document.getElementById('valid_until_manual');
+      var qd = document.getElementById('quote_date');
+      if (manual && qd && t.value !== addDays(qd.value, validDays)) manual.value = '1';
+    }
+    var row = t.closest('[data-line]');
+    if (t.getAttribute('data-taxable-box') != null && row) {
+      setVal(row, 'line_taxable', t.checked ? '1' : '0');
+      row.setAttribute('data-tax-locked', '1');
+    }
+    if (t.getAttribute('data-optional-box') != null && row) {
+      setVal(row, 'line_optional', t.checked ? '1' : '0');
+    }
+    if (t.name === 'line_item_type' && row && row.getAttribute('data-tax-locked') !== '1') {
+      var box = qs(row, '[data-taxable-box]');
+      var on = defaultTaxable(t.value) === '1';
+      if (box) box.checked = on;
+      setVal(row, 'line_taxable', on ? '1' : '0');
+    }
+    if (t.name === 'line_cost' && row && showCost) {
+      var sell = qs(row, '[name="line_sell"]');
+      if (sell && (sell.getAttribute('data-manual') !== '1' || sell.value === '')) {
+        var c = n(t.value);
+        if (c > 0) {
+          sell.value = (Math.round(c * markup * 100) / 100).toFixed(2);
+          sell.setAttribute('data-manual', '0');
+        }
+      }
+    }
+    if (t.name === 'line_sell' && e.type === 'input') {
+      if (t.dataset && t.dataset._prog) return;
+      t.setAttribute('data-manual', '1');
+    }
+    if (t.id === 'qe-search') filterItems(t.value);
+    recalc();
+  }
+  function filterItems(q) {
+    q = (q || '').trim().toLowerCase();
+    qsa(linesBox(), '.qe-sec').forEach(function (sec) {
+      var any = !q;
+      qsa(sec, 'tr[data-line]').forEach(function (row) {
+        var text = (row.innerText || '').toLowerCase();
+        var hit = !q || text.indexOf(q) >= 0;
+        row.classList.toggle('qe-filtered-out', !hit);
+        row.classList.toggle('qe-hit', !!(q && hit));
+        if (hit) any = true;
+      });
+      if (sec.id === 'qe-after') {
+        var rows = qsa(sec, 'tr[data-line]');
+        sec.classList.toggle('qe-filtered-out', rows.length === 0 || (q && !any));
+      } else {
+        var title = ((qs(sec, '[name="line_name"]') || {}).value || '').toLowerCase();
+        if (q && title.indexOf(q) >= 0) {
+          any = true;
+          qsa(sec, 'tr[data-line]').forEach(function (row) { row.classList.remove('qe-filtered-out'); });
+        }
+        sec.classList.toggle('qe-filtered-out', !any);
+        if (q && any) sec.open = true;
+      }
+    });
+  }
+  function onTemplate(e) {
+    var btn = e.target.closest('[data-template]');
+    if (!btn) return;
+    var area = document.getElementById('clarifications');
+    if (!area) return;
+    var body = btn.getAttribute('data-template') || '';
+    var prefix = area.value && !/\n$/.test(area.value) ? '\n' : '';
+    if (body && area.value.indexOf(body) >= 0) return;
+    area.value = (area.value || '') + prefix + (body.indexOf('- ') === 0 ? body : ('- ' + body));
+    if (body && body.slice(-1) !== '.') {
+      /* keep as-is */
+    }
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function fileImport(e) {
+    var f = e.target.files && e.target.files[0];
+    if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var area = document.getElementById('qe-import-text');
+      if (area) area.value = String(reader.result || '');
+      window.foImportLines();
+    };
+    reader.readAsText(f);
+    e.target.value = '';
+  }
+  var f = form();
+  if (f) {
+    f.addEventListener('click', onFormClick);
+    f.addEventListener('input', onFormInput);
+    f.addEventListener('change', onFormInput);
+  }
+  var tbox = document.getElementById('qe-template-box');
+  if (tbox) tbox.addEventListener('click', onTemplate);
+  var file = document.getElementById('qe-import-file');
+  if (file) file.addEventListener('change', fileImport);
+  recalc();
+})();

@@ -454,6 +454,18 @@ class OrgTests(unittest.TestCase):
         self.assertIn('B19441', terms)
         self.assertNotIn('B31163401', terms)
         self.assertNotIn('True Sense Security LLC', terms)
+        self.assertIn('may not exceed 5%', terms)
+        self.assertIn('due on substantial completion', terms)
+        self.assertNotIn('may not exceed 10%', terms)
+        self.assertIn('12-month initial term from activation', terms)
+        self.assertNotIn('renew automatically until canceled', terms)
+        self.assertIn('7:00 AM to 5:00 PM', terms)
+        self.assertIn('Permits are included only as listed in the proposal', terms)
+        ts = quote.get_saved_terms(conn, org_id=1) or quote.DEFAULT_TERMS
+        self.assertIn('may not exceed 10%', ts)
+        self.assertIn('renew automatically until canceled', ts)
+        self.assertNotIn('may not exceed 5%', ts)
+        self.assertNotIn('7:00 AM to 5:00 PM', ts)
         with fo.app.test_request_context('/quote'):
             from flask import g, session
             g.org_id = 2
