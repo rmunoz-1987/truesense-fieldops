@@ -12,6 +12,8 @@ import json
 import secrets
 from datetime import datetime, date, timedelta, time
 
+from fieldops_sigpad import inject_sig_js
+
 KINDS = ('deposit', 'progress', 'final')
 CO_STATUS = ('draft', 'sent', 'accepted')
 TS_STATUS = ('open', 'submitted', 'approved')
@@ -1158,7 +1160,8 @@ h1{font-size:1.35rem;margin:10px 0 4px}h2{font-size:1.05rem;color:var(--heading)
 input[type=text]{width:100%;padding:14px;border:1px solid #ddd;border-radius:10px;font-size:1rem;margin:8px 0}
 .btn{width:100%;background:#2e7d32;color:#fff;border:0;padding:18px;border-radius:10px;font-size:1.2rem;font-weight:700}
 .ok{background:#e8f5e9;border:2px solid #2e7d32;border-radius:12px;padding:14px;font-weight:700;color:#1b5e20}
-canvas{border:1px solid #ddd;border-radius:10px;width:100%;height:160px;touch-action:none;background:#fff}
+canvas{border:1px solid #ddd;border-radius:10px;width:100%;height:160px;touch-action:none;background:#fff;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
+.btn:disabled{opacity:.45;cursor:not-allowed}
 </style></head><body>
 <img src="{{ brand.logo_url }}" alt="{{ brand.name }}" style="height:48px;display:block;margin:0 auto">
 <h1>{{ co.title }}</h1>
@@ -1174,28 +1177,23 @@ canvas{border:1px solid #ddd;border-radius:10px;width:100%;height:160px;touch-ac
 <h2>Sign to approve</h2>
 <form method="post" action="/co/{{ co.token }}/accept" onsubmit="return foSubmit()">
 <input type="text" name="name" required maxlength="100" placeholder="Your full name" autocomplete="name">
-<div class="muted">Sign with your finger below</div>
-<canvas id="pad" width="600" height="200"></canvas>
+<div class="muted">Sign below with your mouse, finger, or stylus</div>
+<canvas id="pad" class="sig-pad" width="600" height="200" draggable="false" aria-label="Signature pad"></canvas>
 <input type="hidden" name="signature" id="sig">
 <button type="button" class="btn" style="background:#eee;color:#111;margin:8px 0" onclick="foClear()">Clear signature</button>
 <label style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" required style="width:22px;height:22px;margin:0"> I approve this change order and price.</label>
-<button class="btn" type="submit">Approve and Sign</button>
+<button class="btn" type="submit" id="co-accept" disabled>Approve and Sign</button>
 </form>
 <script>
-var drawn=false,c=document.getElementById("pad"),x=c.getContext("2d"),on=false;
-(function(){var r=c.getBoundingClientRect();c.width=r.width*2;c.height=r.height*2;x.scale(c.width/r.width,c.height/r.height);x.lineWidth=2;x.lineCap="round";x.strokeStyle="#111";
-function pos(e){var b=c.getBoundingClientRect(),p=e.touches?e.touches[0]:e;return {x:p.clientX-b.left,y:p.clientY-b.top}}
-function start(e){on=true;var p=pos(e);x.beginPath();x.moveTo(p.x,p.y);e.preventDefault()}
-function move(e){if(!on)return;var p=pos(e);x.lineTo(p.x,p.y);x.stroke();drawn=true;e.preventDefault()}
-c.addEventListener("pointerdown",start);c.addEventListener("pointermove",move);
-c.addEventListener("pointerup",function(){on=false});c.addEventListener("pointerleave",function(){on=false});
-c.addEventListener("touchstart",start,{passive:false});c.addEventListener("touchmove",move,{passive:false});})();
-function foClear(){var r=c.getBoundingClientRect();x.clearRect(0,0,r.width,r.height);drawn=false}
-function foSubmit(){if(!drawn){alert("Please sign in the box");return false}document.getElementById("sig").value=c.toDataURL("image/png");return true}
+__SIG_PAD_JS__
+var coPad=foBindSigPad(document.getElementById("pad"),{submit:document.getElementById("co-accept")});
+function foClear(){coPad.clear()}
+function foSubmit(){if(!coPad.hasInk()){alert("Please sign in the box");return false}document.getElementById("sig").value=coPad.dataURL();return true}
 </script>
 {% endif %}
 <div class="muted" style="margin-top:24px;text-align:center">{{ brand.name }}{% if brand.phone %} &middot; {{ brand.phone }}{% endif %}{% if brand.license %} &middot; Lic. {{ brand.license }}{% endif %}</div>
 </body></html>'''
+    CO_HTML = inject_sig_js(CO_HTML)
 
     @app.route('/co/<token>')
     def change_order_client(token):

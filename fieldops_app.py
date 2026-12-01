@@ -6,6 +6,7 @@ try:
 except Exception: ZoneInfo=None
 from datetime import datetime
 from werkzeug.utils import secure_filename
+from fieldops_sigpad import inject_sig_js
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static'))
 DATA_DIR = os.environ.get('DATA_DIR') or ('/var/data' if os.path.isdir('/var/data') else '.')
@@ -2456,16 +2457,10 @@ estList('est-follow',d.followups,'No follow-ups due.');
 <div class="row"><button class="big-btn gray" onclick="skClose()">Cancel</button><button class="big-btn green" onclick="skSave()">Save Plan</button></div></div>
 </div>
 <script>
-let currentJob=null; const canvas=document.getElementById('sig'); const ctx=canvas.getContext('2d'); let drawing=false;
-function resize(){const r=canvas.getBoundingClientRect();canvas.width=r.width;canvas.height=160;ctx.strokeStyle='#111';ctx.lineWidth=2;ctx.lineCap='round'}
-resize(); window.addEventListener('resize',resize);
-function pos(e){const r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*(canvas.width/r.width),y:(e.clientY-r.top)*(canvas.height/r.height)}}
-canvas.addEventListener('pointerdown',e=>{e.preventDefault();drawing=true;try{canvas.setPointerCapture(e.pointerId)}catch(_){}const p=pos(e);ctx.beginPath();ctx.moveTo(p.x,p.y)});
-canvas.addEventListener('pointermove',e=>{if(!drawing)return;e.preventDefault();const p=pos(e);ctx.lineTo(p.x,p.y);ctx.stroke()});
-canvas.style.touchAction='none';
-['pointerup','pointercancel','pointerleave'].forEach(t=>canvas.addEventListener(t,e=>{e.preventDefault();drawing=false}));
-['touchstart','touchmove'].forEach(t=>canvas.addEventListener(t,e=>e.preventDefault(),{passive:false}));
-function clearSig(){ctx.clearRect(0,0,canvas.width,canvas.height)}
+__SIG_PAD_JS__
+let currentJob=null; const canvas=document.getElementById('sig');
+const foJobPad=foBindSigPad(canvas);
+function clearSig(){foJobPad.clear()}
 function esc(v){const d=document.createElement('div');d.textContent=v==null?'':String(v);return d.innerHTML}
 const OFFICE={{ office|tojson }};const VIEW={{ view|tojson }};let F=new URLSearchParams(location.search).get('f')||'';
 function foFavStar(on){return on?'<svg viewBox="0 0 24 24" width="20" height="20" fill="var(--accent)" stroke="var(--accent)" stroke-width="1.5" aria-hidden="true"><path d="M12 3.2l2.6 5.4 6 .9-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.3-4.2 6-.9z"/></svg>':'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#8a8b7a" stroke-width="1.8" aria-hidden="true"><path d="M12 3.2l2.6 5.4 6 .9-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.3-4.2 6-.9z"/></svg>'}
@@ -2661,7 +2656,7 @@ function renderFast(){const f=currentJob.flow||{},b=document.getElementById('sta
 const key=currentJob.id+':'+(!f.started?'start':(!sv&&!f.safety)?'safety':'done:'+(f.start_local||''));if(b.dataset.key===key){fastMisc(f);return}b.dataset.key=key;
 if(!f.started){b.innerHTML='<button class="big-btn green" style="font-size:1.5rem;padding:24px" onclick="startTap(this)">Start</button><div class="muted" style="text-align:center">Tells the office you are on the way and clocks you in.</div>'}
 else if(!sv&&!f.safety){b.innerHTML='<div style="font-weight:800;font-size:1.2rem">Safety Check</div><div class="muted">All OK? Change any line if not, then sign.</div>'+FS_ITEMS.map(([k,l])=>'<div class="fs-row"><span>'+esc(l)+'</span><select data-k="'+k+'" onchange="fsProb()"><option>OK</option><option>Problem</option><option>N/A</option></select></div>').join('')+
-'<textarea id="fs-hz" class="hidden" rows="2" placeholder="What is the problem?"></textarea><div style="font-weight:600;margin-top:6px">Sign with your finger</div><canvas id="fs-sig" class="fs-sig" width="600" height="180"></canvas><div class="row"><button class="big-btn gray" style="flex:0 0 30%" onclick="fsClear()">Clear</button><button class="big-btn" style="flex:1" onclick="fsSubmit(this)">Submit</button></div>';fsPad()}
+'<textarea id="fs-hz" class="hidden" rows="2" placeholder="What is the problem?"></textarea><div style="font-weight:600;margin-top:6px">Sign below with your mouse, finger, or stylus</div><canvas id="fs-sig" class="fs-sig" width="600" height="180" style="touch-action:none" draggable="false" aria-label="Signature pad"></canvas><div class="row"><button class="big-btn gray" style="flex:0 0 30%" onclick="fsClear()">Clear</button><button class="big-btn" id="fs-submit" style="flex:1" onclick="fsSubmit(this)" disabled>Submit</button></div>';fsPad()}
 else b.innerHTML='<div class="ok" style="font-weight:700;text-align:center;color:#2e7d32">&#10003; Started '+esc(f.start_local||'')+(sv?'':' &middot; Safety signed')+'</div>';
 fastMisc(f)}
 let ptKey='';
@@ -2679,9 +2674,9 @@ async function partUndo(m){if(!confirm('Undo this part?'))return;const r=await f
 function fastMisc(f){partsLoad();const pt=document.getElementById('pn-today');if(pt)pt.textContent=f.log_today?'Saved for today. Save again to add more.':'';
 const st=(currentJob.steps||[]).find(s=>s.label==='Finish');document.getElementById('done-why').textContent=st&&!st.done&&st.why?st.why:''}
 function fsProb(){const p=[...document.querySelectorAll('#start-box select')].some(s=>s.value==='Problem');document.getElementById('fs-hz').classList.toggle('hidden',!p)}
-function fsPad(){const c=document.getElementById('fs-sig'),x=c.getContext('2d');x.lineWidth=3;x.lineCap='round';let d=false;c.dataset.ink='';const pt=e=>{const r=c.getBoundingClientRect();return[(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]};
-c.onpointerdown=e=>{d=true;c.setPointerCapture(e.pointerId);const[a,b]=pt(e);x.beginPath();x.moveTo(a,b)};c.onpointermove=e=>{if(!d)return;const[a,b]=pt(e);x.lineTo(a,b);x.stroke();c.dataset.ink='1'};c.onpointerup=()=>d=false}
-function fsClear(){const c=document.getElementById('fs-sig');c.getContext('2d').clearRect(0,0,c.width,c.height);c.dataset.ink=''}
+let foFastPad=null;
+function fsPad(){foFastPad=foBindSigPad(document.getElementById('fs-sig'),{submit:document.getElementById('fs-submit')})}
+function fsClear(){if(foFastPad)foFastPad.clear()}
 async function reloadJob(){const id=currentJob.id;const r=await fetch('/api/jobs/'+encodeURIComponent(id));if(!r.ok||currentJob.id!==id)return;const j=await r.json();Object.assign(currentJob,j);renderPhotos();renderClock();renderTotals();renderTicks&&0;renderSteps(false)}
 async function startTap(b){b.disabled=true;b.textContent='Starting...';const loc=await getLoc();const r=await post('/clock',loc||{});const d=await r.json().catch(()=>({}));
 if(!r.ok&&!(d.error||'').includes('still clocked in on job '+currentJob.id)){toast(d.error||'Error',4000);b.disabled=false;b.textContent='Start';return}
@@ -3036,6 +3031,7 @@ if(VIEW==='new' && {{ estimator|tojson }}){quickType('Survey');document.querySel
 if(VIEW==='new'){tplOpts();quickFill().then(()=>{const QS=new URLSearchParams(location.search);['customer','address'].forEach(k=>{const v=QS.get(k);if(v)document.getElementById('n-'+k).value=v});const cid=QS.get('company_id');if(cid){document.getElementById('n-company_id').value=cid;const sel=document.getElementById('n-customer-pick');if(sel){sel.value=cid;pickCompany(sel)}}else if(QS.get('customer'))pickClient();const qt=QS.get('t');if(qt)quickType(qt);const qtTech=QS.get('tech');if(qtTech)checkNames('input[name="n-tech"]',[qtTech]);else document.getElementById('n-id').focus();if(!qt)document.getElementById('n-id').focus()})}else load();
 const qj=new URLSearchParams(location.search).get('job');if(qj)openJob(qj);
 </script></body></html>'''
+HTML = inject_sig_js(HTML)
 
 @app.route('/')
 def index(view='today'):
@@ -5088,24 +5084,21 @@ table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #eee;pad
 {% if est.signature and est.signature.startswith('data:image/png;base64,') %}<img src="{{ est.signature }}" alt="signature" style="width:260px;max-width:100%;border:1px solid #ddd;margin-top:6px">{% endif %}
 {% else %}<form method="post" action="/hub/{{ j.id|urlencode }}/estimate" onsubmit="return estSubmit()"><input type="hidden" name="t" value="{{ t }}"><input type="hidden" name="signature" id="est-sig">
 <h2>Sign to approve</h2><input name="name" placeholder="Your full name" required maxlength="100">
-<div class="muted">Sign with your finger below</div><canvas id="est-pad" width="600" height="200" style="width:100%;height:160px;border:2px solid #ccc;border-radius:10px;background:#fff;touch-action:none"></canvas>
+<div class="muted">Sign below with your mouse, finger, or stylus</div><canvas id="est-pad" class="sig-pad" width="600" height="200" style="width:100%;height:160px;border:2px solid #ccc;border-radius:10px;background:#fff;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none" draggable="false" aria-label="Signature pad"></canvas>
 <button type="button" style="background:#eee;color:#111;border:0;border-radius:10px;padding:12px;width:100%;font-size:1rem" onclick="estClear()">Clear signature</button>
 <label style="display:flex;gap:10px;align-items:center;margin:12px 0;font-size:1.05rem"><input type="checkbox" name="agree" value="1" required style="width:28px;height:28px;margin:0"> I approve this estimate and price.</label>
-<button class="btn" type="submit">Approve and Sign</button></form>
+<button class="btn" type="submit" id="est-accept" disabled>Approve and Sign</button></form>
 <script>
-var estDrawn=false;
-(function(){var c=document.getElementById("est-pad"),x=c.getContext("2d"),on=false;x.lineWidth=4;x.lineCap="round";x.strokeStyle="#111";
-function p(e){var r=c.getBoundingClientRect();return [(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]}
-c.addEventListener("pointerdown",function(e){on=true;var q=p(e);x.beginPath();x.moveTo(q[0],q[1]);c.setPointerCapture(e.pointerId)});
-c.addEventListener("pointermove",function(e){if(!on)return;var q=p(e);x.lineTo(q[0],q[1]);x.stroke();estDrawn=true});
-c.addEventListener("pointerup",function(){on=false})})();
-function estClear(){var c=document.getElementById("est-pad");c.getContext("2d").clearRect(0,0,c.width,c.height);estDrawn=false}
-function estSubmit(){if(!estDrawn){alert("Please sign in the box");return false}document.getElementById("est-sig").value=document.getElementById("est-pad").toDataURL("image/png");return true}
+__SIG_PAD_JS__
+var estPad=foBindSigPad(document.getElementById("est-pad"),{submit:document.getElementById("est-accept")});
+function estClear(){estPad.clear()}
+function estSubmit(){if(!estPad.hasInk()){alert("Please sign in the box");return false}document.getElementById("est-sig").value=estPad.dataURL();return true}
 </script>{% endif %}{% endif %}
 {% if j.job_type == 'Survey' and not est.ready %}<h2>Estimate</h2>{% if j.hub_approved_at %}<div class="ok">&#10003; Estimate approved by {{ j.hub_approved_name or 'client' }} on {{ j.hub_approved_at }}</div>
 {% else %}<form method="post" action="/hub/{{ j.id|urlencode }}/approve" onsubmit="return confirm('Approve the estimate?')"><input type="hidden" name="t" value="{{ t }}"><input name="name" placeholder="Your name" required maxlength="100"><button class="btn" type="submit">Approve Estimate</button></form>
 <div class="muted" style="margin-top:6px">Tapping Approve tells {{ brand.name }} you approve the estimate you were sent.</div>{% endif %}{% endif %}
 <div class="muted" style="margin-top:24px;text-align:center">{{ brand.name }}{% if brand.phone %} &middot; {{ brand.phone }}{% endif %}{% if brand.license %} &middot; Lic. {{ brand.license }}{% endif %}</div></body></html>'''
+HUB_HTML = inject_sig_js(HUB_HTML)
 
 def hub_expired_html(brand=None):
     b=brand or {'name':'True Sense Security','logo_url':'/static/logo.png','phone':'713-364-8409'}
@@ -5423,20 +5416,17 @@ AGR_SUB_HTML = AGR_HEAD + AGR_MACRO + """<h2>Subcontractor Agreement</h2><div cl
 <div class="text" style="max-height:65vh;overflow-y:auto">{{ agr(segs, 'sign') }}</div><div class="job"><input type="hidden" name="agreement_id" value="{{ a.id }}"><input type="hidden" name="signature" id="sigdata">
 <label style="font-weight:600">Type your full legal name<input type="text" name="typed_name" required maxlength="100" autocomplete="name"></label>
 <label style="display:flex;gap:10px;align-items:center;font-weight:700;font-size:1.1rem;margin:10px 0"><input type="checkbox" name="agree" value="1" required style="width:28px;height:28px"> I AGREE to version {{ a.version }}</label>
-<div style="font-weight:600">Sign with your finger</div><canvas id="pad" style="width:100%;height:180px;border:2px solid #ccc;border-radius:10px;background:#fff;touch-action:none"></canvas>
-<button type="button" class="btn" onclick="clr()">Clear Signature</button><button type="submit" class="btn go" style="font-size:1.2rem">Sign</button></div></form>
+<div style="font-weight:600">Sign below with your mouse, finger, or stylus</div><canvas id="pad" class="sig-pad" style="width:100%;height:180px;border:2px solid #ccc;border-radius:10px;background:#fff;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none" draggable="false" aria-label="Signature pad"></canvas>
+<button type="button" class="btn" onclick="clr()">Clear Signature</button><button type="submit" class="btn go" id="agr-sign" style="font-size:1.2rem" disabled>Sign</button></div></form>
 <script>
-const c=document.getElementById('pad'),x=c.getContext('2d');let d=false,inked=false;
-function fit(){c.width=c.clientWidth*2;c.height=c.clientHeight*2;x.scale(2,2);x.lineWidth=2.5;x.lineCap='round';x.strokeStyle='#111';inked=false}fit();
-function pt(e){const r=c.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
-c.addEventListener('pointerdown',e=>{d=true;c.setPointerCapture(e.pointerId);const [a,b]=pt(e);x.beginPath();x.moveTo(a,b)});
-c.addEventListener('pointermove',e=>{if(!d)return;const [a,b]=pt(e);x.lineTo(a,b);x.stroke();inked=true});
-c.addEventListener('pointerup',()=>d=false);c.addEventListener('pointercancel',()=>d=false);
-function clr(){x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,c.width,c.height);fit()}
-function go(){const bx=document.querySelectorAll('.sbox');if(bx.length&&![...bx].some(b=>b.checked)){alert('Check your entity type box');bx[0].scrollIntoView({block:'center'});return false}if(!inked){alert('Please sign with your finger');return false}document.getElementById('sigdata').value=c.toDataURL('image/png');return true}
+__SIG_PAD_JS__
+var agrPad=foBindSigPad(document.getElementById('pad'),{submit:document.getElementById('agr-sign')});
+function clr(){agrPad.clear()}
+function go(){const bx=document.querySelectorAll('.sbox');if(bx.length&&![...bx].some(b=>b.checked)){alert('Check your entity type box');bx[0].scrollIntoView({block:'center'});return false}if(!agrPad.hasInk()){alert('Please sign in the box');return false}document.getElementById('sigdata').value=agrPad.dataURL();return true}
 </script>{% endif %}
 {% if not need %}<a class="btn noprint" href="/">Back to Jobs</a>{% endif %}<a class="btn noprint" href="/logout">Log out</a></body></html>"""
 
+AGR_SUB_HTML = inject_sig_js(AGR_SUB_HTML)
 AGR_OFFICE_HTML = AGR_HEAD + AGR_MACRO + """<h2>Subcontractor Agreement</h2><a class="btn" href="/">Back to Jobs</a>
 <div class="job" id="pending" style="border:2px solid {{ '#b00020' if pend else '#ddd' }}"><div style="font-weight:700;font-size:1.1rem">Needs Your Signature ({{ pend|length }})</div>
 {% for p in pend %}<div style="border-top:1px solid #eee;padding:8px 0"><b>{{ p.sub|title }}</b> signed v{{ p.version }} on {{ p.signed_at }}<a class="btn go" href="/agreement/countersign/{{ p.id }}">Review and Sign</a></div>{% else %}<div class="muted">Nothing waiting.</div>{% endfor %}</div>
@@ -5481,19 +5471,16 @@ AGR_CO_HTML = AGR_HEAD + AGR_MACRO + """<h2>Company Countersign</h2><a class="bt
 <label style="font-weight:600">Your full name<input type="text" name="co_name" value="{{ pre_name }}" required maxlength="100"></label>
 <label style="font-weight:600">Title<input type="text" name="co_title" value="{{ pre_title }}" maxlength="100"></label>
 <label style="display:flex;gap:10px;align-items:center;font-weight:700;font-size:1.1rem;margin:10px 0"><input type="checkbox" name="agree" value="1" required style="width:28px;height:28px"> I AGREE to version {{ s.version }}</label>
-<div style="font-weight:600">Sign with your finger</div><canvas id="pad" style="width:100%;height:180px;border:2px solid #ccc;border-radius:10px;background:#fff;touch-action:none"></canvas>
-<button type="button" class="btn" onclick="clr()">Clear Signature</button><button type="submit" class="btn go" style="font-size:1.2rem">Sign</button>
+<div style="font-weight:600">Sign below with your mouse, finger, or stylus</div><canvas id="pad" class="sig-pad" style="width:100%;height:180px;border:2px solid #ccc;border-radius:10px;background:#fff;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none" draggable="false" aria-label="Signature pad"></canvas>
+<button type="button" class="btn" onclick="clr()">Clear Signature</button><button type="submit" class="btn go" id="agr-sign" style="font-size:1.2rem" disabled>Sign</button>
 <div class="muted">When you sign, the fully signed copy is emailed to the sub and to you.</div></form>
 <script>
-const c=document.getElementById('pad'),x=c.getContext('2d');let d=false,inked=false;
-function fit(){c.width=c.clientWidth*2;c.height=c.clientHeight*2;x.scale(2,2);x.lineWidth=2.5;x.lineCap='round';x.strokeStyle='#111';inked=false}fit();
-function pt(e){const r=c.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
-c.addEventListener('pointerdown',e=>{d=true;c.setPointerCapture(e.pointerId);const [a,b]=pt(e);x.beginPath();x.moveTo(a,b)});
-c.addEventListener('pointermove',e=>{if(!d)return;const [a,b]=pt(e);x.lineTo(a,b);x.stroke();inked=true});
-c.addEventListener('pointerup',()=>d=false);c.addEventListener('pointercancel',()=>d=false);
-function clr(){x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,c.width,c.height);fit()}
-function go(){if(!inked){alert('Please sign with your finger');return false}document.getElementById('sigdata').value=c.toDataURL('image/png');return true}
+__SIG_PAD_JS__
+var agrPad=foBindSigPad(document.getElementById('pad'),{submit:document.getElementById('agr-sign')});
+function clr(){agrPad.clear()}
+function go(){if(!agrPad.hasInk()){alert('Please sign in the box');return false}document.getElementById('sigdata').value=agrPad.dataURL();return true}
 </script></body></html>"""
+AGR_CO_HTML = inject_sig_js(AGR_CO_HTML)
 
 def agr_sign_data(conn, sid):
     s=conn.execute('SELECT * FROM agreement_signs WHERE id=?',(sid,)).fetchone()
@@ -6058,16 +6045,19 @@ def daily_log(job_id):
     logs=[log_dict(r) for r in conn.execute('SELECT * FROM daily_logs WHERE job_id=? ORDER BY log_date DESC LIMIT 60',(job_id,)).fetchall()]; conn.close()
     return render_template_string(DAILY_HTML, title='Daily Log', j=row, cur=cur, logs=logs, today=today, msg=msg, ok=ok)
 
-SIGPAD = """<label>Sign with your finger</label><canvas class="sig" width="600" height="200" style="width:100%;height:160px;border:2px solid #ddd;border-radius:10px;touch-action:none;background:#fff"></canvas>
+SIGPAD = """<label>Sign below with your mouse, finger, or stylus</label><canvas class="sig" width="600" height="200" style="width:100%;height:160px;border:2px solid #ddd;border-radius:10px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;background:#fff" draggable="false" aria-label="Signature pad"></canvas>
 <input type="hidden" name="signature"><button type="button" class="btn" onclick="sigClear(this)">Clear Signature</button>"""
 SIG_JS = """<script>
-document.querySelectorAll('canvas.sig').forEach(c=>{const x=c.getContext('2d');x.lineWidth=3;x.lineCap='round';x.strokeStyle='#111';let d=false;c.dataset.ink='';
-const pt=e=>{const r=c.getBoundingClientRect();return[(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]};
-c.addEventListener('pointerdown',e=>{d=true;c.setPointerCapture(e.pointerId);const[a,b]=pt(e);x.beginPath();x.moveTo(a,b)});
-c.addEventListener('pointermove',e=>{if(!d)return;const[a,b]=pt(e);x.lineTo(a,b);x.stroke();c.dataset.ink='1'});c.addEventListener('pointerup',()=>d=false)});
-function sigClear(b){const c=b.form.querySelector('canvas.sig');c.getContext('2d').clearRect(0,0,c.width,c.height);c.dataset.ink=''}
-document.querySelectorAll('form.sigform').forEach(f=>f.addEventListener('submit',e=>{const c=f.querySelector('canvas.sig');if(!c.dataset.ink){e.preventDefault();alert('Please sign first');return}f.querySelector('[name=signature]').value=c.toDataURL('image/png')}));
+__SIG_PAD_JS__
+document.querySelectorAll('canvas.sig').forEach(c=>{
+  const btn=c.form&&c.form.querySelector('button[type=submit],button.btn.gold,button.btn');
+  const pad=foBindSigPad(c,{submit:btn});
+  c._foPad=pad;
+});
+function sigClear(b){const c=b.form.querySelector('canvas.sig');if(c&&c._foPad)c._foPad.clear()}
+document.querySelectorAll('form.sigform').forEach(f=>f.addEventListener('submit',e=>{const c=f.querySelector('canvas.sig');if(!c||!c._foPad||!c._foPad.hasInk()){e.preventDefault();alert('Please sign first');return}f.querySelector('[name=signature]').value=c._foPad.dataURL()}));
 </script>"""
+SIG_JS = inject_sig_js(SIG_JS)
 
 SAFETY_HTML = FIELD_HEAD + """<h2>Safety</h2><div style="text-align:center;font-weight:600">Job {{ j.id }} &middot; {{ j.title }}</div>
 <a class="btn" href="/?job={{ j.id }}">Back to Job</a>
@@ -7650,20 +7640,15 @@ def asbuilt_page(job_id):
         body+='<div class="card"><img class="sigimg" src="%s" alt="client signature"><div><b>%s</b> signed on %s</div></div>'%(h(a['sig']),h(a.get('name')),h(a.get('signed_at')))
         body+='<form method="post" onsubmit="return confirm(&quot;Remove this signature?&quot;)"><input type="hidden" name="action" value="clear"><button class="big-btn gray">Sign again</button></form>'
     else:
-        body+='''<form method="post" id="sigf" onsubmit="return sigSubmit()"><input type="hidden" name="action" value="sign"><input type="hidden" name="sig" id="sig">
+        body+=inject_sig_js('''<form method="post" id="sigf" onsubmit="return sigSubmit()"><input type="hidden" name="action" value="sign"><input type="hidden" name="sig" id="sig">
 <label>Client name</label><input name="name" maxlength="100" autocomplete="off" placeholder="Name of the person signing">
 <label>Client signature</label><canvas class="sigbox" id="sigc" aria-label="Signature pad"></canvas>
-<button type="button" class="big-btn gray" onclick="sigClear()">Clear</button><button class="big-btn">Sign and save as-built</button>
+<button type="button" class="big-btn gray" onclick="sigClear()">Clear</button><button class="big-btn" id="ab-sign" disabled>Sign and save as-built</button>
 <div class="muted">Saves a PDF copy (no prices) to the job files. Nothing is sent to the client.</div></form>
-<script>const C=document.getElementById('sigc'),X=C.getContext('2d');let drawn=false,down=false;
-function sz(){const r=C.getBoundingClientRect(),d=window.devicePixelRatio||1;C.width=r.width*d;C.height=r.height*d;X.setTransform(d,0,0,d,0,0);X.lineWidth=2.6;X.lineCap='round';X.lineJoin='round';X.strokeStyle='#111';drawn=false}
-sz();window.addEventListener('resize',()=>{if(!drawn)sz()});
-function pt(e){const r=C.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
-C.addEventListener('pointerdown',e=>{e.preventDefault();down=true;C.setPointerCapture(e.pointerId);const [x,y]=pt(e);X.beginPath();X.moveTo(x,y);X.lineTo(x+0.1,y+0.1);X.stroke();drawn=true});
-C.addEventListener('pointermove',e=>{if(!down)return;e.preventDefault();const [x,y]=pt(e);X.lineTo(x,y);X.stroke()});
-['pointerup','pointercancel'].forEach(n=>C.addEventListener(n,()=>{down=false}));
-function sigClear(){X.clearRect(0,0,C.width,C.height);drawn=false}
-function sigSubmit(){if(!drawn){alert('Please have the client sign in the box.');return false}const o=document.createElement('canvas');o.width=C.width;o.height=C.height;const ox=o.getContext('2d');ox.fillStyle='#fff';ox.fillRect(0,0,o.width,o.height);ox.drawImage(C,0,0);document.getElementById('sig').value=o.toDataURL('image/png');return true}</script>'''
+<script>__SIG_PAD_JS__
+var abPad=foBindSigPad(document.getElementById('sigc'),{submit:document.getElementById('ab-sign')});
+function sigClear(){abPad.clear()}
+function sigSubmit(){if(!abPad.hasInk()){alert('Please have the client sign in the box.');return false}document.getElementById('sig').value=abPad.dataURL();return true}</script>''')
     body+='<form method="post"><input type="hidden" name="action" value="archive"><button class="big-btn gray">Save as-built to job files now</button></form>'
     if files: body+='<h2>Saved as-builts</h2>'+''.join('<a class="big-btn gray" target="_blank" href="/uploads/%s">%s</a>'%(h(urllib.parse.quote(f['filename'])),h(f['name'])) for f in reversed(files))
     return ops_page('As-built', body, back='/?job='+q, msg=msg)
