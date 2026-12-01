@@ -1734,5 +1734,182 @@ class QuoteTests(unittest.TestCase):
 
 
 
+    def _stale_section_quote(self, conn, title='Stale sections'):
+        co = plat.upsert_company(conn, title + ' Co')
+        notes = (
+            'Trades bid: Network Cabling and Travel (low voltage).\n\n'
+            'Total proposal: $4,111.11, including sales tax on materials.\n\n'
+            'Package totals:\n'
+            '• Network Cabling $1,111.11\n'
+            '• Travel $2,850.00\n'
+        )
+        lines = [
+            {'name': 'Network Cabling', 'kind': 'group'},
+            {'name': 'Cable', 'qty': 1, 'cost': 80, 'sell': 1000, 'taxable': True, 'item_type': 'material'},
+            {'name': 'Pull labor', 'qty': 2, 'cost': 80, 'sell': 75, 'taxable': False, 'item_type': 'labor'},
+            {'name': 'Sales tax (8.25% on materials)', 'kind': 'tax', 'amount': 99.99},
+            {'name': 'Network Cabling total', 'kind': 'subtotal', 'amount': 1111.11},
+            {'name': 'Travel', 'kind': 'group'},
+            {'name': 'Sales tax (8.25% on materials)', 'kind': 'tax', 'amount': 0},
+            {'name': 'Travel total', 'kind': 'subtotal', 'amount': 2850},
+            {'name': 'Brivo cloud service', 'qty': 1, 'sell': 72, 'item_type': 'monthly',
+             'description': 'Billed separately', 'unit': 'mo'},
+        ]
+        row, err = quote.save_quote(conn, {
+            'title': title, 'company_id': co['id'], 'tax_rate': 8.25,
+            'notes': notes, 'lines': __import__('copy').deepcopy(lines),
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        # Put the stale stored amounts back so display is tested without a
+        # second save (the first save already recomputes subtotals and prunes).
+        raw = quote.lines_of(row)
+        # If Travel was pruned on save, rewrite the original stale payload.
+        conn.execute(
+            'UPDATE quotes SET notes=?, lines_json=? WHERE id=?',
+            (notes, __import__('json').dumps(lines), row['id']))
+        conn.execute(
+            "UPDATE quotes SET qbo_tax_rate=? WHERE id=?",
+            (0.0825, row['id']))
+        row = conn.execute('SELECT * FROM quotes WHERE id=?', (row['id'],)).fetchone()
+        return row, notes
+
+    def test_client_page_hides_empty_section_and_uses_computed_totals(self):
+        conn = fo.get_db()
+        row, notes = self._stale_section_quote(conn, 'Empty section display')
+        self.assertIn('Travel $2,850.00', notes)
+        self.assertIn('$4,111.11', notes)
+        # Display only: saved notes stay stale until someone edits them.
+        self.assertIn('$4,111.11', row['notes'])
+        self.assertIn('Travel $2,850.00', row['notes'])
+
+        scope = quote.client_scope_of(row)
+        self.assertIn('Total proposal: $1,232.50, including sales tax on materials.', scope)
+        self.assertIn('• Network Cabling $1,232.50', scope)
+        self.assertNotIn('Travel', scope)
+        self.assertNotIn('4,111.11', scope)
+        self.assertNotIn('2,850', scope)
+        self.assertNotIn('1,111.11', scope)
+        self.assertIn('Trades bid: Network Cabling (low voltage).', scope)
+        self.assertEqual(row['notes'], notes)
+
+        lines, totals, _ = quote.decorate_client_lines(row)
+        self.assertEqual(totals['total'], 1232.50)
+        self.assertEqual(totals['tax'], 82.50)
+        names = [ln.get('name') for ln in lines]
+        self.assertIn('Network Cabling total', names)
+        self.assertNotIn('Travel', names)
+        self.assertNotIn('Travel total', names)
+        sub = [ln for ln in lines if ln.get('kind') == 'subtotal']
+        self.assertEqual(len(sub), 1)
+        self.assertEqual(sub[0].get('amount_label'), '$1,232.50')
+        self.assertEqual(sub[0].get('amount'), 1232.50)
+
+        req, opts, ol, monthly, _notes, pkgs = quote.proposal_model(row, lines)
+        self.assertEqual([s['name'] for s in req], ['Network Cabling'])
+        self.assertEqual(req[0]['subtotal_amount'], 1232.50)
+        self.assertTrue(req[0]['show_subtotal'])
+        self.assertTrue(monthly)
+
+        sent = quote.ensure_token(conn, row['id'])
+        token = sent['token']
+        conn.commit(); conn.close()
+        html = self.c.get('/q/' + token).get_data(as_text=True)
+        printed = self.c.get('/q/' + token + '/print').get_data(as_text=True)
+        self.login()
+        office = self.c.get('/quotes/%d/print' % row['id']).get_data(as_text=True)
+        for page in (html, printed, office):
+            self.assertIn('Total proposal: $1,232.50', page)
+            self.assertIn('Network Cabling $1,232.50', page)
+            self.assertIn('$1,232.50', page)
+            self.assertNotIn('<h2>Travel</h2>', page)
+            self.assertNotIn('Travel total', page)
+            self.assertNotIn('Travel $', page)
+            self.assertNotIn('2,850', page)
+            self.assertNotIn('4,111.11', page)
+            self.assertNotIn('1,111.11', page)
+            self.assertNotIn('\u2014', page)
+        # Monthly after-total line still shows on the client page.
+        self.assertIn('Brivo cloud service', html)
+
+    def test_prune_empty_sections_on_save_and_recompute_subtotals(self):
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Prune Travel Co')
+        lines = [
+            {'name': 'Network Cabling', 'kind': 'group'},
+            {'name': 'Cable', 'qty': 1, 'cost': 80, 'sell': 1000, 'taxable': True, 'item_type': 'material'},
+            {'name': 'Sales tax (8.25% on materials)', 'kind': 'tax', 'amount': 9.99},
+            {'name': 'Network Cabling total', 'kind': 'subtotal', 'amount': 50},
+            {'name': 'Travel', 'kind': 'group'},
+            {'name': 'Sales tax (8.25% on materials)', 'kind': 'tax', 'amount': 0},
+            {'name': 'Travel total', 'kind': 'subtotal', 'amount': 2850},
+        ]
+        row, err = quote.save_quote(conn, {
+            'title': 'Prune Travel', 'company_id': co['id'], 'tax_rate': 8.25, 'lines': lines,
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        saved = quote.lines_of(row)
+        kinds = [(ln.get('name'), ln.get('kind'), ln.get('amount')) for ln in saved]
+        self.assertFalse(any(n == 'Travel' or n == 'Travel total' for n, k, a in kinds))
+        subs = [x for x in kinds if x[1] == 'subtotal']
+        self.assertEqual(len(subs), 1)
+        self.assertEqual(subs[0][0], 'Network Cabling total')
+        # 1000 + 8.25% tax 82.50 = 1082.50
+        self.assertEqual(subs[0][2], 1082.50)
+        tax = [x for x in kinds if x[1] == 'tax']
+        self.assertEqual(len(tax), 1)
+        self.assertEqual(tax[0][2], 82.50)
+        self.assertEqual(quote.quote_display_totals(row)['total'], 1082.50)
+        conn.commit(); conn.close()
+
+    def test_refresh_scope_drops_removed_trades_after_save(self):
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Removed Trades Co')
+        notes = (
+            'Trades bid: Network Cabling, Access Controls and Travel (low voltage).\n\n'
+            'Total proposal: $9,999.00, including sales tax on materials.\n\n'
+            'Package totals:\n'
+            '• Network Cabling $1,111.11\n'
+            '• Access Controls $2,222.22\n'
+            '• Travel $2,850.00\n'
+        )
+        row, err = quote.save_quote(conn, {
+            'title': 'Removed trades', 'company_id': co['id'], 'tax_rate': 8.25, 'notes': notes,
+            'lines': [
+                {'name': 'Network Cabling', 'kind': 'group'},
+                {'name': 'Cable', 'qty': 1, 'sell': 100, 'taxable': True, 'item_type': 'material'},
+                {'name': 'Sales tax (8.25% on materials)', 'kind': 'tax', 'amount': 8.25},
+                {'name': 'Network Cabling total', 'kind': 'subtotal', 'amount': 108.25},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        # Notes still mention trades that are no longer on the quote.
+        conn.execute('UPDATE quotes SET notes=? WHERE id=?', (notes, row['id']))
+        row = conn.execute('SELECT * FROM quotes WHERE id=?', (row['id'],)).fetchone()
+        scope = quote.client_scope_of(row)
+        self.assertIn('Trades bid: Network Cabling (low voltage).', scope)
+        self.assertNotIn('Access Controls', scope)
+        self.assertNotIn('Travel', scope)
+        self.assertIn('Total proposal: $108.25', scope)
+        self.assertIn('Network Cabling $108.25', scope)
+        conn.commit(); conn.close()
+
+    def test_refresh_scope_keeps_unrecognized_notes(self):
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Plain Notes Co')
+        notes = 'Install cameras at the front door and quote travel separately.'
+        row, err = quote.save_quote(conn, {
+            'title': 'Plain notes', 'company_id': co['id'], 'tax_rate': 8.25, 'notes': notes,
+            'lines': [
+                {'name': 'Network Cabling', 'kind': 'group'},
+                {'name': 'Cable', 'qty': 1, 'sell': 100, 'taxable': True, 'item_type': 'material'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        self.assertEqual(quote.client_scope_of(row), notes)
+        conn.commit(); conn.close()
+
+
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

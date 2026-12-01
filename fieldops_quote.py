@@ -512,12 +512,142 @@ def strip_import_scope_note(text):
     return IMPORT_SCOPE_NOTE_RE.sub('', text or '').strip()
 
 
+TOTAL_PROPOSAL_RE = re.compile(
+    r'(?im)^Total proposal:\s*\$[0-9,]+(?:\.\d{2})?(.*)$'
+)
+PACKAGE_TOTALS_BLOCK_RE = re.compile(
+    r'(?im)^Package totals:\s*(?:\n[ \t]*[•\-\*].+)+'
+)
+TRADES_BID_RE = re.compile(
+    r'(?im)^(Trades bid:\s*)(.+?)(?:\s*\(([^)]*)\))?(\s*\.)?\s*$'
+)
+
+
+def _english_list(names):
+    names = [n for n in (names or []) if n]
+    if not names:
+        return ''
+    if len(names) == 1:
+        return names[0]
+    if len(names) == 2:
+        return '%s and %s' % (names[0], names[1])
+    return '%s and %s' % (', '.join(names[:-1]), names[-1])
+
+
+def _parse_trades_names(body):
+    text = (body or '').strip()
+    if not text:
+        return []
+    parts = re.split(r'\s*,\s*|\s+and\s+', text)
+    return [p.strip() for p in parts if p.strip()]
+
+
+def refresh_client_scope_totals(text, row):
+    """Replace stored bid totals in client-facing notes with live figures.
+
+    Display only; the saved notes text is left alone until someone edits it.
+    Recognizes "Total proposal:", a "Package totals:" bullet list, and a
+    "Trades bid:" list of section names. Empty sections are omitted.
+    """
+    text = (text or '').replace('\r\n', '\n').replace('\r', '\n')
+    if not text or row is None:
+        return text
+    if not (TOTAL_PROPOSAL_RE.search(text) or PACKAGE_TOTALS_BLOCK_RE.search(text)
+            or TRADES_BID_RE.search(text)):
+        return text
+    recs = client_package_totals(row)
+    totals = quote_display_totals(row)
+    names = [r['name'] for r in recs]
+    name_set = {n.lower() for n in names}
+
+    def repl_total(m):
+        return 'Total proposal: %s%s' % (money(totals['total']), m.group(1) or '')
+
+    text = TOTAL_PROPOSAL_RE.sub(repl_total, text, count=1)
+
+    def repl_packages(m):
+        orig = m.group(0)
+        bullet = '•'
+        if re.search(r'^\s*-', orig, re.M):
+            bullet = '-'
+        elif re.search(r'^\s*\*', orig, re.M):
+            bullet = '*'
+        lines = ['Package totals:']
+        for rec in recs:
+            lines.append('%s %s %s' % (bullet, rec['name'], money(rec['total'])))
+        return '\n'.join(lines)
+
+    text = PACKAGE_TOTALS_BLOCK_RE.sub(repl_packages, text, count=1)
+
+    def repl_trades(m):
+        parsed = _parse_trades_names(m.group(2) or '')
+        if not parsed:
+            return m.group(0)
+        # Keep names that are still on the quote. Drop removed or empty
+        # sections even after they have been pruned from the lines.
+        kept = [n for n in parsed if n.lower() in name_set]
+        if not kept:
+            return m.group(0)
+        suffix = ''
+        if m.group(3):
+            suffix += ' (%s)' % m.group(3)
+        if m.group(4):
+            suffix += '.'
+        return '%s%s%s' % (m.group(1), _english_list(kept), suffix)
+
+    text = TRADES_BID_RE.sub(repl_trades, text, count=1)
+    return text
+
+
+def section_names_of(row):
+    sections, _after = section_groups(lines_of(row))
+    return [(sec.get('name') or '').strip() for sec in sections if (sec.get('name') or '').strip()]
+
+
+def section_has_client_items(section):
+    """True if the section has priced or text lines the client should see."""
+    for ln in section.get('items') or []:
+        kind = ln.get('kind') or 'item'
+        if kind in ('item', '', 'monthly', 'text', 'description'):
+            if kind in ('text', 'description'):
+                if (ln.get('name') or ln.get('description') or '').strip():
+                    return True
+            elif (ln.get('name') or ln.get('description') or '').strip() or line_amount(ln):
+                return True
+    return False
+
+
+def client_package_totals(row, selected=None):
+    """Computed section totals for non-empty sections, same rules as the proposal."""
+    raw = lines_of(row)
+    rate = quote_tax_rate(row) or 0
+    sections, _after = section_groups(raw, selected)
+    out = []
+    for sec in sections:
+        if not section_has_client_items(sec):
+            continue
+        header = sec.get('header') or {}
+        optional = bool(sec.get('optional') or header.get('optional'))
+        header_idx = sec.get('header_idx')
+        display_sel = selected
+        if optional or (header.get('package_group') or '').strip():
+            display_sel = set(selected or [])
+            if header_idx is not None:
+                display_sel.add(header_idx)
+            display_sel.update(sec.get('indexes') or [])
+        br = section_breakdown(sec, selected=display_sel, tax_rate=rate,
+                               manual_quote_tax=False, lines=raw)
+        name = (sec.get('name') or '').strip() or 'Section'
+        out.append({'name': name, 'total': br['total'], 'optional': optional})
+    return [r for r in out if not r.get('optional')]
+
+
 def client_scope_of(row):
     try:
         notes = (row['notes'] or '') if 'notes' in row.keys() else ''
     except Exception:
         notes = ''
-    return strip_import_scope_note(notes)
+    return refresh_client_scope_totals(strip_import_scope_note(notes), row)
 
 
 def customer_memo_of(row):
@@ -1122,6 +1252,58 @@ def apply_section_tax_lines(lines, tax_rate=None):
             else:
                 ln['amount'] = 0.0
     return lines
+
+
+def apply_section_subtotal_lines(lines, tax_rate=None):
+    """Write each section's subtotal line to the computed section total (items + tax).
+
+    A trailing QBO-style subtotal that matches the quote subtotal is left
+    alone so it can still be hidden as a duplicate of the summary.
+    """
+    if not lines:
+        return lines
+    rate = _as_tax_rate(tax_rate)
+    selected = set(range(len(lines)))
+    hide = trailing_duplicate_subtotal_index(
+        lines, quote_totals(lines, selected, tax_rate=rate)['subtotal']
+    )
+    sections, _after = section_groups(lines)
+    for sec in sections:
+        ln = sec.get('subtotal_line')
+        if not ln or sec.get('subtotal_idx') == hide:
+            continue
+        ln['amount'] = section_breakdown(
+            sec, selected=selected, tax_rate=rate, manual_quote_tax=False, lines=lines
+        )['total']
+    return lines
+
+
+def prune_empty_sections(lines):
+    """Drop header, tax, and subtotal lines for sections with no item or text lines.
+
+    Monthly / after-total lines stay. Used on save so a cleared section does
+    not come back on the client page.
+    """
+    if not lines:
+        return lines
+    sections, _after = section_groups(lines)
+    drop = set()
+    for sec in sections:
+        if section_has_client_items(sec):
+            continue
+        if sec.get('header_idx') is not None:
+            drop.add(sec['header_idx'])
+        for e in sec.get('tax_lines') or []:
+            drop.add(e['idx'])
+        if sec.get('subtotal_idx') is not None:
+            drop.add(sec['subtotal_idx'])
+        for i, ln in zip(sec.get('indexes') or [], sec.get('items') or []):
+            kind = ln.get('kind') or 'item'
+            if kind in ('item', '', 'monthly', 'text', 'description'):
+                drop.add(i)
+    if not drop:
+        return lines
+    return [ln for i, ln in enumerate(lines) if i not in drop]
 
 
 def included_item(ln, i, selected, lines=None, opt_set=None, sel=None):
@@ -1913,8 +2095,10 @@ def save_quote(conn, data, quote_id=None, created_by=''):
             bundle_parent=ln.get('bundle_parent') or ''))
     if not frozen:
         return None, 'Add at least one line.'
+    frozen = prune_empty_sections(frozen)
     if has_manual_tax_lines(frozen):
         apply_section_tax_lines(frozen, data.get('tax_rate'))
+    apply_section_subtotal_lines(frozen, data.get('tax_rate'))
     tot = quote_totals(
         frozen,
         tax_amount=data.get('tax_amount'),
@@ -2642,6 +2826,8 @@ def proposal_model(row, decorated, selected=None):
             if header_idx is not None:
                 display_sel.add(header_idx)
             display_sel.update(sec.get('indexes') or [])
+        if not items and not section_has_client_items(sec):
+            continue
         br = section_breakdown(sec, selected=display_sel, tax_rate=rate,
                                manual_quote_tax=False, lines=raw)
         name = (sec.get('name') or '').strip() or 'Section'
@@ -2661,7 +2847,7 @@ def proposal_model(row, decorated, selected=None):
             'total': br['total'],
             'item_list': items,
             'subtotal_name': sub_ln.get('name') or '',
-            'subtotal_amount': sub_ln.get('amount') or sub_ln.get('line_total') or 0,
+            'subtotal_amount': br['total'],
             'show_subtotal': sub_idx is not None and sub_idx in visible,
         }
         rec['hide_qty'] = bool(header.get('hide_qty'))
@@ -2853,6 +3039,7 @@ def decorate_client_lines(row, selected=None):
             amt = item.get('amount') or item.get('line_total') or 0
             item['amt_value'] = 0
             item['amount_label'] = money(amt)
+            item['_is_subtotal'] = True
         elif kind == 'discount':
             item['show_rate'] = False
             amt = abs(float(item.get('amount') or item.get('sell') or 0))
@@ -2886,8 +3073,42 @@ def decorate_client_lines(row, selected=None):
     rate = quote_tax_rate(row)
     totals = quote_totals(raw, selected, tax_amount=tax, discount_amount=disc, tax_rate=rate)
     hide = trailing_duplicate_subtotal_index(raw, totals.get('subtotal'))
+    computed = {}
+    sections, _after = section_groups(raw, selected)
+    for sec in sections:
+        idx = sec.get('subtotal_idx')
+        if idx is None or idx == hide:
+            continue
+        header = sec.get('header') or {}
+        optional = bool(sec.get('optional') or header.get('optional'))
+        display_sel = selected
+        if optional or (header.get('package_group') or '').strip():
+            display_sel = set(selected or [])
+            if sec.get('header_idx') is not None:
+                display_sel.add(sec['header_idx'])
+            display_sel.update(sec.get('indexes') or [])
+        computed[idx] = section_breakdown(
+            sec, selected=display_sel, tax_rate=rate, manual_quote_tax=False, lines=raw
+        )['total']
+    for item in lines:
+        if (item.get('kind') or '') == 'subtotal' and item.get('idx') in computed:
+            item['amount'] = computed[item['idx']]
+            item['amount_label'] = money(computed[item['idx']])
     if hide is not None:
         lines = [ln for ln in lines if ln.get('idx') != hide]
+    drop = set()
+    for sec in sections:
+        if section_has_client_items(sec):
+            continue
+        if sec.get('header_idx') is not None:
+            drop.add(sec['header_idx'])
+        for e in sec.get('tax_lines') or []:
+            drop.add(e['idx'])
+        if sec.get('subtotal_idx') is not None:
+            drop.add(sec['subtotal_idx'])
+        drop.update(sec.get('indexes') or [])
+    if drop:
+        lines = [ln for ln in lines if ln.get('idx') not in drop]
     return lines, totals, tax_rate_label(rate)
 
 

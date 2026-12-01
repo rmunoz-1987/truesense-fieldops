@@ -197,10 +197,15 @@
   function updateSection(sec) {
     var mat = 0, lab = 0, svc = 0, taxable = 0, count = 0, tax = 0, costSum = 0;
     var taxRows = [];
+    var subRows = [];
     var hours = 0;
     sectionRows(sec).forEach(function (row) {
       var k = kindOf(row);
-      if (k === 'group' || k === 'subtotal') return;
+      if (k === 'group') return;
+      if (k === 'subtotal') {
+        subRows.push(row);
+        return;
+      }
       if (k === 'tax') {
         taxRows.push(row);
         return;
@@ -221,13 +226,17 @@
       syncExt(row);
     });
     tax = halfUp(taxable * taxRate);
+    var total = halfUp(mat + lab + svc + tax);
     if (taxRows.length) {
       setVal(taxRows[0], 'line_amount', String(tax));
       var nameInp = qs(taxRows[0], '[name="line_name"]');
       if (nameInp) nameInp.value = salesTaxLabel(taxRate);
       for (var ti = 1; ti < taxRows.length; ti++) setVal(taxRows[ti], 'line_amount', '0');
     }
-    var total = halfUp(mat + lab + svc + tax);
+    if (subRows.length) {
+      setVal(subRows[0], 'line_amount', String(total));
+      for (var si = 1; si < subRows.length; si++) setVal(subRows[si], 'line_amount', '0');
+    }
     function set(id, v) {
       var node = qs(sec, id);
       if (node) node.textContent = v;
