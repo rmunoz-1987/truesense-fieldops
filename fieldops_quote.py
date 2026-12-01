@@ -545,6 +545,14 @@ def tax_rate_label(rate):
     return text + '%'
 
 
+def sales_tax_label(rate):
+    """Visible tax line name, e.g. Sales tax (8.25%). No section suffix."""
+    lab = tax_rate_label(rate)
+    if lab:
+        return 'Sales tax (%s)' % lab
+    return 'Sales tax'
+
+
 
 def now_iso():
     return datetime.utcnow().isoformat()
@@ -1068,6 +1076,54 @@ def has_manual_tax_lines(lines, selected=None):
     return False
 
 
+def _as_tax_rate(rate, default=None):
+    if default is None:
+        default = DEFAULT_TAX_RATE
+    if rate is None or rate == '':
+        return default
+    try:
+        rate = float(rate)
+    except (TypeError, ValueError):
+        return default
+    if rate > 1:
+        rate = rate / 100.0
+    if rate < 0:
+        return default
+    return rate
+
+
+def apply_section_tax_lines(lines, tax_rate=None):
+    """Write each section's tax line amount as rate x taxable items, half-up.
+
+    Keeps one tax line per section (the first keeps the amount; any extras
+    are zeroed). Quotes with no tax lines are left alone. Does not add lines.
+    Monthly and after-total items stay out of the base. The stored name is
+    'Sales tax (8.25%)' using the quote rate.
+    """
+    if not lines:
+        return lines
+    rate = _as_tax_rate(tax_rate)
+    label = sales_tax_label(rate)
+    # Treat every section as included so optional sections still store the
+    # tax they would charge if the client ticks them.
+    selected = set(range(len(lines)))
+    sections, _after = section_groups(lines)
+    for sec in sections:
+        tax_entries = sec.get('tax_lines') or []
+        if not tax_entries:
+            continue
+        tax = section_breakdown(sec, selected=selected, tax_rate=rate,
+                                manual_quote_tax=False, lines=lines)['tax']
+        for i, entry in enumerate(tax_entries):
+            ln = entry['line']
+            if i == 0:
+                ln['amount'] = tax
+                ln['name'] = label
+            else:
+                ln['amount'] = 0.0
+    return lines
+
+
 def included_item(ln, i, selected, lines=None, opt_set=None, sel=None):
     kind = ln.get('kind') or 'item'
     if kind not in ('item', ''):
@@ -1165,13 +1221,10 @@ def section_breakdown(section, selected=None, tax_rate=DEFAULT_TAX_RATE, manual_
             mat += amt
         if ln.get('taxable'):
             taxable_base += amt
-    if manual_quote_tax and (not sec_optional or sec_selected):
-        tax = 0.0
-        for entry in section.get('tax_lines') or []:
-            ln = entry['line']
-            tax += float(ln.get('amount') or ln.get('sell') or ln.get('line_total') or 0)
-        tax = money_tax(tax)
-    elif manual_quote_tax:
+    # Tax lines (imported or otherwise) follow the Tax checkboxes: rate x
+    # this section's taxable item amounts, half-up. Stored tax line amounts
+    # are not used. A section that is optional and not selected stays at 0.
+    if sec_optional and not sec_selected:
         tax = 0.0
     else:
         tax = money_tax(Decimal(str(taxable_base)) * Decimal(str(tax_rate or 0)))
@@ -1581,10 +1634,12 @@ def line_amount(ln):
 def quote_totals(lines, selected=None, tax_amount=None, discount_amount=None, tax_rate=None):
     """selected is a set of optional line indexes the client ticked. None means all required plus no add-ons.
 
-    Tax is taken from tax_amount if provided, else from manual kind=tax lines if any
-    exist (no auto-tax on top, so existing quotes keep their totals). Otherwise tax is
-    8.25% (or tax_rate) on taxable items, computed per section with half-up rounding.
-    Optional and monthly items are left out of the base total unless the client ticks an add-on.
+    If the quote has kind=tax lines, each section's tax is tax_rate times that
+    section's taxable item amounts, half-up, then summed. Stored tax line
+    amounts are not used. Quotes without tax lines keep auto-tax on taxable
+    items (or tax_amount when it is provided). Monthly and after-total lines
+    stay out of section tax; on auto-tax quotes only, a selected taxable
+    after-total add-on is still taxed. Optional items stay out unless ticked.
     """
     base = 0
     addons = 0
@@ -1619,7 +1674,10 @@ def quote_totals(lines, selected=None, tax_amount=None, discount_amount=None, ta
             base += amt
     subtotal = money_tax(base + addons)
     discount = round(discount, 2)
-    if not saw_tax and not has_manual_tax_lines(lines, selected):
+    has_tax_lines = has_manual_tax_lines(lines, selected)
+    # Tax lines follow the Tax checkboxes. tax_amount is only a lock when the
+    # quote has no tax lines (legacy QBO import amounts).
+    if has_tax_lines or not saw_tax:
         rate = DEFAULT_TAX_RATE if tax_rate is None else tax_rate
         if rate > 1:
             rate = rate / 100.0
@@ -1631,10 +1689,12 @@ def quote_totals(lines, selected=None, tax_amount=None, discount_amount=None, ta
                          'tax_lines': [], 'subtotal_line': None, 'header': None, 'optional': False}]
         for sec in sections:
             tax += section_breakdown(sec, selected, tax_rate=rate, manual_quote_tax=False, lines=lines)['tax']
-        # selected optional add-ons that were pulled into after-total still need tax
-        for i, ln in enumerate(lines or []):
-            if included_item(ln, i, selected, lines=lines) and ln.get('taxable') and is_after_total_line(ln):
-                tax += money_tax(Decimal(str(line_amount(ln))) * Decimal(str(rate or 0)))
+        # Auto-tax quotes (no tax lines) still tax selected after-total add-ons.
+        # Quotes with section tax lines leave monthly / after-total items out.
+        if not has_tax_lines:
+            for i, ln in enumerate(lines or []):
+                if included_item(ln, i, selected, lines=lines) and ln.get('taxable') and is_after_total_line(ln):
+                    tax += money_tax(Decimal(str(line_amount(ln))) * Decimal(str(rate or 0)))
         tax = money_tax(tax)
     else:
         tax = round(tax, 2)
@@ -1651,8 +1711,8 @@ def quote_totals(lines, selected=None, tax_amount=None, discount_amount=None, ta
 def quote_display_totals(row, selected=None):
     """Job totals for lists and the editor: same rules as the sticky footer.
 
-    Monthly items stay out of the job total. Imported tax or manual tax lines
-    are applied the same way the editor does.
+    Monthly items stay out of the job total. Tax lines follow the Tax
+    checkboxes the same way the editor does.
     """
     lines = lines_of(row)
     tax_amt = _rowcol(row, 'qbo_tax_amount', None)
@@ -1853,6 +1913,8 @@ def save_quote(conn, data, quote_id=None, created_by=''):
             bundle_parent=ln.get('bundle_parent') or ''))
     if not frozen:
         return None, 'Add at least one line.'
+    if has_manual_tax_lines(frozen):
+        apply_section_tax_lines(frozen, data.get('tax_rate'))
     tot = quote_totals(
         frozen,
         tax_amount=data.get('tax_amount'),
@@ -2580,8 +2642,8 @@ def proposal_model(row, decorated, selected=None):
             if header_idx is not None:
                 display_sel.add(header_idx)
             display_sel.update(sec.get('indexes') or [])
-        br = section_breakdown(sec, selected=display_sel, tax_rate=rate if not manual else 0,
-                               manual_quote_tax=manual, lines=raw)
+        br = section_breakdown(sec, selected=display_sel, tax_rate=rate,
+                               manual_quote_tax=False, lines=raw)
         name = (sec.get('name') or '').strip() or 'Section'
         if name == 'Section' and sec.get('subtotal_line'):
             name = (sec['subtotal_line'].get('name') or name)
@@ -3812,7 +3874,8 @@ def register(fo):
             '<div class="qe-header-row qe-header-meta">'
             '<label>Quote date<input type="date" name="quote_date" id="quote_date" value="%s"></label>'
             '<label>Valid until<input type="date" name="valid_until" id="valid_until" value="%s"></label>'
-            '<label>Tax rate (%%)<input type="number" name="tax_rate" id="tax_rate" step="0.01" min="0" value="%s"></label>'
+            '<div class="qe-tax-rate"><label>Tax rate (%%)<input type="number" name="tax_rate" id="tax_rate" step="0.01" min="0" value="%s"></label>'
+            '<label class="qe-check qe-tax-all"><input type="checkbox" id="qe-tax-all"> Tax all lines</label></div>'
             '<label>Client view<select name="proposal_group_by">%s</select></label>'
             '</div>'
             '<input type="hidden" name="valid_until_manual" id="valid_until_manual" value="%s">'
@@ -4812,7 +4875,7 @@ function foMiles(){try{var el=document.getElementById("prop-milestones");return 
             package_groups=package_groups or [],
             pick_err=(request.args.get('err') == 'package'),
             option_lines=option_lines, monthly_lines=monthly_lines, after_notes=after_notes,
-            tax_mode='manual' if (manual_tax or _rowcol(row, 'qbo_tax_amount', None) not in (None, '')) else 'auto',
+            tax_mode='manual' if ((not manual_tax) and _rowcol(row, 'qbo_tax_amount', None) not in (None, '')) else 'auto',
             tax_rate_value=quote_tax_rate(row),
             terms=terms, clarifications=clarifications_of(row),
             est_date=estimate_date(row), valid_until=valid_until(row),

@@ -137,6 +137,9 @@ body:has(#quote-form) .fo-word{white-space:nowrap}
 .qe-header-meta{grid-template-columns:repeat(4,minmax(110px,1fr));margin-top:8px}
 .qe-header label{margin:0;font-size:.75rem;font-weight:650;color:#444;display:flex;flex-direction:column;gap:3px}
 .qe-header input,.qe-header select{margin:0;width:100%;min-height:36px;padding:6px 10px}
+.qe-tax-rate{display:flex;flex-direction:column;gap:6px;min-width:0}
+.qe-tax-rate label.qe-tax-all{flex-direction:row;align-items:center;gap:8px;font-size:.8rem;font-weight:650;min-height:28px;color:#333}
+.qe-tax-rate label.qe-tax-all input{width:18px;height:18px;min-height:18px;margin:0;padding:0;flex:none}
 .qe-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
 .qe-toolbar input[type=search]{flex:1 1 160px;min-width:140px;margin:0;min-height:36px;padding:6px 10px}
 .qe-toolbar select{flex:1 1 200px;min-width:160px;margin:0;min-height:36px;padding:6px 10px}
@@ -1286,6 +1289,9 @@ textarea.qe-scope,
   .qe-form.qe-form .qe-header-meta{grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-width:0}
   .qe-form.qe-form .qe-header input,
   .qe-form.qe-form .qe-header select{min-width:0;max-width:100%}
+  .qe-form.qe-form .qe-tax-rate{grid-column:1 / -1}
+  .qe-form.qe-form .qe-tax-rate label.qe-tax-all{min-height:44px;font-size:.95rem}
+  .qe-form.qe-form .qe-tax-rate label.qe-tax-all input{width:22px;height:22px;min-height:22px}
   .qe-form.qe-form .qe-toolbar input[type=search]{flex:1 1 100%;min-height:44px;font-size:16px}
   .qe-form.qe-form .qe-density-btn{min-height:44px;padding:8px 12px}
   .qe-form.qe-form .qe-toolbar select,

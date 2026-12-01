@@ -313,6 +313,85 @@ class QuoteTests(unittest.TestCase):
         tot4 = quote.quote_totals(extra, {3}, tax_rate=0.0825)
         self.assertEqual(tot4['addons'], 1128.39)
         self.assertEqual(tot4['total'], 2360.89)
+        # A stored tax line amount is ignored; tax follows the Tax checkboxes.
+        stale = lines + [
+            {'name': 'Sales tax (8.25% on materials) -- wrong', 'kind': 'tax', 'amount': 9.99},
+        ]
+        tot_stale = quote.quote_totals(stale, tax_rate=0.0825)
+        self.assertEqual(tot_stale['tax'], 82.50)
+        self.assertEqual(tot_stale['total'], 1232.50)
+        # Unticking Tax on the material line drops section tax to 0.
+        untaxed = [
+            {'name': 'Network Cabling', 'kind': 'group'},
+            {'name': 'Cable', 'qty': 1, 'sell': 1000, 'taxable': False, 'item_type': 'material'},
+            {'name': 'Pull labor', 'qty': 2, 'sell': 75, 'unit': '1.0 h/ea', 'taxable': False, 'item_type': 'labor'},
+            {'name': 'Sales tax (8.25% on materials)', 'kind': 'tax', 'amount': 82.50},
+        ]
+        tot_off = quote.quote_totals(untaxed, tax_rate=0.0825)
+        self.assertEqual(tot_off['tax'], 0.0)
+        self.assertEqual(tot_off['total'], 1150.00)
+
+    def test_section_tax_lines_follow_checkboxes_on_save(self):
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Tax Boxes Co')
+        lines = [
+            {'name': 'Network Cabling', 'kind': 'group'},
+            {'name': 'Cable', 'qty': 1, 'sell': 1000, 'taxable': True, 'item_type': 'material'},
+            {'name': 'Pull labor', 'qty': 2, 'sell': 75, 'taxable': False, 'item_type': 'labor'},
+            {'name': 'Sales tax (8.25% on materials) -- Network Cabling', 'kind': 'tax', 'amount': 9.99},
+            {'name': 'Network subtotal', 'kind': 'subtotal', 'amount': 1150},
+        ]
+        row, err = quote.save_quote(conn, {
+            'title': 'Tax boxes', 'company_id': co['id'],
+            'tax_rate': 8.25, 'lines': lines,
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        saved = quote.lines_of(row)
+        tax_lines = [ln for ln in saved if (ln.get('kind') or '') == 'tax']
+        self.assertEqual(len(tax_lines), 1)
+        self.assertEqual(tax_lines[0]['amount'], 82.50)
+        self.assertEqual(tax_lines[0]['name'], 'Sales tax (8.25%)')
+        self.assertNotIn('on materials', tax_lines[0]['name'])
+        self.assertNotIn('\u2014', tax_lines[0]['name'])
+        self.assertNotIn('--', tax_lines[0]['name'])
+        self.assertEqual(quote.quote_totals(saved, tax_rate=8.25)['total'], 1232.50)
+        # Tick tax on labor too; next save updates the tax line.
+        for ln in saved:
+            if ln.get('name') == 'Pull labor':
+                ln['taxable'] = True
+        row2, err = quote.save_quote(conn, {
+            'title': 'Tax boxes', 'company_id': co['id'],
+            'tax_rate': 8.25, 'lines': saved,
+        }, quote_id=row['id'], created_by='Roland')
+        self.assertIsNone(err)
+        saved2 = quote.lines_of(row2)
+        tax2 = [ln for ln in saved2 if (ln.get('kind') or '') == 'tax'][0]
+        self.assertEqual(tax2['amount'], 94.88)  # half-up 1150 * 0.0825
+        self.assertEqual(quote.quote_totals(saved2, tax_rate=8.25)['tax'], 94.88)
+        # Quotes with no tax lines still use auto-tax and do not grow a tax line.
+        plain, err = quote.save_quote(conn, {
+            'title': 'Auto tax only', 'company_id': co['id'],
+            'tax_rate': 8.25,
+            'lines': [
+                {'name': 'Cable', 'qty': 1, 'sell': 1000, 'taxable': True, 'item_type': 'material'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        plain_lines = quote.lines_of(plain)
+        self.assertFalse(any((ln.get('kind') or '') == 'tax' for ln in plain_lines))
+        self.assertEqual(quote.quote_totals(plain_lines, tax_rate=8.25)['tax'], 82.50)
+        tok = quote.ensure_token(conn, row2['id'])['token']
+        conn.commit(); conn.close()
+        self.login()
+        editor = self.c.get('/quotes/%d' % row2['id']).get_data(as_text=True)
+        self.assertIn('id="qe-tax-all"', editor)
+        self.assertIn('Tax all lines', editor)
+        self.assertNotIn('\u2014', editor.split('Tax all lines')[0][-200:] + 'Tax all lines')
+        prop = self.c.get('/q/' + tok).get_data(as_text=True)
+        printed = self.c.get('/q/' + tok + '/print').get_data(as_text=True)
+        self.assertIn('$94.88', editor)
+        self.assertIn('$94.88', prop)
+        self.assertIn('$94.88', printed)
 
     def test_valid_until_defaults_and_manual_override(self):
         conn = fo.get_db()

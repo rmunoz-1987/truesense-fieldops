@@ -136,6 +136,47 @@
       return kindOf(row) === 'tax' && !isAfter(row);
     });
   }
+  function salesTaxLabel(rate) {
+    var r = Number(rate);
+    if (!isFinite(r) || r <= 0) return 'Sales tax';
+    if (r > 1) r = r / 100;
+    var pct = r * 100;
+    var text = String(parseFloat(pct.toPrecision(12)));
+    return 'Sales tax (' + text + '%)';
+  }
+  function readTaxRateInput() {
+    var inp = document.getElementById('tax_rate');
+    if (!inp) return taxRate;
+    var r = Number(inp.value);
+    if (!isFinite(r) || r < 0) return taxRate;
+    if (r > 1) r = r / 100;
+    return r;
+  }
+  function itemTaxRows() {
+    return qsa(linesBox(), '[data-line]').filter(function (row) {
+      var k = kindOf(row);
+      if (k !== 'item' && k !== '') return false;
+      if (isAfter(row) || isMonthly(row) || isEmptyLine(row)) return false;
+      return !!qs(row, '[data-taxable-box]');
+    });
+  }
+  function syncTaxAll() {
+    var box = document.getElementById('qe-tax-all');
+    if (!box) return;
+    var rows = itemTaxRows();
+    box.checked = !!(rows.length && rows.every(function (row) {
+      return val(row, 'line_taxable') === '1';
+    }));
+  }
+  function setTaxAll(on) {
+    itemTaxRows().forEach(function (row) {
+      var box = qs(row, '[data-taxable-box]');
+      if (box) box.checked = !!on;
+      setVal(row, 'line_taxable', on ? '1' : '0');
+      row.setAttribute('data-tax-locked', '1');
+    });
+    recalc();
+  }
   function defaultTaxable(typ) {
     return typ === 'material' ? '1' : '0';
   }
@@ -155,13 +196,13 @@
   }
   function updateSection(sec) {
     var mat = 0, lab = 0, svc = 0, taxable = 0, count = 0, tax = 0, costSum = 0;
-    var manual = hasManualTax();
+    var taxRows = [];
     var hours = 0;
     sectionRows(sec).forEach(function (row) {
       var k = kindOf(row);
       if (k === 'group' || k === 'subtotal') return;
       if (k === 'tax') {
-        if (manual) tax += n(val(row, 'line_amount') || val(row, 'line_sell'));
+        taxRows.push(row);
         return;
       }
       if (isAfter(row)) return;
@@ -179,7 +220,13 @@
       costSum += n(val(row, 'line_qty')) * n(val(row, 'line_cost'));
       syncExt(row);
     });
-    if (!manual) tax = halfUp(taxable * taxRate);
+    tax = halfUp(taxable * taxRate);
+    if (taxRows.length) {
+      setVal(taxRows[0], 'line_amount', String(tax));
+      var nameInp = qs(taxRows[0], '[name="line_name"]');
+      if (nameInp) nameInp.value = salesTaxLabel(taxRate);
+      for (var ti = 1; ti < taxRows.length; ti++) setVal(taxRows[ti], 'line_amount', '0');
+    }
     var total = halfUp(mat + lab + svc + tax);
     function set(id, v) {
       var node = qs(sec, id);
@@ -411,7 +458,6 @@
     }
     renumberLines();
     var subtotal = 0, tax = 0, cost = 0, sell = 0;
-    var manual = hasManualTax();
     qsa(box, '.qe-sec').forEach(function (sec) {
       if (sec.id === 'qe-after' || sec.id === 'qe-monthly') return;
       var s = updateSection(sec);
@@ -430,9 +476,6 @@
         cost += qty * n(val(row, 'line_cost'));
         if (!isAfter(row)) sell += extOf(row);
         if (isAfter(row)) syncExt(row);
-      }
-      if (k === 'tax' && !row.closest('.qe-sec') && manual) {
-        tax += n(val(row, 'line_amount') || val(row, 'line_sell'));
       }
     });
     sell = halfUp(sell);
@@ -459,6 +502,7 @@
     el('qm-margin', money(margin));
     el('qm-mpct', mp.toFixed(1));
     el('qm-upct', up.toFixed(1));
+    syncTaxAll();
     syncSecSticky();
   }
 
@@ -1621,6 +1665,15 @@
     var t = e.target;
     if (!t) return;
     if (t.classList && (t.classList.contains('qe-desc-input') || t.classList.contains('qe-scope'))) growField(t);
+    if (t.id === 'tax_rate') {
+      taxRate = readTaxRateInput();
+      recalc({ arrange: false });
+      return;
+    }
+    if (t.id === 'qe-tax-all') {
+      setTaxAll(t.checked);
+      return;
+    }
     if (t.id === 'quote_date') syncValidUntil();
     if (t.id === 'valid_until') {
       var manual = document.getElementById('valid_until_manual');
