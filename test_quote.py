@@ -837,6 +837,64 @@ class QuoteTests(unittest.TestCase):
         self.assertIn('$600.00', prop)
 
 
+    def test_accepted_archived_quote_hidden_from_active_list_and_search(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Hidden Accepted Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Accepted then archived cameras', 'company_id': co['id'],
+            'lines': [{'name': 'Camera', 'qty': 1, 'sell': 1500, 'taxable': False}],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        conn.execute(
+            "UPDATE quotes SET status='accepted', accepted_at=?, accepted_name=? WHERE id=?",
+            ('2026-11-30T12:00:00', 'Client', row['id']))
+        conn.commit()
+        qid = row['id']
+        number = quote.quote_number(row)
+        conn.close()
+        r = self.c.post('/quotes/%d' % qid, data={'action': 'archive', 'confirm': 'DELETE'}, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        active = self.c.get('/quote').get_data(as_text=True)
+        self.assertNotIn('Accepted then archived cameras', active)
+        self.assertNotIn('/quotes/%d"' % qid, active.replace("'", '"'))
+        search = self.c.get('/search?q=' + number).get_data(as_text=True)
+        self.assertNotIn('/quotes/%d' % qid, search)
+        archived = self.c.get('/quote?view=archived').get_data(as_text=True)
+        self.assertIn('Accepted then archived cameras', archived)
+        self.assertIn('Archived', archived)
+
+    def test_list_total_excludes_monthly_like_the_editor(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Stale Total Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Imported stale total job', 'company_id': co['id'],
+            'lines': [
+                {'name': 'Cameras', 'kind': 'group'},
+                {'name': 'Dome camera', 'qty': 1, 'sell': 47465, 'taxable': False, 'item_type': 'material'},
+                {'name': 'Door Reader', 'qty': 16, 'sell': 295, 'taxable': False, 'item_type': 'monthly', 'unit': 'mo'},
+                {'name': 'Door Reader license', 'qty': 1, 'sell': 120, 'taxable': False, 'item_type': 'monthly', 'unit': 'mo'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        # Stored total still includes monthly, the way a QBO import left 1022.
+        conn.execute('UPDATE quotes SET total=52305 WHERE id=?', (row['id'],))
+        conn.commit()
+        saved = conn.execute('SELECT * FROM quotes WHERE id=?', (row['id'],)).fetchone()
+        self.assertEqual(float(saved['total']), 52305)
+        self.assertEqual(quote.quote_list_total(saved), 47465)
+        self.assertEqual(quote.quote_display_totals(saved)['tax'], 0)
+        conn.close()
+        page = self.c.get('/quote').get_data(as_text=True)
+        self.assertIn('Imported stale total job', page)
+        self.assertIn('$47,465.00', page)
+        self.assertNotIn('$52,305.00', page)
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        self.assertIn('id="qe-total">$47,465.00', editor)
+        self.assertIn('id="qe-tax">$0.00', editor)
+
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

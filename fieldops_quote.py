@@ -1300,12 +1300,47 @@ def quote_totals(lines, selected=None, tax_amount=None, discount_amount=None, ta
         'total': total,
     }
 
+def quote_display_totals(row, selected=None):
+    """Job totals for lists and the editor: same rules as the sticky footer.
+
+    Monthly items stay out of the job total. Imported tax or manual tax lines
+    are applied the same way the editor does.
+    """
+    lines = lines_of(row)
+    tax_amt = _rowcol(row, 'qbo_tax_amount', None)
+    if tax_amt in ('',):
+        tax_amt = None
+    disc = _rowcol(row, 'qbo_discount_amount', None)
+    if disc in ('',):
+        disc = None
+    return quote_totals(
+        lines,
+        selected=selected,
+        tax_amount=tax_amt,
+        discount_amount=disc,
+        tax_rate=quote_tax_rate(row),
+    )
+
+
+def quote_list_total(row):
+    """Dollar amount shown on quote lists and search, matching the editor total."""
+    try:
+        return quote_display_totals(row)['total']
+    except Exception:
+        try:
+            return round(float(row['total'] or 0), 2)
+        except (TypeError, ValueError, Exception):
+            return 0.0
+
+
 def quote_cost_totals(lines):
     """Cost, sell, margin and markup for the quote builder (office and estimator)."""
     cost = 0.0
     sell = 0.0
     for ln in lines or []:
         if (ln.get('kind') or 'item') not in ('item', ''):
+            continue
+        if is_monthly_line(ln):
             continue
         try:
             qty = float(ln.get('qty') or 0)
@@ -1772,7 +1807,7 @@ def list_schedulable_estimates(conn, org_id=None, q=''):
             'number': number,
             'title': r['title'] or 'Estimate',
             'customer': customer,
-            'total': round(float(r['total'] or 0), 2),
+            'total': quote_list_total(r),
             'date': day,
             'label': approved_label(r),
             'opportunity_id': r['opportunity_id'] or None,
@@ -2331,6 +2366,8 @@ def register(fo):
         )
         shown = []
         for r in rows:
+            if quote_is_archived(r) != (view == 'archived'):
+                continue
             company = r['company'] if 'company' in r.keys() else ''
             if quote_matches_query(r, company or '', needle):
                 shown.append((r, company or ''))
@@ -2364,13 +2401,13 @@ def register(fo):
                         '<div class="plat-card"><a href="/quotes/%d"><b>%s</b> <span class="plat-pill">%s</span>'
                         '<div>%s</div><div class="muted">Version %d · %s · %s%s</div></a>%s</div>' % (
                             r['id'], h(number), h(lab), h(r['title'] or 'Quote'), r['version'] or 1,
-                            h(company or ''), money(r['total'] or 0), opened, restore))
+                            h(company or ''), money(quote_list_total(r)), opened, restore))
                 else:
                     body += (
                         '<a class="plat-card" href="/quotes/%d"><b>%s</b> <span class="plat-pill">%s</span>'
                         '<div>%s</div><div class="muted">Version %d · %s · %s%s</div></a>' % (
                             r['id'], h(number), h(lab), h(r['title'] or 'Quote'), r['version'] or 1,
-                            h(company or ''), money(r['total'] or 0), opened))
+                            h(company or ''), money(quote_list_total(r)), opened))
             body += '</div>'
         return body
 
@@ -3060,6 +3097,8 @@ def register(fo):
             'valid_until_manual': _rowcol(row, 'valid_until_manual', 0) or 0,
             'tax_rate': tax_rate_percent(quote_tax_rate(row)),
             'milestones': milestones_of(row),
+            'qbo_tax_amount': _rowcol(row, 'qbo_tax_amount', None),
+            'qbo_discount_amount': _rowcol(row, 'qbo_discount_amount', None),
         }
         body = ''
         archived = quote_is_archived(row)
@@ -3175,7 +3214,7 @@ def register(fo):
                 lab = 'Archived' if quote_is_archived(v) else (v['status'] or 'draft')
                 items.append(
                     '<li><a href="/quotes/%d"><b>Version %d</b></a> <span class="plat-pill">%s</span> %s</li>' % (
-                        v['id'], v['version'] or 1, h(lab), money(v['total'] or 0)))
+                        v['id'], v['version'] or 1, h(lab), money(quote_list_total(v))))
             body += '<ul class="plat-list">' + ''.join(items) + '</ul>'
         else:
             body += '<p class="muted">This is version %d.</p>' % (row['version'] or 1)
@@ -3849,6 +3888,8 @@ function foMiles(){try{var el=document.getElementById("prop-milestones");return 
             (_quote_org(),)).fetchall()
         found = []
         for r in rows:
+            if quote_is_archived(r):
+                continue
             company = r['company'] if 'company' in r.keys() else ''
             if quote_matches_query(r, company or '', needle):
                 found.append(r)
