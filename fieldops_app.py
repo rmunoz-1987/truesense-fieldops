@@ -20,6 +20,71 @@ OFFICE_NAMES = [' '.join(n.split()).lower() for n in os.environ.get('OFFICE_NAME
 app.secret_key = os.environ.get('SECRET_KEY') or hashlib.sha256(('fieldops:' + json.dumps(sorted(USERS.items()))).encode()).hexdigest()
 app.permanent_session_lifetime = timedelta(days=30)
 
+# Per-file cache busting for /static files. The v= token changes only when
+# that file's contents change, so browsers and phones pick up a deploy
+# without Ctrl+F5, and unchanged files can stay cached.
+_STATIC_VER = {}
+_STATIC_URL_RE = re.compile(r'/static/([A-Za-z0-9_./-]+)')
+
+def static_version(filename):
+    filename = (filename or '').replace('\\', '/').lstrip('/')
+    if filename.startswith('static/'):
+        filename = filename[7:]
+    filename = os.path.normpath(filename).replace('\\', '/')
+    if not filename or filename.startswith('..') or filename.startswith('/'):
+        return '0'
+    path = os.path.join(app.static_folder, filename)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return '0'
+    key = (st.st_mtime_ns, st.st_size)
+    cached = _STATIC_VER.get(filename)
+    if cached and cached[0] == key:
+        return cached[1]
+    h = hashlib.md5()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(65536), b''):
+            h.update(chunk)
+    ver = h.hexdigest()[:10]
+    _STATIC_VER[filename] = (key, ver)
+    return ver
+
+def static_url(filename):
+    filename = (filename or '').replace('\\', '/').lstrip('/')
+    if filename.startswith('static/'):
+        filename = filename[7:]
+    return '/static/%s?v=%s' % (filename, static_version(filename))
+
+def version_static_urls(text):
+    if not text or '/static/' not in text:
+        return text
+    def repl(m):
+        if text.startswith('?v=', m.end()):
+            return m.group(0)
+        return static_url(m.group(1))
+    return _STATIC_URL_RE.sub(repl, text)
+
+@app.url_defaults
+def _bust_static_url(endpoint, values):
+    if endpoint == 'static' and 'filename' in values and 'v' not in values:
+        values['v'] = static_version(values['filename'])
+
+@app.context_processor
+def _static_processor():
+    return {'static_url': static_url}
+
+@app.after_request
+def cache_versioned_static(resp):
+    if request.path.startswith('/static/'):
+        if request.args.get('v'):
+            resp.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+        else:
+            resp.headers['Cache-Control'] = 'public, max-age=0, must-revalidate'
+    elif request.path == '/manifest.webmanifest':
+        resp.headers['Cache-Control'] = 'no-cache'
+    return resp
+
 DEFAULT_CHECKLIST = ['Cleaned up', 'Checked in with the client', 'Walked the finished work with the client']
 NO_CLOSING_STEPS = ('Survey', 'Office Task')  # these job types do not get the 3 closing steps
 JOB_TYPES = ['Install', 'Service', 'Survey', 'Office Task']
@@ -521,7 +586,7 @@ MANIFEST = {'name':'True Sense Field Ops','short_name':'Field Ops','start_url':'
     'icons':[{'src':'/static/icons/icon-192.png','sizes':'192x192','type':'image/png'},{'src':'/static/icons/icon-512.png','sizes':'512x512','type':'image/png'},
              {'src':'/static/icons/maskable-512.png','sizes':'512x512','type':'image/png','purpose':'maskable'}]}
 
-SW_JS = r"""const V='fo-v5';const SHELL=['/offline','/outbox.js','/static/logo.png','/static/icons/icon-192.png','/static/icons/icon-512.png'];
+SW_JS = r"""const V='__SW_V__';const SHELL=['/offline','/outbox.js','__LOGO__','__ICON192__','__ICON512__'];
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(V).then(c=>c.addAll(SHELL)))});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==V).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('message',e=>{if(e.data==='logout')e.waitUntil(caches.keys().then(ks=>Promise.all(ks.map(k=>caches.delete(k)))))});
@@ -530,10 +595,10 @@ if(r.mode==='navigate'&&/^\/job\/[^/]+\/materials$/.test(u.pathname)){e.respondW
 if(r.mode==='navigate'){if(u.pathname!=='/')return e.respondWith(fetch(r).catch(()=>caches.match('/offline')));
 e.respondWith(fetch(r).then(res=>{if(res.ok&&!res.redirected){const c=res.clone();caches.open(V).then(x=>x.put('/',c))}return res}).catch(()=>caches.match('/').then(m=>m||caches.match('/offline'))));return}
 if(u.pathname==='/outbox.js'){e.respondWith(fetch(r).then(res=>{if(res.ok){const c=res.clone();caches.open(V).then(x=>x.put('/outbox.js',c))}return res}).catch(()=>caches.match('/outbox.js')));return}
-if(u.pathname.startsWith('/static/')){e.respondWith(caches.match(r).then(m=>m||fetch(r).then(res=>{const c=res.clone();caches.open(V).then(x=>x.put(r,c));return res})));return}
+if(u.pathname.startsWith('/static/')){e.respondWith(fetch(r).then(res=>{if(res.ok){const c=res.clone();caches.open(V).then(x=>x.put(r,c))}return res}).catch(()=>caches.match(r)));return}
 if(u.pathname.startsWith('/api/jobs')||u.pathname.startsWith('/uploads/')){e.respondWith(fetch(r).then(res=>{if(res.ok){const c=res.clone();caches.open(V).then(x=>x.put(r,c))}return res}).catch(()=>caches.match(r).then(m=>m||new Response(JSON.stringify({error:'offline'}),{status:503,headers:{'Content-Type':'application/json'}}))))}});
 self.addEventListener('push',e=>{let d={};try{d=e.data.json()}catch(x){d={title:'Field Ops',body:e.data?e.data.text():''}}
-e.waitUntil(self.registration.showNotification(d.title||'Field Ops',{body:d.body||'',icon:'/static/icons/icon-192.png',badge:'/static/icons/icon-192.png',data:{url:d.url||'/'}}))});
+e.waitUntil(self.registration.showNotification(d.title||'Field Ops',{body:d.body||'',icon:'__ICON192__',badge:'__ICON192__',data:{url:d.url||'/'}}))});
 self.addEventListener('notificationclick',e=>{e.notification.close();const url=(e.notification.data&&e.notification.data.url)||'/';
 e.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(ws=>{for(const w of ws){if('focus' in w){w.navigate(url);return w.focus()}}return clients.openWindow(url)}))});"""
 
@@ -638,6 +703,7 @@ OFFLINE_HTML = """<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="v
 @app.route('/manifest.webmanifest')
 def manifest():
     data=dict(MANIFEST)
+    data['icons']=[dict(ic, src=version_static_urls(ic['src'])) for ic in MANIFEST.get('icons') or []]
     try:
         if me():
             th=_shell_brand().get('theme') or {}
@@ -647,11 +713,24 @@ def manifest():
                 data['background_color']=th.get('soft')
     except Exception:
         pass
-    r=jsonify(data); r.headers['Content-Type']='application/manifest+json'; return r
+    r=jsonify(data); r.headers['Content-Type']='application/manifest+json'; r.headers['Cache-Control']='no-cache'; return r
+
+def _sw_cache_name():
+    keys = ' '.join(static_version(f) for f in (
+        'logo.png', 'icons/icon-192.png', 'icons/icon-512.png',
+        'icons/apple-touch-icon.png', 'icons/maskable-512.png'))
+    return 'fo-v6-' + hashlib.md5(('fo-v6 ' + keys).encode()).hexdigest()[:10]
+
+def build_sw_js():
+    return (SW_JS
+        .replace('__SW_V__', _sw_cache_name())
+        .replace('__LOGO__', static_url('logo.png'))
+        .replace('__ICON192__', static_url('icons/icon-192.png'))
+        .replace('__ICON512__', static_url('icons/icon-512.png')))
 
 @app.route('/sw.js')
 def service_worker():
-    r=app.response_class(SW_JS, mimetype='application/javascript'); r.headers['Cache-Control']='no-cache'; r.headers['Service-Worker-Allowed']='/'; return r
+    r=app.response_class(build_sw_js(), mimetype='application/javascript'); r.headers['Cache-Control']='no-cache'; r.headers['Service-Worker-Allowed']='/'; return r
 
 @app.route('/outbox.js')
 def outbox_js():
@@ -664,16 +743,19 @@ def offline_page(): return OFFLINE_HTML
 def add_tap_css(resp):
     try:
         # /healthz must stay a plain "ok" for Render. Public quote and share links keep their own markup.
-        if request.path=='/healthz' or request.path.startswith(('/q/','/p/','/co/','/s/')):
+        if request.path=='/healthz':
             return resp
+        public = request.path.startswith(('/q/','/p/','/co/','/s/'))
         if resp.mimetype=='text/html' and not resp.direct_passthrough and resp.status_code<400 or resp.mimetype=='text/html' and resp.status_code==503:
             h=resp.get_data(as_text=True)
-            if 'id="tap-css"' not in h:
-                h=h.replace('</head>', TAP_CSS+PWA_HEAD+'</head>', 1) if '</head>' in h else TAP_CSS+h
-                if resp.status_code<400:
-                    try: h=apply_shell(h, request.path)
-                    except Exception as e: app.logger.warning('shell failed: %s', e)
-                resp.set_data(h)
+            if not public:
+                if 'id="tap-css"' not in h:
+                    h=h.replace('</head>', TAP_CSS+PWA_HEAD+'</head>', 1) if '</head>' in h else TAP_CSS+h
+                    if resp.status_code<400:
+                        try: h=apply_shell(h, request.path)
+                        except Exception as e: app.logger.warning('shell failed: %s', e)
+            h=version_static_urls(h)
+            resp.set_data(h)
     except Exception: pass
     return resp
 
