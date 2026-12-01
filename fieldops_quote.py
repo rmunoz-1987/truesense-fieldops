@@ -3186,7 +3186,7 @@ def register(fo):
             rate_attr = '' if rate in (None, '') else ('%g' % float(rate))
             html = (
                 '<tr class="qe-line qe-monthly-display" data-line data-kind="text" data-monthly-rate="%s">'
-                '<td class="qe-grip" draggable="true">__GRIP__</td>'
+                '<td class="qe-grip">__GRIP__</td>'
                 '<td class="qe-num"><span class="qe-line-no">%s</span></td>'
                 '<td class="qe-qty">'
                 '<input type="hidden" name="line_qty" value="%s"></td>'
@@ -3277,7 +3277,7 @@ def register(fo):
             group_typ = typ if typ in ('labor', 'service', 'monthly') else 'material'
             html = (
                 '<tr class="qe-line" data-line data-kind="item" data-type="%s">'
-                '<td class="qe-grip" draggable="true">__GRIP__</td>'
+                '<td class="qe-grip">__GRIP__</td>'
                 '<td class="qe-num"><span class="qe-line-no">%s</span></td>'
                 '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="%s"></td>'
                 '<td class="qe-desc">%s<textarea name="line_name" rows="1" class="qe-desc-input" placeholder="Description">%s</textarea></td>'

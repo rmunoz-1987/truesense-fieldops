@@ -809,3 +809,23 @@ textarea.qe-scope,
   .qe-form .qe-table th.qe-row-actions,
   .qe-form .qe-table td.qe-row-actions{justify-content:flex-start}
 }
+
+/* Inputs must stay typable: no drag on ancestors, no overlay eating clicks. */
+.qe-form input,
+.qe-form select,
+.qe-form textarea{
+  pointer-events:auto;
+  user-select:text;
+  -webkit-user-select:text;
+  -webkit-user-drag:none;
+}
+.qe-form td.qe-desc,
+.qe-form td.qe-qty,
+.qe-form td.qe-cost,
+.qe-form td.qe-price{
+  pointer-events:auto;
+  position:relative;
+  z-index:1;
+}
+.qe-form .qe-col-resizer{height:100%;bottom:auto;pointer-events:auto}
+.qe-form thead th{z-index:2}

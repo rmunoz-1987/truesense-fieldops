@@ -346,19 +346,29 @@
       syncLaborRow(row);
       buckets[g].push(row);
     });
+    var desired = [];
     GROUP_ORDER.forEach(function (typ) {
       var head = ensureGroupHead(tbody, typ);
       if (!buckets[typ].length) {
         head.hidden = true;
-        tbody.insertBefore(head, quick || null);
+        desired.push(head);
         return;
       }
       head.hidden = false;
-      tbody.insertBefore(head, quick || null);
-      buckets[typ].forEach(function (row) {
-        tbody.insertBefore(row, quick || null);
-      });
+      desired.push(head);
+      buckets[typ].forEach(function (row) { desired.push(row); });
     });
+    if (quick) desired.push(quick);
+    // Only move a node when it is out of order. insertBefore on the focused
+    // row mid-keystroke steals caret/focus in Chromium (Windows Chrome/Edge).
+    var next = quick ? quick.nextSibling : null;
+    for (var i = desired.length - 1; i >= 0; i--) {
+      var el = desired[i];
+      if (el.parentNode !== tbody || el.nextSibling !== next) {
+        tbody.insertBefore(el, next);
+      }
+      next = el;
+    }
   }
   function renumberLines() {
     var box = linesBox();
@@ -378,13 +388,16 @@
       });
     });
   }
-  function recalc() {
-
+  function recalc(opts) {
     var box = linesBox();
     if (!box) return;
-    qsa(box, '.qe-sec').forEach(function (sec) {
-      if (sec.id !== 'qe-monthly') arrangeSectionGroups(sec);
-    });
+    // Skip grouping while a typable field is mid-keystroke: insertBefore on the
+    // focused row steals the caret in Chromium (Windows Chrome/Edge).
+    if (!opts || opts.arrange !== false) {
+      qsa(box, '.qe-sec').forEach(function (sec) {
+        if (sec.id !== 'qe-monthly') arrangeSectionGroups(sec);
+      });
+    }
     renumberLines();
     var subtotal = 0, tax = 0, cost = 0, sell = 0;
     var manual = hasManualTax();
@@ -526,7 +539,7 @@
     var extCell = (typ === 'monthly')
       ? '<td class="qe-ext"><input class="qe-ext-input" type="number" step="0.01" min="0" value="' + (extAmt ? extAmt.toFixed(2) : '') + '" aria-label="Line total"></td>'
       : '<td class="qe-ext">' + money(extAmt) + '</td>';
-    return '<td class="qe-grip" draggable="true">' + qeDragBtn() + qeMoveBtns() + '</td>' +
+    return '<td class="qe-grip">' + qeDragBtn() + qeMoveBtns() + '</td>' +
       '<td class="qe-num"><span class="qe-line-no"></span></td>' +
       '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="' + qty + '"></td>' +
       '<td class="qe-desc">' + typeSel + '<textarea name="line_name" rows="1" class="qe-desc-input" placeholder="Description">' + name + '</textarea></td>' +
@@ -971,8 +984,7 @@
       return true;
     }
     if (onControl) {
-      // Fields and action buttons must not toggle the section.
-      e.preventDefault();
+      // Fields must keep default focus/selection. Do not preventDefault.
       return false;
     }
     // Header chrome (counts, padding, title wrapper). Manual toggle so
@@ -1608,7 +1620,7 @@
         sell.value = qty ? (Math.round((n(t.value) / qty) * 100) / 100) : n(t.value);
         sell.setAttribute('data-manual', '1');
       }
-      recalc();
+      recalc({ arrange: false });
       return;
     }
     if (t.name === 'line_cost' && row && showCost) {
@@ -1660,7 +1672,11 @@
       if (monthlyBox) monthlyBox.checked = t.value === 'monthly';
     }
     if (t.id === 'qe-search') filterItems(t.value);
-    recalc();
+    var typing = !!(t.name === 'line_name' || t.name === 'line_qty' || t.name === 'line_cost'
+      || t.name === 'line_sell' || t.name === 'line_notes'
+      || (t.classList && (t.classList.contains('qe-desc-input') || t.classList.contains('qe-scope')
+        || t.classList.contains('qe-ext-input'))));
+    recalc(typing ? { arrange: false } : undefined);
   }
   function filterItems(q) {
     q = (q || '').trim().toLowerCase();
@@ -1721,6 +1737,14 @@
     f.addEventListener('keydown', onGridKey);
     f.addEventListener('input', onQuickAddInput);
     f.addEventListener('focusin', onQuickAddFocus);
+    f.addEventListener('focusout', function (e) {
+      var t = e.target;
+      if (!t || !t.closest) return;
+      if (!t.closest('tr[data-line], .qe-sec-head')) return;
+      var next = e.relatedTarget;
+      if (next && next.closest && next.closest('tr[data-line]') === t.closest('tr[data-line]')) return;
+      recalc();
+    });
   }
   var tbox = document.getElementById('qe-template-box');
   if (tbox) tbox.addEventListener('click', onTemplate);
@@ -2087,7 +2111,7 @@
         e.preventDefault();
         return;
       }
-      var handle = e.target.closest && (e.target.closest('.qe-sec-drag') || e.target.closest('td.qe-grip') || e.target.closest('.qe-drag'));
+      var handle = e.target.closest && (e.target.closest('.qe-sec-drag') || e.target.closest('.qe-drag'));
       if (!handle) { e.preventDefault(); return; }
       if (handle.closest && handle.closest('tr.qe-quick-add')) { e.preventDefault(); return; }
       var kind = handle.classList.contains('qe-sec-drag') ? 'sec' : 'line';
@@ -2115,7 +2139,7 @@
     box.addEventListener('touchstart', function (e) {
       var t = e.target;
       if (t.closest && t.closest('.qe-up, .qe-down, .qe-col-resizer')) return;
-      var handle = t.closest && (t.closest('.qe-sec-drag') || t.closest('td.qe-grip') || t.closest('.qe-drag'));
+      var handle = t.closest && (t.closest('.qe-sec-drag') || t.closest('.qe-drag'));
       if (!handle) return;
       if (handle.closest && handle.closest('tr.qe-quick-add')) return;
       var kind = handle.classList.contains('qe-sec-drag') ? 'sec' : 'line';
