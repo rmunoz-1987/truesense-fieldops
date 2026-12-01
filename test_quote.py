@@ -1231,8 +1231,38 @@ class QuoteTests(unittest.TestCase):
         # A catalog, saved, or typed cost is not overwritten.
         self.assertIn('function canAutofillCost', js)
         self.assertIn('function applySellToCost', js)
-        self.assertIn("return costInp.getAttribute('data-manual') === '0'", js)
+        self.assertIn("if (costInp.getAttribute('data-typed') === '1') return false;", js)
+        self.assertIn("return String(val(row, 'line_catalog_id') || '').trim() === '';", js)
         self.assertIn('costInp.value = costFromSell(s).toFixed(2)', js)
+
+    def test_saved_line_amount_kept_on_editor_print_and_list(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Stored Amount Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Stored amount', 'company_id': co['id'], 'tax_rate': 8.25,
+            'lines': [
+                {'name': 'Cabling', 'kind': 'group'},
+                {'name': 'Cat6 drop', 'qty': 10, 'sell': 275, 'amount': 3050, 'item_type': 'labor'},
+                {'name': 'Trip charges', 'qty': 2, 'sell': 150, 'amount': 600, 'item_type': 'service'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        sent = quote.ensure_token(conn, row['id'])
+        conn.commit(); conn.close()
+        self.assertEqual(quote.quote_display_totals(row)['total'], 3650.0)
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        self.assertIn('$3,650.00', editor.split('id="qe-total"', 1)[1][:40])
+        self.assertIn('name="line_amount" value="3050"', editor)
+        printed = self.c.get('/quotes/%d/print' % row['id']).get_data(as_text=True)
+        self.assertIn('$3,650.00', printed.split('id="tot"', 1)[1][:40])
+        client = self.c.get('/q/' + sent['token']).get_data(as_text=True)
+        self.assertIn('$3,650.00', client.split('id="tot"', 1)[1][:40])
+        lst = self.c.get('/quotes').get_data(as_text=True)
+        self.assertIn('$3,650.00', lst)
+        js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'quote-editor.js')).read()
+        self.assertIn('function clearSavedAmount', js)
+        self.assertIn("if (t.name === 'line_qty' && row) clearSavedAmount(row);", js)
 
     def test_editor_polish_controls_in_both_orgs(self):
         self.login()
@@ -1444,12 +1474,11 @@ class QuoteTests(unittest.TestCase):
         self.assertIn('function renumberLines', js)
         # Half-up line amounts: 3 x 5.835 = 17.505 -> 17.51, not banker's 17.50.
         self.assertEqual(quote.line_amount({'qty': 3, 'sell': 5.835, 'kind': 'item'}), 17.51)
-        # A leftover amount from a prior save must not win over the current qty and price.
-        self.assertEqual(quote.line_amount({'qty': 2, 'sell': 150, 'kind': 'item', 'amount': 100}), 300)
-        self.assertEqual(quote.line_amount({'qty': 4, 'sell': 85, 'kind': 'item', 'amount': 150, 'line_total': 150}), 340)
-        frozen = quote.freeze_line('Cam', 2, 90, 150, amount=100, taxable=True, item_type='material')
-        self.assertEqual(frozen['amount'], 300)
-        self.assertEqual(frozen['line_total'], 300)
+        # A saved line amount is kept (QBO-imported quotes like Q-107 rely on it).
+        self.assertEqual(quote.line_amount({'qty': 10, 'sell': 275, 'kind': 'item', 'amount': 3050}), 3050)
+        frozen = quote.freeze_line('Cat6 drop', 10, '', 275, amount=3050, item_type='labor')
+        self.assertEqual(frozen['amount'], 3050)
+        self.assertEqual(quote.line_amount({'qty': 2, 'sell': 150, 'kind': 'item'}), 300)
         self.assertEqual(quote.cost_input_value(0), '')
         self.assertEqual(quote.cost_input_value(None), '')
         self.assertEqual(quote.cost_input_value(180), '180')

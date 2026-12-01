@@ -1474,9 +1474,7 @@ def freeze_line(name, qty, cost, sell, optional=False, catalog_id=None, unit='',
     if not name and desc:
         name = desc.split('\n', 1)[0][:300]
     line_total = None
-    # Item rows recompute from qty x sell. Hidden editor amount can go stale
-    # when qty or unit price changes, and must not freeze the old extension.
-    if kind not in ('item', 'monthly', '') and amount is not None and amount != '':
+    if amount is not None and amount != '':
         try:
             line_total = round(float(amount), 2)
         except (TypeError, ValueError):
@@ -1508,13 +1506,13 @@ def freeze_line(name, qty, cost, sell, optional=False, catalog_id=None, unit='',
         'kind': kind,
         'taxable': bool(taxable),
     }
-    if kind in ('item', 'monthly', '') or amount in (None, ''):
-        out['amount'] = line_total
-    else:
+    if amount is not None and amount != '':
         try:
             out['amount'] = round(float(amount), 2)
         except (TypeError, ValueError):
             out['amount'] = line_total
+    else:
+        out['amount'] = line_total
     if qbo_line_id:
         out['qbo_line_id'] = str(qbo_line_id)
     if source:
@@ -1566,8 +1564,11 @@ def line_amount(ln):
         return 0.0
     if kind == 'discount':
         return 0.0
-    # Item and monthly rows are always qty x sell. A leftover amount from an
-    # earlier save must not override an edited qty or unit price.
+    if ln.get('amount') not in (None, ''):
+        try:
+            return money_tax(ln['amount'])
+        except (TypeError, ValueError):
+            pass
     try:
         return money_tax(Decimal(str(ln.get('qty') or 0)) * Decimal(str(ln.get('sell') or 0)))
     except (TypeError, ValueError):

@@ -42,7 +42,10 @@ def seed():
     dc_id = cur.lastrowid
     lines = [
         {'name': 'Cameras', 'kind': 'group', 'scope': 'Scope'},
-        {'name': 'Dome camera', 'qty': 1, 'cost': 80, 'sell': 100, 'taxable': True, 'item_type': 'material'},
+        {'name': 'Dome camera', 'qty': 1, 'cost': 80, 'sell': 100, 'amount': 100, 'taxable': True, 'item_type': 'material'},
+        {'name': 'Misc saved cost', 'qty': 1, 'cost': 150, 'sell': 150, 'amount': 75, 'taxable': True, 'item_type': 'material'},
+        {'name': 'Misc zero cost', 'qty': 1, 'cost': 0, 'sell': 40, 'taxable': True, 'item_type': 'material'},
+        {'name': 'Stored trip', 'qty': 2, 'cost': '', 'sell': 150, 'amount': 600, 'taxable': False, 'item_type': 'service'},
         {'name': 'Install labor', 'qty': 2, 'cost': '', 'sell': 75, 'taxable': False, 'item_type': 'labor', 'hours': 2},
         {'name': 'Remote monitoring', 'qty': 1, 'cost': '', 'sell': 49, 'taxable': False, 'item_type': 'monthly', 'unit': 'mo',
          'description': 'Billed separately'},
@@ -233,6 +236,39 @@ class EditorUsageTests(unittest.TestCase):
         }""", [src_name, dst_name])
 
     def _run_usage(self, page, qid, token, tag, markup):
+        # --- an untouched saved amount (qty x sell would be 300) shows as saved ---
+        trip = self._row(page, 'Stored trip')
+        self.assertEqual(trip.locator('td.qe-ext').first.inner_text().strip(), '$600.00',
+                         tag + ' editor ignored the saved line amount')
+        server_total = page.locator('#qe-total').inner_text().strip()
+        import re as _re
+        _p = page.request.get(BASE + '/quotes/%d/print' % qid).text()
+        _m = _re.search(r'id="tot">([^<]*)<', _p)
+        self.assertEqual(server_total, _m.group(1).strip() if _m else None,
+                         tag + ' editor total on load differs from print before any edit')
+        # --- Q-107 case: saved misc line with a saved cost; editing price recalcs cost ---
+        ms = self._row(page, 'Misc saved cost')
+        self.assertEqual(ms.locator('td.qe-ext').first.inner_text().strip(), '$75.00', tag + ' saved amount not shown')
+        self._fill_row_field(page, ms, 'line_sell', '200', tag + ' misc saved price')
+        ms = self._row(page, 'Misc saved cost')
+        self.assertEqual(self._money(self._vals(ms)['cost']), self._money(200 / markup),
+                         tag + ' saved misc cost did not convert from price')
+        self.assertEqual(ms.locator('td.qe-ext').first.inner_text().strip(), '$200.00',
+                         tag + ' edited misc line still shows the old saved amount')
+        self._fill_row_field(page, ms, 'line_sell', '300', tag + ' misc saved price again')
+        ms = self._row(page, 'Misc saved cost')
+        self.assertEqual(self._money(self._vals(ms)['cost']), self._money(300 / markup),
+                         tag + ' derived misc cost did not follow the next price edit')
+        self._fill_row_field(page, ms, 'line_cost', '111', tag + ' misc saved typed cost')
+        self._fill_row_field(page, ms, 'line_sell', '320', tag + ' misc saved price after typed cost')
+        ms = self._row(page, 'Misc saved cost')
+        self.assertEqual(self._money(self._vals(ms)['cost']), '111.00',
+                         tag + ' hand-typed cost was overwritten by a price edit')
+        mz = self._row(page, 'Misc zero cost')
+        self._fill_row_field(page, mz, 'line_sell', '50', tag + ' misc zero-cost price')
+        mz = self._row(page, 'Misc zero cost')
+        self.assertEqual(self._money(self._vals(mz)['cost']), self._money(50 / markup),
+                         tag + ' zero-cost misc line did not convert')
         # --- type every field on the seeded lines ---
         cam = self._row(page, 'Dome camera')
         self._type(page, None, 'UsageCam', tag + ' saved desc',
@@ -379,6 +415,14 @@ class EditorUsageTests(unittest.TestCase):
         self.assertEqual(self._money(bv['cost']), '40.00', tag + ' misc B cost did not persist')
         self.assertEqual(self._money(bv['sell']), '200.00', tag + ' misc B price did not persist')
 
+        ms = self._row(page, 'Misc saved cost')
+        self.assertEqual(self._money(self._vals(ms)['sell']), '320.00', tag + ' misc price did not persist')
+        self.assertEqual(self._money(self._vals(ms)['cost']), '111.00', tag + ' misc cost did not persist')
+        self.assertEqual(ms.locator('td.qe-ext').first.inner_text().strip(), '$320.00', tag + ' misc amount did not save as qty x price')
+        trip = self._row(page, 'Stored trip')
+        self.assertEqual(trip.locator('[name="line_amount"]').first.input_value().strip(), '600',
+                         tag + ' untouched saved amount changed on save')
+        self.assertEqual(trip.locator('td.qe-ext').first.inner_text().strip(), '$600.00')
         reloaded_total = page.locator('#qe-total').inner_text().strip()
         self.assertEqual(reloaded_total, editor_total, tag + ' editor total changed after reload')
 

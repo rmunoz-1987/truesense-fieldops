@@ -118,7 +118,18 @@
   }
   function extOf(row) {
     if (kindOf(row) !== 'item' && kindOf(row) !== 'monthly' && kindOf(row) !== '') return 0;
+    // A saved line amount wins, same as the server, so editor, print and list agree.
+    // Editing qty or unit price clears it (clearSavedAmount) so the save sends qty x price.
+    var saved = val(row, 'line_amount');
+    if (String(saved).trim() !== '') return halfUp(n(saved));
     return halfUp(n(val(row, 'line_qty')) * n(val(row, 'line_sell')));
+  }
+  function clearSavedAmount(row) {
+    if (!row) return;
+    var k = kindOf(row);
+    if (k !== 'item' && k !== 'monthly' && k !== '') return;
+    var hidden = qs(row, '[name="line_amount"]');
+    if (hidden) hidden.value = '';
   }
   function hasManualTax() {
     return qsa(linesBox(), '[data-line]').some(function (row) {
@@ -130,11 +141,6 @@
   }
   function syncExt(row) {
     var amt = extOf(row);
-    var hidden = qs(row, '[name="line_amount"]');
-    var k = kindOf(row);
-    if (hidden && (k === 'item' || k === 'monthly' || k === '')) {
-      hidden.value = amt ? amt.toFixed(2) : '';
-    }
     var cell = qs(row, '.qe-ext');
     if (!cell) return;
     var inp = qs(cell, '.qe-ext-input');
@@ -1427,6 +1433,7 @@
       markNeedsReview(row, true);
     }
     if (!val(row, 'line_qty')) setVal(row, 'line_qty', 1);
+    clearSavedAmount(row);
     var sec = row.closest('.qe-sec');
     var bundle = item.bundle || [];
     if (bundle.length) {
@@ -1590,14 +1597,17 @@
     var typ = itemType(row);
     return typ === 'material' || typ === 'service';
   }
-  function canAutofillCost(costInp) {
-    // Autofill when cost is blank, or when this session derived it from price
-    // (data-manual="0"). Never overwrite a catalog, saved, or typed cost.
+  function canAutofillCost(row, costInp) {
+    // Misc (non-catalog) line: price edits recalc cost unless Cost was hand-typed
+    // in this session (data-typed). A saved, 0, blank or derived cost converts.
+    // Catalog line: only a blank/0 cost or one derived here converts.
     if (!showCost || !costInp) return false;
     if (costInp.getAttribute('type') === 'hidden') return false;
+    if (costInp.getAttribute('data-typed') === '1') return false;
     var raw = String(costInp.value).trim();
     if (raw === '' || n(raw) === 0) return true;
-    return costInp.getAttribute('data-manual') === '0';
+    if (costInp.getAttribute('data-manual') === '0') return true;
+    return String(val(row, 'line_catalog_id') || '').trim() === '';
   }
   function costFromSell(sellVal) {
     if (!(markup > 0)) return 0;
@@ -1607,7 +1617,7 @@
     if (!row || !showCost || !isPricedMiscType(row)) return;
     var costInp = qs(row, 'input[name="line_cost"]');
     var sellInp = qs(row, '[name="line_sell"]');
-    if (!canAutofillCost(costInp) || !sellInp) return;
+    if (!canAutofillCost(row, costInp) || !sellInp) return;
     var s = n(sellInp.value);
     if (s > 0) {
       costInp.value = costFromSell(s).toFixed(2);
@@ -1662,23 +1672,30 @@
         sell.value = qty ? (Math.round((n(t.value) / qty) * 100) / 100) : n(t.value);
         sell.setAttribute('data-manual', '1');
       }
+      clearSavedAmount(row);
       applySellToCost(row);
       recalc({ arrange: false });
       return;
     }
+    if (t.name === 'line_qty' && row) clearSavedAmount(row);
     if (t.name === 'line_cost' && row && showCost) {
-      if (!(t.dataset && t.dataset._prog)) t.setAttribute('data-manual', '1');
+      if (!(t.dataset && t.dataset._prog)) {
+        t.setAttribute('data-manual', '1');
+        t.setAttribute('data-typed', '1');
+      }
       var sell = qs(row, '[name="line_sell"]');
       if (canAutofillSell(sell)) {
         var c = n(t.value);
         if (c > 0) {
           sell.value = (Math.round(c * markup * 100) / 100).toFixed(2);
+          clearSavedAmount(row);
         }
       }
     }
     if (t.name === 'line_sell' && e.type === 'input') {
       if (t.dataset && t.dataset._prog) return;
       t.setAttribute('data-manual', '1');
+      clearSavedAmount(row);
       applySellToCost(row);
     }
     if (t.getAttribute('data-monthly-box') != null && row) {
