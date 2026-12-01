@@ -416,7 +416,7 @@
     opts = opts || {};
     var sec = document.createElement('details');
     sec.className = 'qe-sec' + (optional ? ' qe-sec-optional' : '');
-    sec.open = false;
+    sec.open = true;
     var sum = document.createElement('summary');
     sum.className = 'qe-sec-head';
     var optBox = optional
@@ -430,7 +430,8 @@
       hide_qty: opts.hide_qty, hide_price: opts.hide_price,
       hide_lines: opts.hide_lines, section_total_only: opts.section_total_only
     };
-    sum.innerHTML = '<button type="button" class="qe-drag qe-sec-drag" draggable="true" title="Drag to reorder" aria-label="Drag section">::</button>' +
+    sum.innerHTML = '<button type="button" class="qe-sec-fold" aria-expanded="true" title="Expand or collapse section" aria-label="Expand or collapse section"></button>' +
+      '<button type="button" class="qe-drag qe-sec-drag" draggable="true" title="Drag to reorder" aria-label="Drag section">::</button>' +
       '<div class="qe-sec-title">' +
       '<span data-line data-kind="group">' + rowHtml(groupOpts) +
       '<input name="line_name" value="' + esc(name) + '" placeholder="Section name">' +
@@ -493,7 +494,7 @@
     after.className = 'qe-sec';
     after.id = 'qe-after';
     after.open = true;
-    after.innerHTML = '<summary class="qe-sec-head"><span class="qe-sec-slot" aria-hidden="true"></span><div class="qe-sec-title"><b>Options</b></div>' +
+    after.innerHTML = '<summary class="qe-sec-head"><button type="button" class="qe-sec-fold" title="Expand or collapse section" aria-label="Expand or collapse section"></button><span class="qe-sec-slot" aria-hidden="true"></span><div class="qe-sec-title"><b>Options</b></div>' +
       '<div class="qe-sec-meta"><span class="muted">Not included in the total unless the client ticks them</span></div></summary>' +
       '<div class="qe-sec-body"><table class="qe-table">' + tableHead() + '</table><button type="button" class="qe-add-line">+ Add line</button></div>';
     var monthly = qs(box, '#qe-monthly');
@@ -509,7 +510,7 @@
     monthly.className = 'qe-sec';
     monthly.id = 'qe-monthly';
     monthly.open = true;
-    monthly.innerHTML = '<summary class="qe-sec-head"><span class="qe-sec-slot" aria-hidden="true"></span><div class="qe-sec-title"><b>Monthly</b></div>' +
+    monthly.innerHTML = '<summary class="qe-sec-head"><button type="button" class="qe-sec-fold" title="Expand or collapse section" aria-label="Expand or collapse section"></button><span class="qe-sec-slot" aria-hidden="true"></span><div class="qe-sec-title"><b>Monthly</b></div>' +
       '<div class="qe-sec-meta"><span class="muted">Billed separately. Not included in the job total or deposit</span></div></summary>' +
       '<div class="qe-sec-body"><table class="qe-table">' + tableHead() + '</table><button type="button" class="qe-add-line">+ Add line</button></div>';
     box.appendChild(monthly);
@@ -759,7 +760,38 @@
     if (dir < 0 && el.previousElementSibling) el.parentNode.insertBefore(el, el.previousElementSibling);
     if (dir > 0 && el.nextElementSibling) el.parentNode.insertBefore(el.nextElementSibling, el);
   }
+  function syncSectionFold(sec) {
+    if (!sec) return;
+    var btn = qs(sec, ':scope > summary .qe-sec-fold, summary.qe-sec-head .qe-sec-fold');
+    if (btn) btn.setAttribute('aria-expanded', sec.open ? 'true' : 'false');
+  }
+  function handleSectionToggle(e) {
+    var sum = e.target.closest && e.target.closest('summary.qe-sec-head');
+    if (!sum) return false;
+    var sec = sum.closest('details.qe-sec');
+    if (!sec) return false;
+    var fold = e.target.closest('.qe-sec-fold');
+    var onControl = e.target.closest('input, select, textarea, a, label, button');
+    if (fold) {
+      e.preventDefault();
+      sec.open = !sec.open;
+      syncSectionFold(sec);
+      return true;
+    }
+    if (onControl) {
+      // Fields and action buttons must not toggle the section.
+      e.preventDefault();
+      return false;
+    }
+    // Header chrome (counts, padding, title wrapper). Manual toggle so
+    // Chrome/Edge still work when the summary is display:grid or holds buttons.
+    e.preventDefault();
+    sec.open = !sec.open;
+    syncSectionFold(sec);
+    return true;
+  }
   function onFormClick(e) {
+    if (handleSectionToggle(e)) return;
     var btn = e.target.closest('button');
     if (!btn) return;
     if (btn.classList.contains('qe-toggle')) {
@@ -999,6 +1031,7 @@
     });
   })();
 
+  qsa(document, 'details.qe-sec').forEach(syncSectionFold);
   bindDnD();
   recalc();
 

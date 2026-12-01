@@ -3131,6 +3131,7 @@ def register(fo):
             return (
                 '<details class="qe-sec%s"%s>'
                 '<summary class="qe-sec-head">'
+                '<button type="button" class="qe-sec-fold" aria-expanded="true" title="Expand or collapse section" aria-label="Expand or collapse section"></button>'
                 '<button type="button" class="qe-drag qe-sec-drag" draggable="true" title="Drag to reorder" aria-label="Drag section">::</button>'
                 '<div class="qe-sec-title">'
                 '<span data-line data-kind="group">'
@@ -3218,7 +3219,7 @@ def register(fo):
                 for e in rows)
             return (
                 '<details class="qe-sec" id="%s"%s>'
-                '<summary class="qe-sec-head"><span class="qe-sec-slot" aria-hidden="true"></span><div class="qe-sec-title"><b>%s</b></div>'
+                '<summary class="qe-sec-head"><button type="button" class="qe-sec-fold" title="Expand or collapse section" aria-label="Expand or collapse section"></button><span class="qe-sec-slot" aria-hidden="true"></span><div class="qe-sec-title"><b>%s</b></div>'
                 '<div class="qe-sec-meta"><span class="muted">%s</span></div></summary>'
                 '<div class="qe-sec-body"><table class="qe-table">%s<tbody>%s</tbody></table>'
                 '<button type="button" class="qe-add-line">+ Add line</button></div></details>' % (
@@ -3229,7 +3230,7 @@ def register(fo):
         if not sections:
             sections = [{'name': 'Section', 'items': [ln for ln in lines if (ln.get('kind') or 'item') in ('item', '') and not is_after_total_line(ln)],
                          'indexes': [], 'tax_lines': [], 'subtotal_line': None, 'header': {'name': 'Section'}}]
-        sec_html = ''.join(section_block(sec, open_first=(i == 0 and len(sections) == 1)) for i, sec in enumerate(sections))
+        sec_html = ''.join(section_block(sec, open_first=True) for i, sec in enumerate(sections))
         mon_after = [e for e in after if is_monthly_line(e['line'])]
         opt_after = [e for e in after if not is_monthly_line(e['line'])]
         after_html = (

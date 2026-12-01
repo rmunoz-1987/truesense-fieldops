@@ -1078,7 +1078,7 @@ class QuoteTests(unittest.TestCase):
         self.assertIn('Add optional section', editor)
         self.assertIn('id="qe-notes-panel"', editor)
         self.assertNotIn('id="qe-notes-panel" open', editor)
-        self.assertNotIn('aria-expanded="true"', editor)
+        self.assertNotIn('class="qe-toggle" aria-expanded="true"', editor)
         client = self.c.get('/q/' + row['token']).get_data(as_text=True)
         self.assertIn('View full terms', client)
         self.assertNotIn('class="terms" open', client)
@@ -1110,6 +1110,46 @@ class QuoteTests(unittest.TestCase):
         self.assertIn('class="qe-up"', grip)
         self.assertNotIn('>Up</button>', grip)
         self.assertIn('aria-label="Move up"', grip)
+
+
+    def test_editor_sections_start_open(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Open Sec Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Several sections', 'company_id': co['id'],
+            'lines': [
+                {'name': 'Network Cabling', 'kind': 'group'},
+                {'name': 'Cat6 drop', 'qty': 10, 'sell': 85, 'taxable': False, 'item_type': 'labor'},
+                {'name': 'Video', 'kind': 'group'},
+                {'name': 'Dome', 'qty': 4, 'sell': 325, 'taxable': True, 'item_type': 'material'},
+                {'name': 'License plate camera', 'qty': 1, 'sell': 650, 'optional': True,
+                 'taxable': True, 'item_type': 'material'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        conn.commit(); conn.close()
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        # Item sections are in the HTML already open so lines show without JS.
+        self.assertIn('Cat6 drop', editor)
+        self.assertIn('Dome', editor)
+        import re
+        item_secs = re.findall(
+            r'<details class="qe-sec(?: qe-sec-optional)?"([^>]*)>', editor)
+        # Options/Monthly use id= and are not this class-only pattern if they have id first...
+        # section_block is <details class="qe-sec%s"%s> so class then maybe open.
+        named = re.findall(
+            r'<details class="qe-sec(?!-)([^>]*)>.*?<input name="line_name" value="([^"]*)"',
+            editor, re.S)
+        names = [n[1] for n in named]
+        self.assertIn('Network Cabling', names)
+        self.assertIn('Video', names)
+        for attrs, name in named:
+            self.assertIn(' open', ' ' + attrs + ' ', msg='%s should start open: %s' % (name, attrs))
+        self.assertIn('class="qe-sec-fold"', editor)
+        # Options / Monthly may start open when they have rows, and must still have a fold control.
+        self.assertIn('id="qe-after"', editor)
+        self.assertRegex(editor, r'<details class="qe-sec" id="qe-after"[^>]*>[\s\S]*?class="qe-sec-fold"')
 
 
 

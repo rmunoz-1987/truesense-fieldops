@@ -178,3 +178,16 @@ body:has(#quote-form) .fo-word{white-space:nowrap}
 }
 
 .qe-expand textarea{width:100%;min-height:52px;resize:vertical}
+
+/* Section expand/collapse control */
+.qe-sec-fold{width:22px;height:22px;border:0;background:transparent;padding:0;margin:0;border-radius:6px;cursor:pointer;color:#555;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.qe-sec-fold:hover{background:#ecece6}
+.qe-sec-fold:before{content:"";display:block;width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:6px solid currentColor;transform:rotate(0deg);transform-origin:center}
+details.qe-sec[open] > summary .qe-sec-fold:before,
+details.qe-sec[open] > .qe-sec-head .qe-sec-fold:before{transform:rotate(90deg)}
+.qe-sec > summary.qe-sec-head,
+.qe-sec-head{grid-template-columns:22px 28px minmax(160px,1.5fr) minmax(180px,auto)}
+@media(max-width:800px){
+  .qe-sec > summary,
+  .qe-sec > summary.qe-sec-head{grid-template-columns:22px 28px 1fr}
+}
