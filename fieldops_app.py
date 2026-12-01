@@ -785,11 +785,11 @@ display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"logo switc
 .fo-search{grid-area:search;display:flex;align-items:center;gap:8px;background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:0 14px;height:42px;margin:0}
 .fo-search svg{flex:0 0 18px;width:18px;height:18px;color:var(--muted)}
 .fo-search input{border:0!important;background:transparent!important;outline:0;font-size:16px;width:100%;padding:0!important;margin:0!important;height:40px;color:var(--ink);box-shadow:none!important}
-.fo-tools{grid-area:tools;display:flex;align-items:center;gap:8px}
+.fo-tools{grid-area:tools;display:flex;align-items:center;gap:8px;flex:none;white-space:nowrap}
 .fo-icon-btn{width:42px;height:42px;border-radius:50%;border:0;background:var(--brand);color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none}
 .fo-icon-btn svg{width:22px;height:22px;stroke-width:2.4}
 .fo-icon-btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
-a.fo-help-btn{width:auto;min-width:42px;padding:0 12px 0 10px;gap:6px;border-radius:999px;font-weight:700;font-size:.85rem;color:var(--ink);background:#fff}
+a.fo-help-btn{width:auto;min-width:42px;padding:0 12px 0 10px;gap:6px;border-radius:999px;font-weight:700;font-size:.85rem;color:var(--ink);background:#fff;flex:none;white-space:nowrap}a.fo-help-btn span{white-space:nowrap;flex:none}
 a.fo-help-btn.on,a.fo-help-btn[aria-current="page"]{border-color:var(--brand);color:var(--brand)}
 @media(max-width:767px){a.fo-help-btn{width:42px;padding:0;border-radius:50%}a.fo-help-btn span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}}
 .fo-avatar{width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:var(--soft);color:var(--brand);font-weight:800;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;cursor:pointer;font-size:.85rem}

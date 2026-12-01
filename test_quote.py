@@ -1289,7 +1289,53 @@ class QuoteTests(unittest.TestCase):
             self.assertNotIn('id="qe-undo"', client)
         self.c.post('/org/switch', data={'org_id': 1, 'next': '/quote'}, follow_redirects=False)
 
+    def test_polish_review_fixes(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Polish Review Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Polish review', 'company_id': co['id'],
+            'lines': [
+                {'name': 'Video', 'kind': 'group',
+                 'scope': 'Cover warehouse aisles, docks, and the office entry with 4MP cameras recorded on site.'},
+                {'name': 'Dome', 'qty': 2, 'cost': 180, 'sell': 325, 'taxable': True, 'item_type': 'material'},
+                {'name': 'Warranty', 'kind': 'group', 'package_group': 'warranty',
+                 'package_tier': 'good', 'package_recommended': True},
+                {'name': '1-year warranty', 'qty': 1, 'cost': 0, 'sell': 450, 'taxable': False, 'item_type': 'labor'},
+                {'name': 'Warranty', 'kind': 'group', 'package_group': 'warranty',
+                 'package_tier': 'better'},
+                {'name': '2-year warranty', 'qty': 1, 'cost': 0, 'sell': 750, 'taxable': False, 'item_type': 'labor'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        tok = quote.ensure_token(conn, row['id'])['token']
+        conn.commit(); conn.close()
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        css = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'quote-editor.css')).read()
+        js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'quote-editor.js')).read()
+        app_css = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fieldops_app.py')).read()
+        self.assertIn('var(--qe-col-desc-track,minmax(12rem,1fr))', css)
+        self.assertIn('grid-column:1 / -1', css)
+        self.assertIn('min-width:28px', css)
+        self.assertIn('min-height:28px', css)
+        self.assertIn('.qe-quick-add .qe-row-actions .qe-toggle', css)
+        self.assertIn('qe-sec-opts-toggle', editor)
+        self.assertIn('Section options', editor)
+        self.assertIn('white-space:nowrap', app_css[app_css.find('a.fo-help-btn'):app_css.find('a.fo-help-btn')+400])
+        self.assertIn("bits.push((sellAmt / costSum).toFixed(2) + 'x')", js)
+        self.assertIn("promoteQuickAdd", js)
+        client = self.c.get('/q/' + tok).get_data(as_text=True)
+        # Labor-only warranty cards must not show Product $0.00 or "Warranty · 1".
+        cards = client.split('prop-gbb-card')
+        self.assertGreater(len(cards), 2)
+        self.assertIn('1-year warranty', client)
+        self.assertNotIn('Product <b>$0.00</b>', client)
+        self.assertNotIn('&middot; 1</li>', client)
+        self.assertNotIn('· 1</li>', client)
+        self.assertIn('Labor <b>$450.00</b>', client)
+
     def test_monthly_text_rows_show_in_editor_monthly_table(self):
+
 
 
 

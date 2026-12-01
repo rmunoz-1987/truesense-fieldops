@@ -3275,7 +3275,7 @@ def register(fo):
                 '</span></div></summary>'
                 '<div class="qe-sec-body">'
                 '<details class="qe-sec-opts" onclick="event.stopPropagation()">'
-                '<summary>Section options</summary>'
+                '<summary class="qe-sec-opts-toggle">Section options</summary>'
                 '<div class="qe-sec-tools">'
                 '<label>Package <input data-pkg-group-box value="%s" placeholder="Name to group Good / Better / Best"></label>'
                 '<label>Tier <select data-pkg-tier-box>%s%s%s%s</select></label>'
@@ -4065,11 +4065,11 @@ details.terms summary::-webkit-details-marker{display:none}
 {% if not t.section_total_only and t.item_list %}
 <ul>
 {% for ln in t.item_list %}
-{% if (ln.kind or 'item') in ('item', '', 'monthly') %}<li>{{ ln.name }}{% if not t.hide_qty and ln.qty_label %} &middot; {{ ln.qty_label }}{% endif %}</li>{% endif %}
+{% if (ln.kind or 'item') in ('item', '', 'monthly') %}<li>{{ ln.name }}{% if not t.hide_qty and ln.qty_label and ln.qty_label != '1' %} &middot; {{ ln.qty_label }}{% endif %}</li>{% endif %}
 {% endfor %}
 </ul>
 {% endif %}
-<div class="prop-split"><div>Product <b>{{ money(t.product) }}</b></div><div>Labor <b>{{ money(t.labor) }}</b></div></div>
+<div class="prop-split">{% if t.product %}<div>Product <b>{{ money(t.product) }}</b></div>{% endif %}{% if t.labor %}<div>Labor <b>{{ money(t.labor) }}</b></div>{% endif %}</div>
 {% if not accepted and t.header_idx is not none %}
 <input type="radio" name="package_{{ g.id }}" value="{{ t.header_idx }}" form="est-form" data-package-toggle {% if t.package_recommended %}checked{% endif %} onchange="foTot()">
 {% endif %}

@@ -16,7 +16,7 @@
   var showCost = !!cfg.showCost;
 
 
-  var QE_GRIP_SVG = '<svg class="qe-grip-icon" viewBox="0 0 10 16" width="10" height="16" aria-hidden="true" focusable="false">' +
+  var QE_GRIP_SVG = '<svg class="qe-grip-icon" viewBox="0 0 10 16" width="12" height="20" aria-hidden="true" focusable="false">' +
     '<circle cx="3" cy="3" r="1.25"/><circle cx="7" cy="3" r="1.25"/>' +
     '<circle cx="3" cy="8" r="1.25"/><circle cx="7" cy="8" r="1.25"/>' +
     '<circle cx="3" cy="13" r="1.25"/><circle cx="7" cy="13" r="1.25"/>' +
@@ -188,7 +188,10 @@
         var marg = sellAmt - costSum;
         var pct = sellAmt ? (marg / sellAmt * 100) : 0;
         chip.hidden = false;
-        chip.textContent = 'Cost ' + money(costSum) + ' · ' + pct.toFixed(0) + '% margin';
+        var costLab = money(costSum).replace(/\.00$/, '');
+        var bits = ['Cost ' + costLab, pct.toFixed(0) + '% margin'];
+        if (costSum > 0) bits.push((sellAmt / costSum).toFixed(2) + 'x');
+        chip.textContent = bits.join(' · ');
       }
     }
     return { mat: mat, lab: lab, svc: svc, tax: tax, total: total, taxable: taxable, count: count };
@@ -434,7 +437,7 @@
     opts = opts || {};
     var pkg = esc(opts.package_group);
     var tier = opts.package_tier || '';
-    return '<details class="qe-sec-opts" onclick="event.stopPropagation()"><summary>Section options</summary><div class="qe-sec-tools">' +
+    return '<details class="qe-sec-opts" onclick="event.stopPropagation()"><summary class="qe-sec-opts-toggle">Section options</summary><div class="qe-sec-tools">' +
       '<label>Package <input data-pkg-group-box value="' + pkg + '" placeholder="Name to group Good / Better / Best"></label>' +
       '<label>Tier <select data-pkg-tier-box>' +
       opt('', tier, 'None') + opt('good', tier, 'Good') + opt('better', tier, 'Better') + opt('best', tier, 'Best') +
@@ -1175,11 +1178,19 @@
     }
     return false;
   }
+  function promoteQuickAdd(row) {
+    if (!row || !row.classList.contains('qe-quick-add')) return;
+    if (isEmptyLine(row)) return;
+    row.classList.remove('qe-quick-add');
+    var sec = row.closest('.qe-sec');
+    if (sec) ensureQuickAdd(sec);
+  }
   function onQuickAddInput(e) {
     var t = e.target;
     if (!t || t.name !== 'line_name') return;
     var row = t.closest && t.closest('tr[data-line]');
     if (!row) return;
+    promoteQuickAdd(row);
     var items = filterCatalog(t.value);
     if (items.length) showAutocomplete(t, items);
     else hideAutocomplete();
@@ -1635,7 +1646,7 @@
       var descPx = Math.round(cols.desc) + 'px';
       f.style.setProperty('--qe-col-desc-track', 'minmax(8rem,' + descPx + ')');
     } else {
-      f.style.setProperty('--qe-col-desc-track', 'minmax(0,1fr)');
+      f.style.setProperty('--qe-col-desc-track', 'minmax(12rem,1fr)');
     }
     growFields(f);
   }
@@ -1644,7 +1655,7 @@
     if (!f) return;
     var prefs = loadGridPrefs();
     if (!f.style.getPropertyValue('--qe-col-desc-track')) {
-      f.style.setProperty('--qe-col-desc-track', 'minmax(0,1fr)');
+      f.style.setProperty('--qe-col-desc-track', 'minmax(12rem,1fr)');
     }
     applyGridPrefs(prefs);
     f.addEventListener('click', function (e) {
