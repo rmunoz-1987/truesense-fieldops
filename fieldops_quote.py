@@ -782,6 +782,8 @@ def grouped_lines_flat(items):
             'group_label': LINE_GROUP_LABELS[typ],
             'kind': 'grouphead',
         })
+        for ln in rows:
+            ln['group_type'] = typ
         out.extend(rows)
     return out
 
@@ -2419,7 +2421,8 @@ def proposal_model(row, decorated, selected=None):
             'optional': optional,
             'header_idx': header_idx,
             'product': br['materials'],
-            'labor': money_tax(float(br['labor'] or 0) + float(br['services'] or 0)),
+            'labor': br['labor'],
+            'services': br['services'],
             'tax': br['tax'],
             'total': br['total'],
             'item_list': items,
@@ -2515,7 +2518,7 @@ def regroup_sections_by_area(sections):
             if area not in by:
                 by[area] = {
                     'name': area, 'scope': '', 'optional': False, 'header_idx': None,
-                    'product': 0.0, 'labor': 0.0, 'tax': 0.0, 'total': 0.0,
+                    'product': 0.0, 'labor': 0.0, 'services': 0.0, 'tax': 0.0, 'total': 0.0,
                     'item_list': [], 'subtotal_name': '', 'subtotal_amount': 0, 'show_subtotal': False,
                     'hide_qty': False, 'hide_price': False, 'hide_lines': False,
                     'section_total_only': False, 'package_group': '', 'package_tier': '',
@@ -2524,21 +2527,27 @@ def regroup_sections_by_area(sections):
                 order.append(area)
             rec = by[area]
             rec['item_list'].append(ln)
+            if ln.get('_group_head') or (ln.get('kind') or '') == 'grouphead':
+                continue
             typ = infer_item_type(ln)
             try:
                 amt = float(ln.get('amt_value') if ln.get('amt_value') not in (None, '') else line_amount(ln))
             except (TypeError, ValueError):
                 amt = 0.0
-            if typ in ('labor', 'service'):
+            if typ == 'labor':
                 rec['labor'] += amt
-            else:
+            elif typ == 'service':
+                rec['services'] = rec.get('services') or 0.0
+                rec['services'] += amt
+            elif typ != 'monthly':
                 rec['product'] += amt
     out = []
     for area in order:
         rec = by[area]
         rec['product'] = round(rec['product'], 2)
         rec['labor'] = round(rec['labor'], 2)
-        rec['total'] = round(rec['product'] + rec['labor'], 2)
+        rec['services'] = round(rec.get('services') or 0.0, 2)
+        rec['total'] = round(rec['product'] + rec['labor'] + rec['services'], 2)
         out.append(rec)
     return out
 
@@ -2595,7 +2604,8 @@ def decorate_client_lines(row, selected=None):
             item['amount_label'] = money(amt)
             qty_l = item.get('qty_label') or ''
             if qty_l:
-                item['qty_rate_label'] = 'Qty %s x %s' % (qty_l, money(item['rate']))
+                unit_l = 'Hrs' if infer_item_type(item) == 'labor' else 'Qty'
+                item['qty_rate_label'] = '%s %s x %s' % (unit_l, qty_l, money(item['rate']))
             else:
                 item['qty_rate_label'] = money(item['rate'])
         elif kind == 'text':
@@ -3190,7 +3200,7 @@ def register(fo):
                 '<td class="qe-ext">%s</td>'
                 '<td class="qe-row-actions">'
                 '<button type="button" class="qe-convert-monthly">Convert to monthly line</button>'
-                '<button type="button" class="qe-del-row" title="Remove this row">Remove</button>'
+                '<button type="button" class="qe-del-row" aria-label="Remove this row" title="Remove">Remove</button>'
                 '<input type="hidden" name="line_catalog_id" value="%s">'
                 '<input type="hidden" name="line_kind" value="text">'
                 '<input type="hidden" name="line_amount" value="%s">'
@@ -3275,9 +3285,9 @@ def register(fo):
                 '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="%s" data-manual="%s"%s></td>'
                 '%s'
                 '<td class="qe-row-actions">'
-                '<button type="button" class="qe-toggle" aria-expanded="false">Details</button>'
-                '<button type="button" class="qe-dup-row" title="Duplicate this row">Duplicate</button>'
-                '<button type="button" class="qe-del-row" title="Remove this row">Remove</button>'
+                '<button type="button" class="qe-toggle" aria-label="Details" title="Details" aria-expanded="false">Details</button>'
+                '<button type="button" class="qe-dup-row" aria-label="Duplicate this row" title="Duplicate">Duplicate</button>'
+                '<button type="button" class="qe-del-row" aria-label="Remove this row" title="Remove">Remove</button>'
                 '<input type="hidden" name="line_catalog_id" value="%s">'
                 '<input type="hidden" name="line_kind" value="item">'
                 '<input type="hidden" name="line_amount" value="%s">'
@@ -3390,7 +3400,6 @@ def register(fo):
                 '<input type="hidden" name="line_area" value="">'
                 '<input type="hidden" name="line_bundle_parent" value="">'
                 '<input name="line_name" value="%s" placeholder="Section name">'
-                '<textarea name="line_scope" class="qe-scope" rows="1" placeholder="Short scope for the client">%s</textarea>'
                 '<input type="hidden" name="line_package_group" value="%s" data-pkg-group>'
                 '<input type="hidden" name="line_package_tier" value="%s" data-pkg-tier>'
                 '<input type="hidden" name="line_package_recommended" value="%s" data-pkg-rec>'
@@ -3412,6 +3421,7 @@ def register(fo):
                 '<button type="button" class="plat-btn plat-btn-ghost qe-del-sec">Remove section</button>'
                 '</span></div></summary>'
                 '<div class="qe-sec-body">'
+                '<textarea name="line_scope" class="qe-scope" rows="1" placeholder="Short scope for the client">%s</textarea>'
                 '<details class="qe-sec-opts" onclick="event.stopPropagation()">'
                 '<summary class="qe-sec-opts-toggle">Section options</summary>'
                 '<div class="qe-sec-tools">'
@@ -3428,7 +3438,7 @@ def register(fo):
             ) % (
                     ' qe-sec-optional' if sec_opt == '1' else '',
                     ' open' if open_first else '',
-                    sec_opt, h(name), scope,
+                    sec_opt, h(name),
                     pkg, h(tier),
                     '1' if header.get('package_recommended') else '0',
                     '1' if header.get('hide_qty') else '0',
@@ -3446,6 +3456,7 @@ def register(fo):
                     ('<label class="qe-sec-opt" onclick="event.stopPropagation()">'
                      '<input type="checkbox" data-section-optional value="1" checked> Optional</label>')
                     if sec_opt == '1' else '',
+                    scope,
                     pkg,
                     tier_opt('', 'None'), tier_opt('good', 'Good'),
                     tier_opt('better', 'Better'), tier_opt('best', 'Best'),
@@ -4067,6 +4078,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;overflow-w
 .muted{color:#6b6d60}
 .meta{text-align:right;font-size:.95rem;line-height:1.45}
 .ln-no{display:inline-block;min-width:2.2em;margin-right:.55em;color:#555;font-variant-numeric:tabular-nums;font-weight:650;font-size:.9rem;letter-spacing:.01em}
+.qty-hrs{margin-right:.3em;font-size:.78rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#555}
+td.qty,th.qty,td.item,.desc{word-break:normal;overflow-wrap:break-word}
 tr.kind-grouphead td{font-size:.78rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#555;background:transparent;border-bottom:1px solid #e6e6df;padding-top:16px}
 tr.kind-grouphead td.qty,tr.kind-grouphead td.rate,tr.kind-grouphead td.amt{width:auto}
 h1{font-size:1.7rem;margin:8px 0 4px;letter-spacing:-.03em}
@@ -4236,7 +4249,7 @@ details.terms summary::-webkit-details-marker{display:none}
 {% else %}
 <tr class="kind-{{ ln.kind or 'item' }}">
 <td class="item">{% if ln.line_no %}<span class="ln-no">{{ ln.line_no }}</span> {% endif %}{% if allow_tick and ln.optional and not accepted and (ln.kind or 'item') == 'item' %}<label class="addon-lab"><input type="checkbox" name="addon" value="{{ ln.idx }}" form="est-form" {% if ln.idx in selected %}checked{% endif %} onchange="foTot()"> <span class="ln-name">{{ ln.name }}</span> <em class="addon-tag">Option</em></label>{% else %}<span class="ln-name">{{ ln.name }}</span>{% if ln.optional %} <em class="addon-tag">Option</em>{% endif %}{% if as_monthly or ln.monthly %}<em class="addon-tag">Monthly</em>{% endif %}{% endif %}{% if ln.description and ln.description != ln.name %}<div class="desc">{{ ln.description }}</div>{% endif %}{% if (ln.kind or 'item') == 'item' or ln.monthly %}<div class="ln-foot"><span class="ln-meta">{{ ln.qty_rate_label }}</span><span class="ln-amt">{{ ln.amount_label }}</span></div>{% endif %}</td>
-<td class="qty">{{ ln.qty_label }}</td>
+<td class="qty">{% if ln.qty_label %}{% if ln.group_type == 'labor' %}<span class="qty-hrs">Hrs</span> {{ ln.qty_label }}{% else %}{{ ln.qty_label }}{% endif %}{% endif %}</td>
 <td class="rate">{% if ln.show_rate %}{{ ln.amount_label if (as_monthly or ln.monthly) and ln.amount_label else money(ln.rate) }}{% endif %}</td>
 <td class="amt" data-amt="{{ ln.amt_value }}" data-kind="{{ ln.kind }}" data-taxable="{{ 1 if ln.taxable else 0 }}" data-monthly="{{ 1 if as_monthly or ln.monthly else 0 }}">{{ ln.amount_label }}</td>
 </tr>
@@ -4264,7 +4277,7 @@ details.terms summary::-webkit-details-marker{display:none}
 {% endfor %}
 </ul>
 {% endif %}
-<div class="prop-split">{% if t.product %}<div>Product <b>{{ money(t.product) }}</b></div>{% endif %}{% if t.labor %}<div>Labor <b>{{ money(t.labor) }}</b></div>{% endif %}</div>
+<div class="prop-split">{% if t.product %}<div>Product <b>{{ money(t.product) }}</b></div>{% endif %}{% if t.labor %}<div>Labor <b>{{ money(t.labor) }}</b></div>{% endif %}{% if t.services %}<div>Services <b>{{ money(t.services) }}</b></div>{% endif %}</div>
 {% if not accepted and t.header_idx is not none %}
 <input type="radio" name="package_{{ g.id }}" value="{{ t.header_idx }}" form="est-form" data-package-toggle {% if t.package_recommended %}checked{% endif %} onchange="foTot()">
 {% endif %}
@@ -4281,7 +4294,7 @@ details.terms summary::-webkit-details-marker{display:none}
 <section class="est-block prop-sec{% if sec.hide_qty %} prop-hide-qty{% endif %}{% if sec.hide_price %} prop-hide-price{% endif %}{% if sec.section_total_only %} prop-total-only{% endif %}">
 {% if sec.name and (sec.name != 'Section' or required_sections|length > 1 or option_sections or package_groups) %}<h2>{{ sec.name }}</h2>{% endif %}
 {% if sec.scope %}<p class="prop-blurb">{{ sec.scope }}</p>{% endif %}
-<div class="prop-split"><div>Product <b>{{ money(sec.product) }}</b></div><div>Labor <b>{{ money(sec.labor) }}</b></div></div>
+<div class="prop-split"><div>Product <b>{{ money(sec.product) }}</b></div><div>Labor <b>{{ money(sec.labor) }}</b></div>{% if sec.services %}<div>Services <b>{{ money(sec.services) }}</b></div>{% endif %}</div>
 {% if sec.section_total_only %}<div class="prop-sec-total">{{ money(sec.total) }}</div>{% endif %}
 <div class="card est-card">
 <table class="est-table">
@@ -4309,7 +4322,7 @@ details.terms summary::-webkit-details-marker{display:none}
   {% endif %}
 </div>
 {% if sec.scope %}<p class="prop-blurb">{{ sec.scope }}</p>{% endif %}
-<div class="prop-split"><div>Product <b>{{ money(sec.product) }}</b></div><div>Labor <b>{{ money(sec.labor) }}</b></div></div>
+<div class="prop-split"><div>Product <b>{{ money(sec.product) }}</b></div><div>Labor <b>{{ money(sec.labor) }}</b></div>{% if sec.services %}<div>Services <b>{{ money(sec.services) }}</b></div>{% endif %}</div>
 <table class="est-table">
 <thead><tr><th>Item</th><th class="qty">Qty</th><th class="rate">Rate</th><th class="amt">Amount</th></tr></thead>
 <tbody>

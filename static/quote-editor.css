@@ -332,7 +332,8 @@ textarea.qe-desc-input{
   overflow:hidden;
   line-height:1.35;
   white-space:pre-wrap;
-  overflow-wrap:anywhere;
+  word-break:normal;
+  overflow-wrap:break-word;
   field-sizing:content;
 }
 textarea.qe-scope,
@@ -344,7 +345,8 @@ textarea.qe-scope,
   overflow:hidden;
   line-height:1.35;
   white-space:pre-wrap;
-  overflow-wrap:anywhere;
+  word-break:normal;
+  overflow-wrap:break-word;
   field-sizing:content;
 }
 .qe-table thead th{position:relative}
@@ -370,11 +372,14 @@ textarea.qe-scope,
 .qe-form .qe-header{border:0;background:transparent;padding:4px 0 8px;border-radius:0}
 .qe-form .qe-sec{border:0;border-bottom:1px solid var(--line,#ecece6);border-radius:0;background:transparent;margin:0 0 6px;overflow:visible}
 .qe-form .qe-sec > summary.qe-sec-head{
-  position:sticky;top:0;z-index:8;
+  position:sticky;
+  top:calc(var(--fo-head, 0px) + env(safe-area-inset-top, 0px));
+  z-index:8;
   background:#fff;
   padding:8px 2px;
   border:0;
   box-shadow:0 1px 0 var(--line,#ecece6);
+  overflow:visible;
 }
 .qe-form .qe-sec-body{padding:0 2px 10px}
 .qe-form .qe-sec-tools{border-top:0;padding-top:4px}
@@ -435,31 +440,52 @@ textarea.qe-scope,
 }
 .qe-form .qe-sec > summary.qe-sec-head{
   display:grid;
-  grid-template-columns:28px 36px minmax(0,1fr) auto;
-  grid-template-rows:auto auto;
+  grid-template-columns:28px 36px minmax(8rem,1fr) minmax(0,auto);
+  grid-template-rows:auto;
   align-items:center;
   column-gap:8px;
   row-gap:6px;
 }
-.qe-form .qe-sec-title,
-.qe-form .qe-sec-title > [data-kind="group"]{display:contents}
-.qe-form .qe-sec-title input[name="line_name"],
-.qe-form .qe-sec-title > b{
+.qe-form .qe-sec-title{
+  display:flex;
+  align-items:center;
   grid-column:3;
   grid-row:1;
-  min-width:0;
-  width:auto;
+  min-width:8rem;
 }
-.qe-form .qe-sec-meta{grid-column:4;grid-row:1}
-.qe-form .qe-scope,
-.qe-form textarea.qe-scope{
-  grid-column:1 / -1;
-  grid-row:2;
+.qe-form .qe-sec-title > [data-kind="group"]{
+  display:flex;
+  flex:1;
+  min-width:0;
+  align-items:center;
+}
+.qe-form .qe-sec-title input[name="line_name"],
+.qe-form .qe-sec-title > b{
+  min-width:8rem;
+  width:100%;
+  flex:1;
+}
+.qe-form .qe-sec-meta{
+  grid-column:4;
+  grid-row:1;
+  min-width:0;
+  max-width:100%;
+}
+.qe-form .qe-sec-actions{flex:0 0 auto}
+.qe-form .qe-sec-body > textarea.qe-scope,
+.qe-form .qe-sec-body > .qe-scope{
+  display:block;
   width:100%;
   max-width:none;
   min-width:0;
+  margin:4px 0 10px;
   flex:none;
   box-sizing:border-box;
+}
+.qe-form .qe-table thead,
+.qe-form .qe-table tr.qe-line,
+.qe-form tr.qe-group-head{
+  scroll-margin-top:calc(var(--fo-head, 0px) + env(safe-area-inset-top, 0px) + var(--qe-sec-sticky-h, 3.5rem) + 8px);
 }
 .qe-form .qe-up,
 .qe-form .qe-down{
@@ -653,13 +679,70 @@ textarea.qe-scope,
 .qe-form .qe-sec-meta .qe-svc{white-space:nowrap}
 .qe-form .qe-sec-meta [hidden]{display:none !important}
 
-@media(max-width:1100px){
+@media(max-width:1100px) and (min-width:901px){
   .qe-form{
     --qe-col-desc-track:minmax(6rem,1fr);
   }
   .qe-form .qe-desc{flex-wrap:wrap}
   .qe-form .qe-type-sel{width:4.6rem}
   .qe-form .qe-desc .qe-desc-input{flex:1 1 100%;width:100%}
+}
+
+/* Below ~900px: Description on its own full-width line; icon actions. */
+@media(max-width:900px){
+  .qe-form{--qe-col-actions:7.25rem}
+  .qe-form.has-cost .qe-table thead tr,
+  .qe-form.has-cost .qe-table tr.qe-line{
+    grid-template-columns:var(--qe-col-grip) var(--qe-col-num) var(--qe-col-qty) var(--qe-col-cost) var(--qe-col-price) var(--qe-col-ext) var(--qe-col-actions);
+  }
+  .qe-form:not(.has-cost) .qe-table thead tr,
+  .qe-form:not(.has-cost) .qe-table tr.qe-line{
+    grid-template-columns:var(--qe-col-grip) var(--qe-col-num) var(--qe-col-qty) var(--qe-col-price) var(--qe-col-ext) var(--qe-col-actions);
+  }
+  .qe-form .qe-table th.qe-grip,
+  .qe-form .qe-table td.qe-grip{grid-column:1;grid-row:1}
+  .qe-form .qe-table th.qe-num,
+  .qe-form .qe-table td.qe-num{grid-column:2;grid-row:1}
+  .qe-form .qe-table th.qe-qty,
+  .qe-form .qe-table td.qe-qty{grid-column:3;grid-row:1}
+  .qe-form.has-cost .qe-table th.qe-cost,
+  .qe-form.has-cost .qe-table td.qe-cost{grid-column:4;grid-row:1}
+  .qe-form.has-cost .qe-table th.qe-price,
+  .qe-form.has-cost .qe-table td.qe-price{grid-column:5;grid-row:1}
+  .qe-form.has-cost .qe-table th.qe-ext,
+  .qe-form.has-cost .qe-table td.qe-ext{grid-column:6;grid-row:1}
+  .qe-form.has-cost .qe-table th.qe-row-actions,
+  .qe-form.has-cost .qe-table td.qe-row-actions{grid-column:7;grid-row:1}
+  .qe-form:not(.has-cost) .qe-table th.qe-price,
+  .qe-form:not(.has-cost) .qe-table td.qe-price{grid-column:4;grid-row:1}
+  .qe-form:not(.has-cost) .qe-table th.qe-ext,
+  .qe-form:not(.has-cost) .qe-table td.qe-ext{grid-column:5;grid-row:1}
+  .qe-form:not(.has-cost) .qe-table th.qe-row-actions,
+  .qe-form:not(.has-cost) .qe-table td.qe-row-actions{grid-column:6;grid-row:1}
+  .qe-form .qe-table th.qe-desc,
+  .qe-form .qe-table td.qe-desc{grid-column:1 / -1;grid-row:2;min-width:0}
+  .qe-form .qe-table td.qe-expand{grid-column:1 / -1;grid-row:3}
+  .qe-form .qe-desc{flex-wrap:nowrap}
+  .qe-form .qe-desc .qe-desc-input{flex:1 1 auto;width:auto;min-width:0}
+  .qe-form .qe-row-actions .qe-toggle,
+  .qe-form .qe-row-actions .qe-dup-row,
+  .qe-form .qe-row-actions .qe-del-row{
+    width:32px;height:32px;min-width:32px;padding:0;
+    font-size:0;line-height:0;color:transparent;
+    background-color:#fff;
+    background-repeat:no-repeat;
+    background-position:center;
+    background-size:16px 16px;
+  }
+  .qe-form .qe-row-actions .qe-toggle{
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23333' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><circle cx='8' cy='8' r='6'/><path d='M8 7.25V12'/><circle cx='8' cy='5.15' r='.7' fill='%23333' stroke='none'/></svg>");
+  }
+  .qe-form .qe-row-actions .qe-dup-row{
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23333' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><rect x='5.5' y='5.5' width='8' height='8' rx='1.4'/><path d='M3.5 10.5V3.5h7'/></svg>");
+  }
+  .qe-form .qe-row-actions .qe-del-row{
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23333' stroke-width='1.75' stroke-linecap='round'><path d='M5 5l6 6M11 5l-6 6'/></svg>");
+  }
 }
 
 

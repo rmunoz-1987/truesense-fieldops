@@ -435,6 +435,7 @@
     el('qm-margin', money(margin));
     el('qm-mpct', mp.toFixed(1));
     el('qm-upct', up.toFixed(1));
+    syncSecSticky();
   }
 
   function esc(s) {
@@ -533,9 +534,9 @@
       '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + sellManual + '"' + (typ === 'monthly' ? ' placeholder="Rate"' : '') + '></td>' +
       extCell +
       '<td class="qe-row-actions">' +
-      '<button type="button" class="qe-toggle" aria-expanded="false">Details</button>' +
-      '<button type="button" class="qe-dup-row" title="Duplicate this row">Duplicate</button>' +
-      '<button type="button" class="qe-del-row" title="Remove this row">Remove</button>' +
+      '<button type="button" class="qe-toggle" aria-label="Details" title="Details" aria-expanded="false">Details</button>' +
+      '<button type="button" class="qe-dup-row" aria-label="Duplicate this row" title="Duplicate">Duplicate</button>' +
+      '<button type="button" class="qe-del-row" aria-label="Remove this row" title="Remove">Remove</button>' +
       '<input type="hidden" name="line_catalog_id" value="' + cid + '">' +
       '<input type="hidden" name="line_kind" value="' + (kind === 'monthly' ? 'item' : kind) + '">' +
       '<input type="hidden" name="line_amount" value="' + amt + '">' +
@@ -606,7 +607,6 @@
       '<div class="qe-sec-title">' +
       '<span data-line data-kind="group">' + rowHtml(groupOpts) +
       '<input name="line_name" value="' + esc(name) + '" placeholder="Section name">' +
-      '<textarea name="line_scope" class="qe-scope" rows="1" placeholder="Short scope for the client"></textarea>' +
       '<input type="hidden" name="line_package_group" value="' + esc(opts.package_group) + '" data-pkg-group>' +
       '<input type="hidden" name="line_package_tier" value="' + esc(opts.package_tier) + '" data-pkg-tier>' +
       '<input type="hidden" name="line_package_recommended" value="' + (opts.package_recommended ? '1' : '0') + '" data-pkg-rec>' +
@@ -632,7 +632,8 @@
       '</span></div>';
     var body = document.createElement('div');
     body.className = 'qe-sec-body';
-    body.innerHTML = sectionTools(opts);
+    body.innerHTML = '<textarea name="line_scope" class="qe-scope" rows="1" placeholder="Short scope for the client"></textarea>' +
+      sectionTools(opts);
     var table = document.createElement('table');
     table.className = 'qe-table';
     table.innerHTML = tableHead();
@@ -1758,8 +1759,19 @@
   qsa(linesBox() || document, '.qe-sec').forEach(ensureQuickAdd);
   growFields(document);
   recalc();
+  window.addEventListener('resize', syncSecSticky);
 
 
+  function syncSecSticky() {
+    var f = form();
+    if (!f) return;
+    var h = 56;
+    qsa(f, '.qe-sec > summary.qe-sec-head').forEach(function (sum) {
+      var nh = Math.ceil(sum.getBoundingClientRect().height);
+      if (nh > h) h = nh;
+    });
+    f.style.setProperty('--qe-sec-sticky-h', h + 'px');
+  }
   function growField(el) {
     if (!el || el.tagName !== 'TEXTAREA') return;
     el.style.height = 'auto';
