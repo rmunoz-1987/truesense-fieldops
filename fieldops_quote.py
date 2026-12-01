@@ -16,6 +16,8 @@ from datetime import datetime, timedelta, date
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
+from fieldops_sigpad import inject_sig_js
+
 
 DEFAULT_MARKUP = 1.25
 DEFAULT_TAX_RATE = 0.0825
@@ -2032,6 +2034,85 @@ def send_open_alert(conn, row, client, office_url, sender=None):
     else:
         sender(url, secret, payload)
     return payload
+
+
+SEND_TEMPLATE_KEY = 'quote_send_message'
+
+
+def default_send_template(brand):
+    org = (brand or {}).get('name') or 'True Sense Security'
+    return ('Hi {client},\n\n'
+            'Thank you for the opportunity. Your estimate {quote} from ' + org + ' is ready. '
+            'You can review it, pick any options, and sign online here:\n{link}\n\n'
+            'If you have any questions, just reply to this message.\n\n'
+            'Thank you,\nRoland Munoz\n' + org)
+
+
+def send_template(conn, org_id, brand=None):
+    try:
+        import fieldops_orgs as _orgs
+        saved = _orgs.org_setting(conn, SEND_TEMPLATE_KEY, org_id=org_id, default='')
+    except Exception:
+        saved = ''
+    if saved and '{link}' in saved:
+        return saved
+    return default_send_template(brand or quote_brand())
+
+
+def send_subject(row):
+    return '%s estimate %s' % (quote_brand(row).get('name') or '', quote_number(row))
+
+
+def send_contact_of(conn, row):
+    """(email, phone, person name) for the quote's contact, else the company."""
+    email = phone = person = ''
+    try:
+        cid = _rowcol(row, 'contact_id', None)
+        if cid:
+            c = conn.execute('SELECT name,email,phone FROM contacts WHERE id=?', (cid,)).fetchone()
+            if c:
+                email, phone, person = (c['email'] or ''), (c['phone'] or ''), (c['name'] or '')
+        if (not email or not phone) and row['company_id']:
+            co = conn.execute('SELECT email,phone FROM companies WHERE id=?', (row['company_id'],)).fetchone()
+            if co:
+                email = email or (co['email'] or '')
+                phone = phone or (co['phone'] or '')
+    except Exception:
+        pass
+    return email.strip(), phone.strip(), person.strip()
+
+
+def clean_send_template(text, link='', client='', quote=''):
+    """Turn an edited message back into a reusable template. No em-dashes."""
+    t = (text or '').replace('\r\n', '\n').replace('\u2014', ', ').replace('\u2013', '-')
+    if link:
+        t = t.replace(link, '{link}')
+    if quote:
+        t = t.replace(quote, '{quote}')
+    if client:
+        t = t.replace(client, '{client}')
+    t = t[:4000]
+    if '{link}' not in t:
+        t = t.rstrip() + '\n{link}'
+    return t
+
+
+def client_link_state(row):
+    """'none', 'live', 'revoked' or 'expired' for the quote's client link."""
+    if not _rowcol(row, 'token', None):
+        return 'none'
+    try:
+        import fieldops_security as _sec
+        return _sec.token_block_reason(row) or 'live'
+    except Exception:
+        return 'revoked' if _rowcol(row, 'token_revoked_at', None) else 'live'
+
+
+def reissue_token(conn, quote_id):
+    """New client link after one was turned off or expired. The old link stays dead."""
+    conn.execute('UPDATE quotes SET token=NULL, token_revoked_at=NULL, token_expires_at=NULL, updated_at=? WHERE id=?',
+                 (now_iso(), quote_id))
+    return ensure_token(conn, quote_id)
 
 
 def _next_job_id(conn, org_id=None):
@@ -4115,14 +4196,110 @@ def register(fo):
             inner += '<a class="plat-btn plat-btn-ghost" href="/quotes/%d/version">New version</a>' % qid
         below.append(fold_panel('Versions', inner))
         body += ''.join(below)
-        conn.close()
         back = '/opportunities/%d' % row['opportunity_id'] if row['opportunity_id'] else '/quote'
         qnum = quote_number(row)
         kicker = ('%s · Archived' % qnum) if archived else ('%s · Version %d' % (qnum, row['version'] or 1))
         actions = ''
+        editable = (not archived) and (row['status'] or '') != 'accepted'
+        if editable:
+            actions += '<button class="plat-btn plat-btn-gold" type="submit" form="quote-form" id="qe-top-save">Save</button>'
         if fo.is_office() and not fo.is_estimator():
-            actions = '<a class="plat-btn plat-btn-ghost" href="/quotes/%d/print" target="_blank">Print / Save as PDF</a>' % qid
+            if editable:
+                _co = conn.execute('SELECT name FROM companies WHERE id=?', (row['company_id'],)).fetchone() if row['company_id'] else None
+                actions += send_to_client_button(conn, row, _co['name'] if _co else '')
+            actions += '<a class="plat-btn plat-btn-ghost" href="/quotes/%d/print" target="_blank">Print / Save as PDF</a>' % qid
+        conn.close()
         return page(row['title'] or 'Quote', body, back=back, kicker=kicker, actions=actions, msg=msg)
+
+    def send_to_client_button(conn, row, company):
+        brand = quote_brand(row)
+        org_id = _quote_org(row)
+        email, phone, person = send_contact_of(conn, row)
+        cfgd = {
+            'qid': row['id'], 'state': client_link_state(row),
+            'to': email, 'phone': phone,
+            'subject': send_subject(row),
+            'template': send_template(conn, org_id, brand),
+            'client': person or company or '', 'quote': quote_number(row), 'org': brand.get('name') or '',
+        }
+        cfg_json = json.dumps(cfgd).replace('<', '\\u003c')
+        return (
+            '<button class="plat-btn plat-btn-ghost" type="button" id="qe-send-client">Send to client</button>'
+            '<div class="qe-send-note" id="qe-send-note" hidden role="dialog" aria-label="Send to client">'
+            '<div class="qe-send-msg" role="status"></div>'
+            '<label>To <input type="email" id="qe-send-to" autocomplete="off"></label>'
+            '<label>Subject <input id="qe-send-subject"></label>'
+            '<label>Message <textarea id="qe-send-body" rows="7"></textarea></label>'
+            '<label>Client link <input class="qe-send-url" readonly onclick="this.select()"></label>'
+            '<div class="qe-send-btns">'
+            '<a class="plat-btn plat-btn-gold" id="qe-send-mail" href="#">Open in email</a>'
+            '<a class="plat-btn plat-btn-ghost" id="qe-send-sms" href="#">Text</a>'
+            '<button class="plat-btn plat-btn-ghost" type="button" id="qe-send-copy">Copy link</button>'
+            '<button class="plat-btn plat-btn-ghost" type="button" id="qe-send-close">Close</button></div>'
+            '<div class="muted">Opens your own email or text app. You press Send there. The app does not send anything.</div>'
+            '</div>'
+            '<script type="application/json" id="qe-send-cfg">' + cfg_json + '</script>'
+            '<style>.plat-actions{flex-wrap:wrap}.qe-send-note{flex-basis:100%;font-size:.9rem;margin-top:6px;'
+            'border:1px solid rgba(127,127,127,.35);border-radius:8px;padding:10px;max-width:560px;text-align:left}'
+            '.qe-send-note label{display:block;margin:6px 0}.qe-send-note input,.qe-send-note textarea{display:block;width:100%;box-sizing:border-box}'
+            '.qe-send-btns{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}'
+            '.qe-send-sms-off #qe-send-sms{display:none}</style>'
+            '<script src="/static/quote-send.js"></script>'
+        )
+
+    @app.route('/quotes/<int:qid>/send-template', methods=['POST'])
+    def quote_send_template_save(qid):
+        """Remember Roland's last edited send message for this quote's org."""
+        from flask import jsonify
+        if not fo.me():
+            return jsonify({'error': 'login required'}), 401
+        if fo.is_estimator() or not fo.is_office():
+            return jsonify({'error': 'Office only'}), 403
+        conn = fo.get_db()
+        row = _office_quote(conn, qid)
+        if not row:
+            conn.close(); return jsonify({'error': 'not found'}), 404
+        tpl = clean_send_template(request.form.get('message') or '', link=request.form.get('link') or '',
+                                  client=request.form.get('client') or '', quote=quote_number(row))
+        import fieldops_orgs as _orgs
+        _orgs.set_org_setting(conn, SEND_TEMPLATE_KEY, tpl, org_id=_quote_org(row))
+        conn.commit(); conn.close()
+        return jsonify({'ok': True})
+
+    @app.route('/quotes/<int:qid>/client-link', methods=['POST'])
+    def quote_client_link(qid):
+        """Top 'Send to client' button. Makes the link if needed and returns it. Sends nothing."""
+        from flask import jsonify
+        if not fo.me():
+            return jsonify({'error': 'login required'}), 401
+        if fo.is_estimator() or not fo.is_office():
+            return jsonify({'error': 'Office only'}), 403
+        conn = fo.get_db()
+        row = _office_quote(conn, qid)
+        if not row:
+            conn.close()
+            return jsonify({'error': 'not found'}), 404
+        if quote_is_archived(row):
+            conn.close()
+            return jsonify({'error': 'Restore this quote before making a client link.'}), 400
+        if (row['status'] or '') == 'accepted':
+            conn.close()
+            return jsonify({'error': 'This quote is already accepted.'}), 400
+        state = client_link_state(row)
+        made = False
+        if state in ('revoked', 'expired'):
+            if (request.form.get('confirm') or (request.get_json(silent=True) or {}).get('confirm')) not in ('1', 1, True, 'true'):
+                conn.close()
+                return jsonify({'needs_confirm': True, 'state': state})
+            row = reissue_token(conn, qid)
+            made = True
+        elif state == 'none':
+            row = ensure_token(conn, qid)
+            made = True
+        conn.commit()
+        url = request.host_url.rstrip('/') + '/q/' + row['token']
+        conn.close()
+        return jsonify({'url': url, 'made': made, 'state': state})
 
     @app.route('/quotes/<int:qid>/version')
     def quote_new_version(qid):
@@ -4181,6 +4358,9 @@ h2{font-size:1.05rem;color:var(--heading);margin:22px 0 8px;border-bottom:2px so
 .card{background:#fff;border:1px solid #ecece6;border-radius:14px;padding:16px 18px;margin:10px 0}
 .pre{white-space:pre-wrap}
 .btn{width:100%;background:linear-gradient(145deg,var(--gold),var(--brand));color:var(--on-brand);border:0;padding:18px;border-radius:12px;font-size:1.15rem;font-weight:700;cursor:pointer}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+#est-pad{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
+#est-form{scroll-margin-top:96px}
 .ok{background:#e8f5e9;border:2px solid #2e7d32;border-radius:12px;padding:14px;font-weight:700;font-size:1.1rem;color:#1b5e20}
 table{width:100%;border-collapse:collapse;table-layout:fixed}
 td,th{border-bottom:1px solid #eee;padding:10px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
@@ -4497,32 +4677,30 @@ details.terms summary::-webkit-details-marker{display:none}
 <input type="hidden" name="signature" id="est-sig">
 <h2>Accept and Sign</h2>
 <input type="text" name="name" placeholder="Your full name" required maxlength="100">
-<div class="muted">Sign with your finger below</div>
-<canvas id="est-pad" width="600" height="200" style="width:100%;height:160px;border:2px solid #ccc;border-radius:10px;background:#fff;touch-action:none"></canvas>
-<button type="button" class="noprint" style="background:#eee;color:#111;border:0;border-radius:10px;padding:12px;width:100%;font-size:1rem;margin-top:8px" onclick="estClear()">Clear signature</button>
+<div class="muted">Sign below with your mouse, finger, or stylus</div>
+<canvas id="est-pad" class="sig-pad" width="600" height="200" style="width:100%;height:160px;border:2px solid #ccc;border-radius:10px;background:#fff;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none" draggable="false" aria-label="Signature pad"></canvas>
+<button type="button" class="noprint" id="est-clear" style="background:#eee;color:#111;border:0;border-radius:10px;padding:12px;width:100%;font-size:1rem;margin-top:8px" onclick="estClear()">Clear signature</button>
 {% if terms %}<label class="check"><input type="checkbox" name="agree_terms" value="1" required> I agree to the terms and conditions.</label>{% endif %}
 <label class="check"><input type="checkbox" name="agree" value="1" required> I approve this estimate and price.</label>
-<button class="btn" type="submit">Accept and Sign</button>
+<button class="btn" type="submit" id="est-accept" disabled>Accept and Sign</button>
 </form>
 <script type="application/json" id="prop-milestones">{{ milestones_json }}</script>
 <script>
-var estDrawn=false;
-(function(){var c=document.getElementById("est-pad"),x=c.getContext("2d"),on=false;x.lineWidth=4;x.lineCap="round";x.strokeStyle="#111";
-function p(e){var r=c.getBoundingClientRect();return [(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]}
-c.addEventListener("pointerdown",function(e){on=true;var q=p(e);x.beginPath();x.moveTo(q[0],q[1]);c.setPointerCapture(e.pointerId)});
-c.addEventListener("pointermove",function(e){if(!on)return;var q=p(e);x.lineTo(q[0],q[1]);x.stroke();estDrawn=true});
-c.addEventListener("pointerup",function(){on=false})})();
-function estClear(){var c=document.getElementById("est-pad");c.getContext("2d").clearRect(0,0,c.width,c.height);estDrawn=false}
-function estSubmit(){var terms=document.querySelector("input[name=agree_terms]");if(terms&&!terms.checked){alert("Please agree to the terms and conditions");return false}var pkgs=document.querySelectorAll("[data-package-group]");for(var i=0;i<pkgs.length;i++){if(!pkgs[i].querySelector("input[data-package-toggle]:checked")){alert("Pick one package before you sign.");return false}}if(!estDrawn){alert("Please sign in the box");return false}document.getElementById("est-sig").value=document.getElementById("est-pad").toDataURL("image/png");return true}
+__SIG_PAD_JS__
+var estPad=null,estDrawn=false;
+(function(){var c=document.getElementById("est-pad");if(!c)return;estPad=foBindSigPad(c,{submit:document.getElementById("est-accept"),onChange:function(v){estDrawn=v}})})();
+function estClear(){if(estPad)estPad.clear();else estDrawn=false}
+function estSubmit(){var terms=document.querySelector("input[name=agree_terms]");if(terms&&!terms.checked){alert("Please agree to the terms and conditions");return false}var pkgs=document.querySelectorAll("[data-package-group]");for(var i=0;i<pkgs.length;i++){if(!pkgs[i].querySelector("input[data-package-toggle]:checked")){alert("Pick one package before you sign.");return false}}if(!(estPad&&estPad.hasInk())){alert("Please sign in the box");return false}document.getElementById("est-sig").value=estPad.dataURL();return true}
 function foMoney(v){return "$"+(Number(v)||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}
 function foHalfUp(v){var sign=v<0?-1:1;var parts=Math.abs(Number(v)||0).toFixed(8).split(".");var whole=parseInt(parts[0],10);var frac=(parts[1]||"0")+"00000000";var cents=whole*100+parseInt(frac.slice(0,2),10);if(parseInt(frac.slice(2),10)>=500000)cents+=1;return sign*(cents/100)}
-function foMiles(){try{var el=document.getElementById("prop-milestones");return el?JSON.parse(el.textContent||"[]"):[]}catch(e){return []}}function foSchedule(total){var miles=foMiles();if(!miles.length)miles=[{name:"Deposit",mode:"percent",value:50},{name:"Completion",mode:"percent",value:50}];var out=[],assigned=0;for(var i=0;i<miles.length;i++){var amt;if(i===miles.length-1)amt=foHalfUp(total-assigned);else if((miles[i].mode||"percent")==="amount")amt=foHalfUp(miles[i].value);else amt=foHalfUp(total*(Number(miles[i].value)||0)/100);out.push(amt);assigned+=amt}return out}function foTot(){var t=0,taxable=0;document.querySelectorAll("[data-amt]").forEach(function(cell){if((cell.getAttribute("data-kind")||"item")!=="item")return;if(cell.getAttribute("data-monthly")==="1")return;var sec=cell.closest(".prop-sec, .prop-opt");var secBox=sec&&sec.querySelector("input[data-section-toggle]");if(secBox&&!secBox.checked)return;var pkgCard=cell.closest(".prop-gbb-card");var pkgBox=pkgCard&&pkgCard.querySelector("input[data-package-toggle]");if(pkgBox&&!pkgBox.checked)return;var box=cell.closest("tr");var itemBox=box&&box.querySelector("input[name=addon]:not([data-section-toggle])");if(itemBox&&!itemBox.checked)return;var amt=parseFloat(cell.getAttribute("data-amt")||0);t+=amt;if(cell.getAttribute("data-taxable")==="1")taxable+=amt});var box=document.querySelector(".totals");var mode=(box&&box.getAttribute("data-tax-mode"))||"manual";var rate=parseFloat((box&&box.getAttribute("data-tax-rate"))||0);var tax=parseFloat((box&&box.getAttribute("data-tax"))||0);var disc=parseFloat((box&&box.getAttribute("data-discount"))||0);var min=parseFloat((box&&box.getAttribute("data-deposit-min"))||0);if(mode==="auto"){tax=Math.round(taxable*rate*100)/100;var taxEl=document.getElementById("tax");if(taxEl)taxEl.textContent=foMoney(tax)}var sub=document.getElementById("sub");if(sub)sub.textContent=foMoney(t);t=t-disc+tax;var tot=document.getElementById("tot");if(tot)tot.textContent=foMoney(t);var sticky=document.getElementById("sticky-tot");if(sticky)sticky.textContent=foMoney(t);var row=document.querySelector(".deposit");var dep=document.getElementById("dep");var depWrap=document.getElementById("sticky-dep-wrap");var stickyDep=document.getElementById("sticky-dep");var sched=foSchedule(t);var show=t>=min&&t>0;var depAmt=show&&sched.length?sched[0]:0;if(row&&dep){if(show){row.style.display="";dep.textContent=foMoney(depAmt)}else{row.style.display="none"}}if(depWrap&&stickyDep){if(show){depWrap.style.display="";stickyDep.textContent=foMoney(depAmt)}else{depWrap.style.display="none"}}document.querySelectorAll("[data-ms-amt]").forEach(function(cell,i){if(i<sched.length)cell.textContent=foMoney(sched[i])});
+function foMiles(){try{var el=document.getElementById("prop-milestones");return el?JSON.parse(el.textContent||"[]"):[]}catch(e){return []}}function foSchedule(total){var miles=foMiles();if(!miles.length)miles=[{name:"Deposit",mode:"percent",value:50},{name:"Completion",mode:"percent",value:50}];var out=[],assigned=0;for(var i=0;i<miles.length;i++){var amt;if(i===miles.length-1)amt=foHalfUp(total-assigned);else if((miles[i].mode||"percent")==="amount")amt=foHalfUp(miles[i].value);else amt=foHalfUp(total*(Number(miles[i].value)||0)/100);out.push(amt);assigned+=amt}return out}function foTot(){var t=0,taxable=0;document.querySelectorAll("[data-amt]").forEach(function(cell){if((cell.getAttribute("data-kind")||"item")!=="item")return;if(cell.getAttribute("data-monthly")==="1")return;var sec=cell.closest(".prop-sec, .prop-opt");var secBox=sec&&sec.querySelector("input[data-section-toggle]");if(secBox&&!secBox.checked)return;var pkgCard=cell.closest(".prop-gbb-card");var pkgBox=pkgCard&&pkgCard.querySelector("input[data-package-toggle]");if(pkgBox&&!pkgBox.checked)return;var box=cell.closest("tr");var itemBox=box&&box.querySelector("input[name=addon]:not([data-section-toggle])");if(itemBox&&!itemBox.checked)return;var amt=parseFloat(cell.getAttribute("data-amt")||0);t+=amt;if(cell.getAttribute("data-taxable")==="1")taxable+=amt});var box=document.querySelector(".totals");var mode=(box&&box.getAttribute("data-tax-mode"))||"manual";var rate=parseFloat((box&&box.getAttribute("data-tax-rate"))||0);var tax=parseFloat((box&&box.getAttribute("data-tax"))||0);var disc=parseFloat((box&&box.getAttribute("data-discount"))||0);var min=parseFloat((box&&box.getAttribute("data-deposit-min"))||0);if(mode==="auto"){tax=Math.round(taxable*rate*100)/100;var taxEl=document.getElementById("tax");if(taxEl)taxEl.textContent=foMoney(tax)}var sub=document.getElementById("sub");if(sub)sub.textContent=foMoney(t);t=t-disc+tax;var tot=document.getElementById("tot");if(tot)tot.textContent=foMoney(t);var sticky=document.getElementById("sticky-tot");if(sticky)sticky.textContent=foMoney(t);var row=document.querySelector(".deposit");var dep=document.getElementById("dep");var depWrap=document.getElementById("sticky-dep-wrap");var stickyDep=document.getElementById("sticky-dep");var sched=foSchedule(t);var show=t>=min&&t>0;var depAmt=show&&sched.length?sched[0]:0;if(row&&dep){if(show){row.style.display="";dep.textContent=foMoney(depAmt)}else{row.style.display="none"}}if(depWrap&&stickyDep){if(show){depWrap.style.display="";stickyDep.textContent=foMoney(depAmt)}else{depWrap.style.display="none"}}document.querySelectorAll("[data-ms-amt]").forEach(function(cell,i){if(i<sched.length)cell.textContent=foMoney(sched[i])});}
 </script>
 {% endif %}
 <div class="foot">{{ brand_name }} &middot; License {{ license }}</div>
 </div>
 </body></html>
 '''
+    CLIENT_HTML = inject_sig_js(CLIENT_HTML)
 
     def _quote_link_gone(row):
         if quote_is_archived(row):
@@ -4545,21 +4723,24 @@ function foMiles(){try{var el=document.getElementById("prop-milestones");return 
         gone = _quote_link_gone(row)
         if gone:
             conn.close(); return gone
-        record_open(conn, row['id'])
-        row = conn.execute('SELECT * FROM quotes WHERE id=?', (row['id'],)).fetchone()
+        # Only client opens count. Anyone with a session (Roland, Kelly previews) is skipped
+        # for open tracking, last opened, and the alert.
+        from flask import session as _sess
+        client_open = not _sess.get('name')
+        if client_open:
+            record_open(conn, row['id'])
+            row = conn.execute('SELECT * FROM quotes WHERE id=?', (row['id'],)).fetchone()
         company = ''
         if row['company_id']:
             co = conn.execute('SELECT name FROM companies WHERE id=?', (row['company_id'],)).fetchone()
             company = co['name'] if co else ''
-        # Alert Roland when a client opens the link. Office users with a session are skipped.
-        try:
-            from flask import session as _sess
-            if not _sess.get('name'):
+        if client_open:
+            try:
                 send_open_alert(conn, row, company,
                                 request.host_url.rstrip('/') + '/quotes/%d' % row['id'],
                                 sender=getattr(fo, 'quote_open_sender', None))
-        except Exception:
-            pass
+            except Exception:
+                pass
         conn.close()
         return _render_quote_client(row, company, print_mode=False)
 
