@@ -902,11 +902,12 @@ html.fo-estimator .fo-switch,html.fo-estimator .fo-fab-btn{display:none!importan
 @media(min-width:980px){
   html.fo-shell{--fo-head:72px;padding-left:0;padding-right:0}
   html.fo-shell body{padding-left:28px!important;padding-right:28px!important}
-  .fo-top{grid-template-columns:auto auto 1fr minmax(200px,420px) auto;grid-template-areas:"logo switch links search tools";padding:10px 22px;align-items:center}
+  .fo-top{grid-template-columns:auto auto minmax(0,1fr) minmax(0,200px) auto;grid-template-areas:"logo switch links search tools";padding:10px 22px;align-items:center}
   .fo-word{display:inline}
   .fo-logo img{height:32px}
-  .fo-links{overflow:visible}
-  .fo-search{max-width:420px;justify-self:end;width:100%}
+  .fo-links{overflow:visible;min-width:0}
+  .fo-search{max-width:200px;min-width:0;justify-self:end;width:100%}
+  .fo-tools{flex-shrink:0}
   .fo-switch a{min-height:34px;padding:0 14px}
   .fo-kpis{grid-template-columns:repeat(4,1fr)}
   #today{display:grid;grid-template-columns:1fr 1fr;column-gap:24px}#today>.fo-hello,#today>.fo-prog,#today>.fo-kpis{grid-column:1/-1}
@@ -958,6 +959,23 @@ html[data-theme=dark] .leaflet-container img{filter:none}
 /* Phone and small tablet: slim header + bottom tabs. Desktop top nav is unchanged. */
 .fo-tabs{display:none}
 .fo-search-btn{display:none}
+.fo-more-menu a.fo-more-wide{display:none}
+@media(min-width:980px) and (max-width:1199px){
+  .fo-links a.fo-link-wide{display:none !important}
+  .fo-more-menu a.fo-more-wide{display:flex}
+}
+@media(min-width:980px) and (max-width:1360px){
+  .fo-word{display:none}
+  .fo-org-label{display:none}
+  .fo-top{grid-template-columns:auto auto minmax(0,1fr) minmax(0,160px) auto;padding:10px 16px}
+  .fo-search{max-width:160px}
+  .fo-links a,.fo-links summary{padding:0 8px}
+}
+@media(min-width:1400px){
+  .fo-top{grid-template-columns:auto auto minmax(0,1fr) minmax(160px,200px) auto}
+  .fo-search{max-width:200px}
+}
+
 .fo-phone-only{display:none}
 .fo-more-back{display:none}
 .fo-more-group{margin:4px 0 18px}
@@ -1177,10 +1195,17 @@ def shell_links(path, office, estimator=False):
         if u=='/quote' and (path.startswith('/quote') or path.startswith('/job/') and path.rstrip('/').endswith('/estimate')): return True
         if u=='/sales' and path=='/sales': return True
         return False
-    html=''.join('<a href="%s" class="%s"%s>%s</a>'%(h(u),'on' if on_url(u) else '',' aria-current="page"' if on_url(u) else '',h(lab)) for u,lab in main)
-    more_on=any((path==u or path.startswith(u.rstrip('/')+'/')) for u,_ in more)
+    wide={'/catalog','/customers'}
+    def link_cls(u):
+        bits=[]
+        if on_url(u): bits.append('on')
+        if u in wide: bits.append('fo-link-wide')
+        return ' '.join(bits)
+    html=''.join('<a href="%s" class="%s"%s>%s</a>'%(h(u),link_cls(u),' aria-current="page"' if on_url(u) else '',h(lab)) for u,lab in main)
+    more_on=any((path==u or path.startswith(u.rstrip('/')+'/')) for u,_ in more) or any(on_url(u) for u,_ in main if u in wide)
     html+='<a class="fo-more-phone %s" href="/more">More</a>'%('on' if path.startswith('/more') or more_on else '')
     html+='<details class="fo-more fo-more-desk"><summary class="%s">More</summary><div class="fo-more-menu">'%('on' if more_on else '')
+    html+=''.join('<a class="fo-more-wide%s" href="%s">%s</a>'%(' on' if on_url(u) else '',h(u),h(lab)) for u,lab in main if u in wide)
     html+=''.join('<a href="%s">%s</a>'%(h(u),h(lab)) for u,lab in more)
     html+='</div></details>'
     return html

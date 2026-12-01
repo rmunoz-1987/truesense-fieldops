@@ -430,11 +430,18 @@ textarea.qe-scope,
 .qe-form:not(.has-cost) .qe-table tr.qe-line{
   grid-template-columns:var(--qe-col-grip) var(--qe-col-num) var(--qe-col-qty) var(--qe-col-desc-track,minmax(12rem,1fr)) var(--qe-col-price) var(--qe-col-ext) var(--qe-col-actions);
 }
-.qe-form .qe-table .qe-desc{width:auto;max-width:none;min-width:0}
-.qe-form .qe-table textarea.qe-desc-input{
-  width:100%;
-  min-width:100%;
+.qe-form .qe-table .qe-desc{
+  width:auto;
   max-width:100%;
+  min-width:0;
+  overflow:hidden;
+}
+.qe-form .qe-table textarea.qe-desc-input,
+.qe-form .qe-table .qe-desc textarea.qe-desc-input{
+  width:auto;
+  min-width:0;
+  max-width:100%;
+  flex:1 1 auto;
   box-sizing:border-box;
   field-sizing:fixed;
 }
@@ -625,6 +632,17 @@ textarea.qe-scope,
   border:0;
   width:auto;
   max-width:none;
+}
+@media(min-width:901px){
+  .qe-form tr.qe-group-head{
+    position:sticky;
+    top:calc(var(--fo-head, 0px) + env(safe-area-inset-top, 0px) + var(--qe-sec-sticky-h, 3.5rem));
+    z-index:6;
+    background:var(--soft,#fff);
+  }
+  .qe-form tr.qe-group-head td.qe-group-label{
+    background:var(--soft,#fff);
+  }
 }
 .qe-form .qe-desc{display:flex;gap:6px;align-items:flex-start}
 .qe-form .qe-desc .qe-desc-input{flex:1;min-width:0}
