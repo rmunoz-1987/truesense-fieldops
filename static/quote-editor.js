@@ -130,7 +130,14 @@
   }
   function syncExt(row) {
     var cell = qs(row, '.qe-ext');
-    if (cell) cell.textContent = money(extOf(row));
+    if (!cell) return;
+    var inp = qs(cell, '.qe-ext-input');
+    var amt = extOf(row);
+    if (inp) {
+      if (document.activeElement !== inp) inp.value = amt ? String(amt) : '';
+    } else {
+      cell.textContent = money(amt);
+    }
   }
   function sectionRows(sec) {
     return qsa(sec, '[data-line]');
@@ -150,11 +157,12 @@
       if (k !== 'item' && k !== '') return;
       if (isEmptyLine(row)) return;
       count += 1;
-      hours += n(val(row, 'line_hours'));
       var amt = extOf(row);
       var typ = itemType(row);
-      if (typ === 'labor') lab += amt;
-      else if (typ === 'service') svc += amt;
+      if (typ === 'labor') {
+        lab += amt;
+        hours += n(val(row, 'line_qty'));
+      } else if (typ === 'service') svc += amt;
       else mat += amt;
       if (val(row, 'line_taxable') === '1') taxable += amt;
       costSum += n(val(row, 'line_qty')) * n(val(row, 'line_cost'));
@@ -166,19 +174,22 @@
       var node = qs(sec, id);
       if (node) node.textContent = v;
     }
-    set('.qe-count', String(count) + (count === 1 ? ' item' : ' items'));
-    set('.qe-mat', 'Product ' + money(mat));
-    set('.qe-lab', 'Labor ' + money(lab + svc));
-    var hrsNode = qs(sec, '.qe-hrs');
-    if (hrsNode) {
-      if (hours) {
-        hrsNode.style.display = '';
-        hrsNode.textContent = 'Hrs ' + String(hours);
-      } else {
-        hrsNode.style.display = 'none';
-        hrsNode.textContent = '';
+    function setChip(sel, label, val, asMoney) {
+      var node = qs(sec, sel);
+      if (!node) return;
+      if (!val) {
+        node.hidden = true;
+        node.textContent = label + ' ' + (asMoney ? money(0) : '');
+        return;
       }
+      node.hidden = false;
+      node.textContent = label + ' ' + (asMoney ? money(val) : String(val));
     }
+    set('.qe-count', String(count) + (count === 1 ? ' item' : ' items'));
+    setChip('.qe-mat', 'Parts', mat, true);
+    setChip('.qe-lab', 'Labor', lab, true);
+    setChip('.qe-hrs', 'Hours', hours, false);
+    setChip('.qe-svc', 'Services', svc, true);
     set('.qe-sec-tax', 'Tax ' + money(tax));
     set('.qe-sec-total', money(total));
     if (showCost) {
@@ -260,10 +271,121 @@
     row.parentNode.removeChild(row);
     recalc();
   };
+  var GROUP_ORDER = ['material', 'labor', 'service'];
+  var GROUP_LABELS = { material: 'Parts', labor: 'Labor', service: 'Services' };
+  function groupType(row) {
+    if (!row) return 'material';
+    if (isMonthly(row) || kindOf(row) === 'monthly') return 'monthly';
+    var t = itemType(row);
+    if (t === 'labor' || t === 'service') return t;
+    return 'material';
+  }
+  function syncLaborRow(row) {
+    var typ = groupType(row);
+    if (typ === 'monthly') {
+      row.setAttribute('data-type', 'monthly');
+      return;
+    }
+    row.setAttribute('data-type', typ);
+    if (!showCost) return;
+    var cell = qs(row, 'td.qe-cost');
+    if (!cell) return;
+    var visible = qs(cell, 'input[name="line_cost"]:not([type="hidden"])');
+    var hidden = qs(cell, 'input[name="line_cost"][type="hidden"]');
+    var stored = visible ? visible.value : (hidden ? hidden.value : '');
+    var hasCost = stored && Number(stored) !== 0;
+    if (typ === 'labor' && !hasCost) {
+      if (visible) {
+        visible.setAttribute('type', 'hidden');
+        visible.value = '';
+      }
+      cell.classList.add('qe-cost-hidden');
+    } else {
+      cell.classList.remove('qe-cost-hidden');
+      var inp = visible || hidden;
+      if (inp && inp.getAttribute('type') === 'hidden' && typ !== 'labor') {
+        inp.setAttribute('type', 'number');
+        inp.setAttribute('step', '0.01');
+        inp.setAttribute('min', '0');
+      } else if (inp && typ === 'labor' && hasCost && inp.getAttribute('type') === 'hidden') {
+        inp.setAttribute('type', 'number');
+        inp.setAttribute('step', '0.01');
+        inp.setAttribute('min', '0');
+        inp.setAttribute('aria-label', 'Labor cost rate');
+      }
+    }
+  }
+  function ensureGroupHead(tbody, typ) {
+    var head = qs(tbody, 'tr.qe-group-head[data-group="' + typ + '"]');
+    if (!head) {
+      head = document.createElement('tr');
+      head.className = 'qe-group-head';
+      head.setAttribute('data-group', typ);
+      head.innerHTML = '<td class="qe-group-label">' + GROUP_LABELS[typ] + '</td>';
+    }
+    return head;
+  }
+  function arrangeSectionGroups(sec) {
+    if (!sec || sec.id === 'qe-monthly') return;
+    var tbody = qs(sec, 'tbody');
+    if (!tbody) return;
+    var quick = qs(tbody, 'tr.qe-quick-add');
+    var rows = qsa(tbody, 'tr.qe-line[data-line]:not(.qe-quick-add)');
+    var buckets = { material: [], labor: [], service: [] };
+    rows.forEach(function (row) {
+      var g = groupType(row);
+      if (g === 'monthly') {
+        var mon = qs(linesBox(), '#qe-monthly tbody');
+        if (mon) {
+          var q = qs(mon, 'tr.qe-quick-add');
+          mon.insertBefore(row, q || null);
+          applySectionMembership(row, mon.closest('.qe-sec'));
+        }
+        return;
+      }
+      syncLaborRow(row);
+      buckets[g].push(row);
+    });
+    GROUP_ORDER.forEach(function (typ) {
+      var head = ensureGroupHead(tbody, typ);
+      if (!buckets[typ].length) {
+        head.hidden = true;
+        tbody.insertBefore(head, quick || null);
+        return;
+      }
+      head.hidden = false;
+      tbody.insertBefore(head, quick || null);
+      buckets[typ].forEach(function (row) {
+        tbody.insertBefore(row, quick || null);
+      });
+    });
+  }
+  function renumberLines() {
+    var box = linesBox();
+    if (!box) return;
+    var si = 0;
+    qsa(box, '.qe-sec').forEach(function (sec) {
+      var rows = qsa(sec, 'tr.qe-line[data-line]:not(.qe-quick-add)');
+      var skipEmptySpecial = (sec.id === 'qe-after' || sec.id === 'qe-monthly') && !rows.length;
+      if (skipEmptySpecial) {
+        qsa(sec, '.qe-line-no').forEach(function (el) { el.textContent = ''; });
+        return;
+      }
+      si += 1;
+      rows.forEach(function (row, i) {
+        var el = qs(row, '.qe-line-no');
+        if (el) el.textContent = si + '.' + (i + 1);
+      });
+    });
+  }
   function recalc() {
 
     var box = linesBox();
     if (!box) return;
+    qsa(box, '.qe-sec').forEach(function (sec) {
+      if (sec.id !== 'qe-monthly') arrangeSectionGroups(sec);
+    });
+    renumberLines();
     var subtotal = 0, tax = 0, cost = 0, sell = 0;
     var manual = hasManualTax();
     qsa(box, '.qe-sec').forEach(function (sec) {
@@ -339,7 +461,7 @@
     var taxable = opts.taxable == null ? (typ === 'material' ? '1' : '0') : (opts.taxable ? '1' : '0');
     var optional = opts.optional ? '1' : '0';
     var qty = opts.qty == null || opts.qty === '' ? (kind === 'item' ? '1' : '') : String(opts.qty);
-    var cost = opts.cost == null || opts.cost === '' ? '' : String(opts.cost);
+    var cost = (opts.cost == null || opts.cost === '' || Number(opts.cost) === 0) ? '' : String(opts.cost);
     var sell = opts.sell == null || opts.sell === '' ? '' : String(opts.sell);
     var name = esc(opts.name);
     var desc = esc(opts.description).replace(/&quot;/g, '"'); // textarea
@@ -385,18 +507,31 @@
         '<input type="hidden" name="line_area" value="">' +
         '</div>';
     }
-    var costCell = showCost
-      ? '<td class="qe-cost"><input name="line_cost" type="number" step="0.01" min="0" value="' + cost + '"></td>'
-      : '<input type="hidden" name="line_cost" value="' + cost + '">';
+    var laborBlankCost = typ === 'labor' && !cost;
+    var costCell = (typ === 'labor' && showCost && laborBlankCost)
+      ? '<td class="qe-cost qe-cost-hidden"><input type="hidden" name="line_cost" value=""></td>'
+      : (showCost
+        ? '<td class="qe-cost"><input name="line_cost" type="number" step="0.01" min="0" value="' + cost + '"' + (typ === 'labor' ? ' aria-label="Labor cost rate"' : '') + '></td>'
+        : '<input type="hidden" name="line_cost" value="' + cost + '">');
+    var typeSel = typ === 'monthly'
+      ? '<input type="hidden" name="line_item_type" value="monthly">'
+      : ('<select name="line_item_type" class="qe-type-sel" aria-label="Line type">' +
+          opt('material', typ, 'Part') + opt('labor', typ, 'Labor') + opt('service', typ, 'Service') +
+          '</select>');
     var sellManual = (opts && opts.sell_manual) ? '1'
       : ((opts && opts.autofill) ? '0'
         : ((sell === '' || sell == null) ? '0' : '1'));
-    return '<td class="qe-grip">' + qeDragBtn() + qeMoveBtns() + '</td>' +
+    var extAmt = halfUp(n(qty) * n(sell));
+    var extCell = (typ === 'monthly')
+      ? '<td class="qe-ext"><input class="qe-ext-input" type="number" step="0.01" min="0" value="' + (extAmt ? extAmt.toFixed(2) : '') + '" aria-label="Line total"></td>'
+      : '<td class="qe-ext">' + money(extAmt) + '</td>';
+    return '<td class="qe-grip" draggable="true">' + qeDragBtn() + qeMoveBtns() + '</td>' +
+      '<td class="qe-num"><span class="qe-line-no"></span></td>' +
       '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="' + qty + '"></td>' +
-      '<td class="qe-desc"><textarea name="line_name" rows="1" class="qe-desc-input" placeholder="Description">' + name + '</textarea></td>' +
+      '<td class="qe-desc">' + typeSel + '<textarea name="line_name" rows="1" class="qe-desc-input" placeholder="Description">' + name + '</textarea></td>' +
       costCell +
-      '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + sellManual + '"' + (typ === 'monthly' ? ' placeholder="Rate / mo"' : '') + '></td>' +
-      '<td class="qe-ext">' + money(halfUp(n(qty) * n(sell))) + '</td>' +
+      '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="' + sell + '" data-manual="' + sellManual + '"' + (typ === 'monthly' ? ' placeholder="Rate"' : '') + '></td>' +
+      extCell +
       '<td class="qe-row-actions">' +
       '<button type="button" class="qe-toggle" aria-expanded="false">Details</button>' +
       '<button type="button" class="qe-dup-row" title="Duplicate this row">Duplicate</button>' +
@@ -411,9 +546,6 @@
       '<label>Notes <textarea name="line_description" rows="2" placeholder="Notes">' + desc + '</textarea></label>' +
       '<label>Unit <input name="line_unit" value="' + unit + '" placeholder="ea"></label>' +
       '<label>Hours <input name="line_hours" type="number" step="any" min="0" value="' + hours + '"></label>' +
-      '<label>Type <select name="line_item_type">' +
-      opt('material', typ, 'Product') + opt('labor', typ, 'Labor') + opt('service', typ, 'Service') + opt('monthly', typ, 'Monthly') +
-      '</select></label>' +
       '<label class="qe-check"><input type="checkbox" data-taxable-box value="1"' + (taxable === '1' ? ' checked' : '') + '> Tax' +
       '<input type="hidden" name="line_taxable" value="' + taxable + '"></label>' +
       '<label class="qe-check"><input type="checkbox" data-optional-box value="1"' + (optional === '1' ? ' checked' : '') + '> Optional' +
@@ -430,6 +562,9 @@
     tr.className = 'qe-line';
     tr.setAttribute('data-line', '');
     tr.setAttribute('data-kind', opts && opts.kind === 'monthly' ? 'item' : (opts && opts.kind) || 'item');
+    var typ = (opts && opts.item_type) || ((opts && opts.kind) === 'monthly' ? 'monthly' : 'material');
+    if (typ !== 'monthly' && typ !== 'labor' && typ !== 'service') typ = 'material';
+    tr.setAttribute('data-type', typ);
     tr.innerHTML = rowHtml(opts);
     return tr;
   }
@@ -482,9 +617,10 @@
       '</span></div>' +
       '<div class="qe-sec-meta">' +
       '<span class="qe-count">0 items</span>' +
-      '<span class="qe-mat">Product $0.00</span>' +
-      '<span class="qe-lab">Labor $0.00</span>' +
-      '<span class="qe-hrs" style="display:none"></span>' +
+      '<span class="qe-mat" hidden>Parts $0.00</span>' +
+      '<span class="qe-lab" hidden>Labor $0.00</span>' +
+      '<span class="qe-hrs" hidden></span>' +
+      '<span class="qe-svc" hidden>Services $0.00</span>' +
       '<span class="qe-sec-tax">Tax $0.00</span>' +
       '<b class="qe-sec-total">$0.00</b>' +
       (showCost ? '<span class="qe-margin-chip" hidden></span>' : '') +
@@ -518,15 +654,16 @@
     sec.appendChild(body);
     return sec;
   }
-  function tableHead() {
+  function tableHead(priceLabel) {
     return '<thead><tr>' +
       '<th class="qe-grip"></th>' +
+      '<th class="qe-num">#</th>' +
       '<th class="qe-qty" data-col="qty">Qty<span class="qe-col-resizer" data-col="qty"></span></th>' +
       '<th class="qe-desc" data-col="desc">Description<span class="qe-col-resizer" data-col="desc"></span></th>' +
       (showCost ? '<th class="qe-cost" data-col="cost">Cost<span class="qe-col-resizer" data-col="cost"></span></th>' : '') +
-      '<th class="qe-price" data-col="price">Unit price<span class="qe-col-resizer" data-col="price"></span></th>' +
+      '<th class="qe-price" data-col="price">' + (priceLabel || 'Unit price') + '<span class="qe-col-resizer" data-col="price"></span></th>' +
       '<th class="qe-ext" data-col="ext">Total<span class="qe-col-resizer" data-col="ext"></span></th>' +
-      '<th class="qe-row-actions"></th>' +
+      '<th class="qe-row-actions">Actions</th>' +
       '</tr></thead><tbody></tbody>';
   }
   function afterSection() {
@@ -555,7 +692,7 @@
     monthly.open = true;
     monthly.innerHTML = '<summary class="qe-sec-head"><button type="button" class="qe-sec-fold" title="Expand or collapse section" aria-label="Expand or collapse section"></button><span class="qe-sec-slot" aria-hidden="true"></span><div class="qe-sec-title"><b>Monthly</b></div>' +
       '<div class="qe-sec-meta"><span class="muted">Billed separately. Not included in the job total or deposit</span></div></summary>' +
-      '<div class="qe-sec-body"><table class="qe-table">' + tableHead() + '</table><button type="button" class="qe-add-line">+ Add line</button></div>';
+      '<div class="qe-sec-body"><table class="qe-table">' + tableHead('Rate / mo') + '</table><button type="button" class="qe-add-line">+ Add line</button></div>';
     box.appendChild(monthly);
     return monthly;
   }
@@ -802,8 +939,17 @@
   }
   function moveEl(el, dir) {
     if (!el || !el.parentNode) return;
-    if (dir < 0 && el.previousElementSibling) el.parentNode.insertBefore(el, el.previousElementSibling);
-    if (dir > 0 && el.nextElementSibling) el.parentNode.insertBefore(el.nextElementSibling, el);
+    var typ = groupType(el);
+    var sib = dir < 0 ? el.previousElementSibling : el.nextElementSibling;
+    while (sib && sib.classList && sib.classList.contains('qe-group-head')) {
+      if (sib.getAttribute('data-group') === typ && dir < 0) return;
+      if (sib.getAttribute('data-group') !== typ) return;
+      sib = dir < 0 ? sib.previousElementSibling : sib.nextElementSibling;
+    }
+    if (!sib || sib.classList.contains('qe-quick-add') || !sib.hasAttribute('data-line')) return;
+    if (groupType(sib) !== typ) return;
+    if (dir < 0) el.parentNode.insertBefore(el, sib);
+    else el.parentNode.insertBefore(sib, el);
   }
   function syncSectionFold(sec) {
     if (!sec) return;
@@ -845,6 +991,12 @@
       var toggle = document.getElementById('qe-add-toggle');
       if (menu) menu.hidden = true;
       if (toggle) toggle.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    var conv = e.target.closest && e.target.closest('.qe-convert-monthly');
+    if (conv) {
+      e.preventDefault();
+      convertMonthlyTextRow(conv.closest('tr[data-line]'));
       return;
     }
     var btn = e.target.closest('button');
@@ -1446,7 +1598,17 @@
       var unit = qs(row, '[name="line_unit"]');
       if (unit && !unit.value) unit.value = 'mo';
       var sell = qs(row, '[name="line_sell"]');
-      if (sell) sell.setAttribute('placeholder', 'Rate / mo');
+      if (sell) sell.setAttribute('placeholder', 'Rate');
+    }
+    if (t.classList && t.classList.contains('qe-ext-input') && row) {
+      var qty = n(val(row, 'line_qty')) || 1;
+      var sell = qs(row, '[name="line_sell"]');
+      if (sell) {
+        sell.value = qty ? (Math.round((n(t.value) / qty) * 100) / 100) : n(t.value);
+        sell.setAttribute('data-manual', '1');
+      }
+      recalc();
+      return;
     }
     if (t.name === 'line_cost' && row && showCost) {
       var sell = qs(row, '[name="line_sell"]');
@@ -1468,7 +1630,7 @@
         var unit = qs(row, '[name="line_unit"]');
         if (unit && !unit.value) unit.value = 'mo';
         var sell = qs(row, '[name="line_sell"]');
-        if (sell) sell.setAttribute('placeholder', 'Rate / mo');
+        if (sell) sell.setAttribute('placeholder', 'Rate');
         setVal(row, 'line_taxable', '0');
         var taxBox = qs(row, '[data-taxable-box]');
         if (taxBox) taxBox.checked = false;
@@ -1609,7 +1771,7 @@
     qsa(root || document, 'textarea.qe-desc-input, textarea.qe-scope').forEach(growField);
   }
   function gridPrefKey() {
-    return 'fieldops-qe-grid:' + String(cfg.userId || 'local');
+    return 'fieldops-qe-grid:v2:' + String(cfg.userId || 'local');
   }
   function loadGridPrefs() {
     try {
@@ -1646,7 +1808,7 @@
       var descPx = Math.round(cols.desc) + 'px';
       f.style.setProperty('--qe-col-desc-track', 'minmax(8rem,' + descPx + ')');
     } else {
-      f.style.setProperty('--qe-col-desc-track', 'minmax(12rem,1fr)');
+      f.style.removeProperty('--qe-col-desc-track');
     }
     growFields(f);
   }
@@ -1654,9 +1816,6 @@
     var f = form();
     if (!f) return;
     var prefs = loadGridPrefs();
-    if (!f.style.getPropertyValue('--qe-col-desc-track')) {
-      f.style.setProperty('--qe-col-desc-track', 'minmax(12rem,1fr)');
-    }
     applyGridPrefs(prefs);
     f.addEventListener('click', function (e) {
       var btn = e.target.closest && e.target.closest('.qe-density-btn');
@@ -1707,41 +1866,267 @@
     });
   }
 
+
+  function convertMonthlyTextRow(row) {
+    if (!row) return;
+    var rateRaw = row.getAttribute('data-monthly-rate');
+    var rate = (rateRaw !== null && String(rateRaw).trim() !== '') ? rateRaw : '';
+    var next = makeItemRow({
+      name: val(row, 'line_name'),
+      description: val(row, 'line_description'),
+      qty: val(row, 'line_qty') || 1,
+      cost: val(row, 'line_cost'),
+      sell: rate,
+      item_type: 'monthly',
+      monthly: true,
+      unit: 'mo',
+      taxable: false,
+      sell_manual: rate !== ''
+    });
+    var parent = row.parentNode;
+    parent.insertBefore(next, row);
+    var old = row;
+    row.remove();
+    pushUndo(function () {
+      if (next.parentNode) next.parentNode.insertBefore(old, next);
+      if (next.parentNode) next.remove();
+      recalc();
+    });
+    growFields(next);
+    recalc();
+    var sell = qs(next, '[name="line_sell"]');
+    if (sell) {
+      sell.focus();
+      if (sell.select) try { sell.select(); } catch (err) {}
+    }
+  }
+  function dropLineEl() {
+    var el = document.getElementById('qe-drop-line');
+    if (el) return el;
+    el = document.createElement('div');
+    el.id = 'qe-drop-line';
+    el.className = 'qe-drop-line';
+    el.hidden = true;
+    document.body.appendChild(el);
+    return el;
+  }
+  function hideDropLine() {
+    var el = document.getElementById('qe-drop-line');
+    if (!el) return;
+    el.hidden = true;
+    if (el.parentNode) el.parentNode.removeChild(el);
+    document.body.appendChild(el);
+  }
+  function placeDropLine(parent, before) {
+    var el = dropLineEl();
+    el.hidden = false;
+    if (!parent) return el;
+    if (before && before.parentNode === parent) parent.insertBefore(el, before);
+    else parent.appendChild(el);
+    return el;
+  }
+  function applySectionMembership(row, sec) {
+    if (!row || !sec) return;
+    if (sec.id === 'qe-monthly') {
+      var typ = qs(row, 'select[name="line_item_type"]');
+      if (typ) {
+        typ.removeAttribute('name');
+        typ.disabled = true;
+        typ.style.display = 'none';
+      }
+      var hidden = qs(row, 'input[type="hidden"][name="line_item_type"]');
+      if (!hidden) {
+        hidden = document.createElement('input');
+        hidden.type = 'hidden';
+        hidden.name = 'line_item_type';
+        row.appendChild(hidden);
+      }
+      hidden.value = 'monthly';
+      row.setAttribute('data-type', 'monthly');
+      var box = qs(row, '[data-monthly-box]');
+      if (box) box.checked = true;
+      if (!val(row, 'line_unit')) setVal(row, 'line_unit', 'mo');
+      var sell = qs(row, '[name="line_sell"]');
+      if (sell) sell.setAttribute('placeholder', 'Rate');
+      var taxBox = qs(row, '[data-taxable-box]');
+      if (taxBox) taxBox.checked = false;
+      setVal(row, 'line_taxable', '0');
+    } else if (val(row, 'line_item_type') === 'monthly' || kindOf(row) === 'monthly') {
+      var typ = qs(row, 'select.qe-type-sel');
+      var hidden = qs(row, 'input[type="hidden"][name="line_item_type"]');
+      if (hidden) hidden.parentNode.removeChild(hidden);
+      if (typ) {
+        typ.setAttribute('name', 'line_item_type');
+        typ.disabled = false;
+        typ.style.display = '';
+        typ.value = 'material';
+      }
+      setVal(row, 'line_item_type', 'material');
+      row.setAttribute('data-type', 'material');
+      var box = qs(row, '[data-monthly-box]');
+      if (box) box.checked = false;
+      if ((val(row, 'line_unit') || '').toLowerCase() === 'mo') setVal(row, 'line_unit', '');
+      var sell = qs(row, '[name="line_sell"]');
+      if (sell) sell.removeAttribute('placeholder');
+    }
+    if (sec.id === 'qe-after') {
+      setVal(row, 'line_optional', '1');
+      var opt = qs(row, '[data-optional-box]');
+      if (opt) opt.checked = true;
+    }
+  }
+  function lineDropTarget(clientY, ev, dragEl) {
+    var sec = ev.target && ev.target.closest && ev.target.closest('.qe-sec');
+    if (!sec) return null;
+    if (dragEl.classList.contains('qe-monthly-display') && sec.id !== 'qe-monthly') return null;
+    var tbody = qs(sec, 'tbody');
+    if (!tbody) return null;
+    var typ = groupType(dragEl);
+    if (sec.id === 'qe-monthly' || typ === 'monthly') {
+      if (sec.id !== 'qe-monthly') return null;
+      var rows = qsa(tbody, 'tr[data-line]').filter(function (r) {
+        return r !== dragEl && !r.classList.contains('qe-quick-add');
+      });
+      var quick = qs(tbody, 'tr.qe-quick-add');
+      var row = ev.target.closest && ev.target.closest('tr[data-line]');
+      if (!row || row === dragEl || row.classList.contains('qe-quick-add')) {
+        return { parent: tbody, before: quick || null, sec: sec };
+      }
+      var rect = row.getBoundingClientRect();
+      var before = (clientY - rect.top) < rect.height / 2;
+      var node = before ? row : row.nextSibling;
+      if (node && node.id === 'qe-drop-line') node = node.nextSibling;
+      return { parent: tbody, before: node, sec: sec };
+    }
+    var quick = qs(tbody, 'tr.qe-quick-add');
+    var groupRows = qsa(tbody, 'tr.qe-line[data-line]:not(.qe-quick-add)').filter(function (r) {
+      return r !== dragEl && groupType(r) === typ;
+    });
+    var over = ev.target.closest && ev.target.closest('tr');
+    if (over && over !== dragEl && over.classList.contains('qe-line') && !over.classList.contains('qe-quick-add') && groupType(over) === typ) {
+      var rect = over.getBoundingClientRect();
+      var before = (clientY - rect.top) < rect.height / 2;
+      var node = before ? over : over.nextSibling;
+      if (node && node.id === 'qe-drop-line') node = node.nextSibling;
+      return { parent: tbody, before: node, sec: sec };
+    }
+    if (over && over.classList.contains('qe-group-head')) {
+      if (over.getAttribute('data-group') !== typ) return null;
+      return { parent: tbody, before: over.nextSibling, sec: sec };
+    }
+    var before = quick || null;
+    if (groupRows.length) before = groupRows[groupRows.length - 1].nextSibling;
+    else {
+      var head = qs(tbody, 'tr.qe-group-head[data-group="' + typ + '"]');
+      if (head) before = head.nextSibling;
+    }
+    return { parent: tbody, before: before, sec: sec };
+  }
+  function sectionDropTarget(clientY, ev, dragEl) {
+    var over = ev.target && ev.target.closest && ev.target.closest('.qe-sec');
+    if (!over || over === dragEl) return null;
+    if (over.id === 'qe-after' || over.id === 'qe-monthly') return null;
+    if (dragEl.id === 'qe-after' || dragEl.id === 'qe-monthly') return null;
+    var box = linesBox();
+    if (!box || !over.parentNode) return null;
+    var rect = over.getBoundingClientRect();
+    var before = (clientY - rect.top) < rect.height / 2;
+    var node = before ? over : over.nextSibling;
+    if (node && node.id === 'qe-drop-line') node = node.nextSibling;
+    return { parent: over.parentNode, before: node, sec: null };
+  }
   function bindDnD() {
     var box = linesBox();
     if (!box || box.getAttribute('data-dnd') === '1') return;
     box.setAttribute('data-dnd', '1');
     var dragEl = null;
+    var dragKind = null;
+    var lastSpot = null;
+    function startDrag(el, kind) {
+      dragEl = el;
+      dragKind = kind;
+      lastSpot = null;
+      dragEl.classList.add('qe-dragging');
+    }
+    function preview(spot) {
+      lastSpot = spot;
+      if (!spot) { hideDropLine(); return; }
+      placeDropLine(spot.parent, spot.before);
+    }
+    function finish(dropped) {
+      var el = dragEl;
+      var kind = dragKind;
+      var spot = lastSpot;
+      hideDropLine();
+      if (el) el.classList.remove('qe-dragging');
+      dragEl = null;
+      dragKind = null;
+      lastSpot = null;
+      if (!dropped || !el || !spot || !spot.parent) { recalc(); return; }
+      var srcSec = el.closest && el.closest('.qe-sec');
+      spot.parent.insertBefore(el, spot.before || null);
+      if (kind === 'line' && spot.sec) applySectionMembership(el, spot.sec);
+      if (srcSec) ensureQuickAdd(srcSec);
+      if (spot.sec) { spot.sec.open = true; ensureQuickAdd(spot.sec); }
+      recalc();
+    }
     box.addEventListener('dragstart', function (e) {
-      var handle = e.target.closest('.qe-drag');
+      if (e.target.closest && e.target.closest('.qe-up, .qe-down, .qe-col-resizer')) {
+        e.preventDefault();
+        return;
+      }
+      var handle = e.target.closest && (e.target.closest('.qe-sec-drag') || e.target.closest('td.qe-grip') || e.target.closest('.qe-drag'));
       if (!handle) { e.preventDefault(); return; }
-      dragEl = handle.classList.contains('qe-sec-drag') ? handle.closest('.qe-sec') : handle.closest('tr[data-line]');
-      if (!dragEl) { e.preventDefault(); return; }
+      if (handle.closest && handle.closest('tr.qe-quick-add')) { e.preventDefault(); return; }
+      var kind = handle.classList.contains('qe-sec-drag') ? 'sec' : 'line';
+      var el = kind === 'sec' ? handle.closest('.qe-sec') : handle.closest('tr[data-line]');
+      if (!el) { e.preventDefault(); return; }
+      startDrag(el, kind);
       e.dataTransfer.effectAllowed = 'move';
       try { e.dataTransfer.setData('text/plain', 'row'); } catch (err) {}
-      dragEl.classList.add('qe-dragging');
     });
     box.addEventListener('dragover', function (e) {
       if (!dragEl) return;
       e.preventDefault();
-      var over = dragEl.classList && dragEl.classList.contains('qe-sec')
-        ? e.target.closest('.qe-sec')
-        : e.target.closest('tr[data-line]');
-      if (!over || over === dragEl) return;
-      if (dragEl.classList.contains('qe-sec')) {
-        if (over.id === 'qe-after' || over.id === 'qe-monthly') return;
-        var rect = over.getBoundingClientRect();
-        over.parentNode.insertBefore(dragEl, (e.clientY - rect.top) < rect.height / 2 ? over : over.nextSibling);
-      } else {
-        var rect = over.getBoundingClientRect();
-        over.parentNode.insertBefore(dragEl, (e.clientY - rect.top) < rect.height / 2 ? over : over.nextSibling);
-      }
+      var spot = dragKind === 'sec' ? sectionDropTarget(e.clientY, e, dragEl) : lineDropTarget(e.clientY, e, dragEl);
+      preview(spot);
     });
-    box.addEventListener('drop', function (e) { e.preventDefault(); });
+    box.addEventListener('drop', function (e) {
+      e.preventDefault();
+      finish(true);
+    });
     box.addEventListener('dragend', function () {
-      if (dragEl) dragEl.classList.remove('qe-dragging');
-      dragEl = null;
-      recalc();
+      if (dragEl) finish(false);
+    });
+    // Touch: same drop line and move, no HTML5 DnD.
+    var touch = null;
+    box.addEventListener('touchstart', function (e) {
+      var t = e.target;
+      if (t.closest && t.closest('.qe-up, .qe-down, .qe-col-resizer')) return;
+      var handle = t.closest && (t.closest('.qe-sec-drag') || t.closest('td.qe-grip') || t.closest('.qe-drag'));
+      if (!handle) return;
+      if (handle.closest && handle.closest('tr.qe-quick-add')) return;
+      var kind = handle.classList.contains('qe-sec-drag') ? 'sec' : 'line';
+      var el = kind === 'sec' ? handle.closest('.qe-sec') : handle.closest('tr[data-line]');
+      if (!el) return;
+      startDrag(el, kind);
+      touch = true;
+    }, { passive: true });
+    box.addEventListener('touchmove', function (e) {
+      if (!touch || !dragEl) return;
+      var pt = e.touches && e.touches[0];
+      if (!pt) return;
+      e.preventDefault();
+      var ev = { target: document.elementFromPoint(pt.clientX, pt.clientY) || e.target, clientY: pt.clientY };
+      if (!ev.target) return;
+      var spot = dragKind === 'sec' ? sectionDropTarget(pt.clientY, ev, dragEl) : lineDropTarget(pt.clientY, ev, dragEl);
+      preview(spot);
+    }, { passive: false });
+    box.addEventListener('touchend', function () {
+      if (!touch) return;
+      touch = false;
+      finish(true);
     });
   }
+
 })();

@@ -123,12 +123,6 @@
 .cat-bundle-row{display:grid;grid-template-columns:2fr 70px 110px 90px 90px;gap:6px;margin:6px 0}
 @media(max-width:800px){
   .qe-sec-head{grid-template-columns:28px 1fr}
-  .qe-table,.qe-table tbody,.qe-table tr.qe-line,.qe-table thead,.qe-table td,.qe-table th{display:block;width:auto}
-  .qe-table thead{display:none}
-  .qe-table tr.qe-line{padding:8px 0;display:grid;grid-template-columns:1fr 1fr;gap:6px}
-  .qe-table .qe-desc{grid-column:1 / -1}
-  .qe-table .qe-expand{grid-column:1 / -1}
-  .qe-table .qe-row-actions{grid-column:1 / -1}
   .cat-bundle-row{grid-template-columns:1fr 1fr}
 }
 
@@ -198,9 +192,10 @@ details.qe-sec[open] > .qe-sec-head .qe-sec-fold:before{transform:rotate(90deg)}
 /* Hotfix 2: keep the gutter clickable, shrink number columns, wrap descriptions */
 .qe-form{
   --qe-col-grip:36px;
-  --qe-col-qty:3.75rem;
-  --qe-col-cost:4.6rem;
-  --qe-col-price:4.6rem;
+  --qe-col-num:2.4rem;
+  --qe-col-qty:48px;
+  --qe-col-cost:80px;
+  --qe-col-price:80px;
   --qe-col-ext:6.75rem;
   --qe-col-actions:13rem;
   --qe-col-desc-track:minmax(0,1fr);
@@ -218,14 +213,14 @@ details.qe-sec[open] > .qe-sec-head .qe-sec-fold:before{transform:rotate(90deg)}
 .qe-table thead tr,
 .qe-table tr.qe-line{
   display:grid;
-  grid-template-columns:var(--qe-col-grip) var(--qe-col-qty) var(--qe-col-desc-track,minmax(0,1fr)) var(--qe-col-price) var(--qe-col-ext) var(--qe-col-actions);
+  grid-template-columns:var(--qe-col-grip) var(--qe-col-num) var(--qe-col-qty) var(--qe-col-desc-track,minmax(0,1fr)) var(--qe-col-price) var(--qe-col-ext) var(--qe-col-actions);
   gap:4px 8px;
   align-items:start;
   padding:var(--qe-row-pad);
 }
 .qe-form.has-cost .qe-table thead tr,
 .qe-form.has-cost .qe-table tr.qe-line{
-  grid-template-columns:var(--qe-col-grip) var(--qe-col-qty) var(--qe-col-desc-track,minmax(0,1fr)) var(--qe-col-cost) var(--qe-col-price) var(--qe-col-ext) var(--qe-col-actions);
+  grid-template-columns:var(--qe-col-grip) var(--qe-col-num) var(--qe-col-qty) var(--qe-col-desc-track,minmax(0,1fr)) var(--qe-col-cost) var(--qe-col-price) var(--qe-col-ext) var(--qe-col-actions);
 }
 .qe-table thead th,
 .qe-table td{
@@ -369,13 +364,7 @@ textarea.qe-scope,
 .qe-density-btn[aria-pressed="true"]{background:var(--soft,#f4f4ef);font-weight:700;color:#222}
 .qe-sec-fold{width:24px;height:24px;color:#333}
 .qe-sec-fold:before{border-top-width:6px;border-bottom-width:6px;border-left-width:8px}
-@media(max-width:800px){
-  .qe-table thead tr,
-  .qe-table tr.qe-line{grid-template-columns:36px 1fr 1fr;gap:6px}
-  .qe-table .qe-desc,
-  .qe-table .qe-expand,
-  .qe-table .qe-row-actions{grid-column:1 / -1}
-}
+/* 800px 3-column collapse removed so editor headers stay aligned down to 700px. */
 
 /* polish-v1: cleaner typography, sticky headers, accent from the org */
 .qe-form .qe-header{border:0;background:transparent;padding:4px 0 8px;border-radius:0}
@@ -421,16 +410,20 @@ textarea.qe-scope,
 /* polish-v1 review: leftover width, full-width scope, bigger gutters, quieter quick-add */
 .qe-form{
   --qe-col-grip:40px;
+  --qe-col-num:2.4rem;
+  --qe-col-qty:48px;
+  --qe-col-cost:80px;
+  --qe-col-price:80px;
   --qe-col-desc-track:minmax(12rem,1fr);
-  --qe-col-actions:max-content;
+  --qe-col-actions:13rem;
 }
 .qe-form.has-cost .qe-table thead tr,
 .qe-form.has-cost .qe-table tr.qe-line{
-  grid-template-columns:var(--qe-col-grip) var(--qe-col-qty) var(--qe-col-desc-track,minmax(12rem,1fr)) var(--qe-col-cost) var(--qe-col-price) var(--qe-col-ext) var(--qe-col-actions);
+  grid-template-columns:var(--qe-col-grip) var(--qe-col-num) var(--qe-col-qty) var(--qe-col-desc-track,minmax(12rem,1fr)) var(--qe-col-cost) var(--qe-col-price) var(--qe-col-ext) var(--qe-col-actions);
 }
 .qe-form:not(.has-cost) .qe-table thead tr,
 .qe-form:not(.has-cost) .qe-table tr.qe-line{
-  grid-template-columns:var(--qe-col-grip) var(--qe-col-qty) var(--qe-col-desc-track,minmax(12rem,1fr)) var(--qe-col-price) var(--qe-col-ext) var(--qe-col-actions);
+  grid-template-columns:var(--qe-col-grip) var(--qe-col-num) var(--qe-col-qty) var(--qe-col-desc-track,minmax(12rem,1fr)) var(--qe-col-price) var(--qe-col-ext) var(--qe-col-actions);
 }
 .qe-form .qe-table .qe-desc{width:auto;max-width:none;min-width:0}
 .qe-form .qe-table textarea.qe-desc-input{
@@ -517,3 +510,201 @@ textarea.qe-scope,
   transform:rotate(0deg);
 }
 .qe-sec-opts[open] > summary::after{transform:rotate(90deg)}
+
+
+/* Align header and body on the same fixed tracks (max-content broke the empty actions header). */
+.qe-form .qe-table,
+.qe-form .qe-table thead,
+.qe-form .qe-table tbody{
+  display:block;
+  width:100%;
+}
+.qe-form .qe-table thead tr,
+.qe-form .qe-table tr.qe-line{
+  width:100%;
+  box-sizing:border-box;
+}
+
+/* Obvious drag handle */
+.qe-form td.qe-grip,
+.qe-form .qe-drag,
+.qe-form .qe-sec-drag{cursor:grab;touch-action:none}
+.qe-form td.qe-grip:active,
+.qe-form .qe-drag:active,
+.qe-form .qe-sec-drag:active{cursor:grabbing}
+.qe-form tr.qe-dragging,
+.qe-form .qe-sec.qe-dragging{opacity:.45}
+.qe-drop-line{
+  height:4px;
+  margin:1px 8px;
+  background:var(--accent,#008080);
+  border-radius:4px;
+  pointer-events:none;
+  position:relative;
+  z-index:9;
+  box-shadow:0 0 0 1px rgba(255,255,255,.7);
+}
+.qe-drop-line[hidden]{display:none !important}
+.qe-convert-monthly{border:1px solid var(--line,#e3e3dc);background:#fff;border-radius:8px;padding:5px 8px;font-size:.85rem;cursor:pointer;font-weight:650}
+.qe-convert-monthly:hover{border-color:var(--accent,#008080);color:#111}
+.qe-form .qe-ext-input{
+  width:100%;
+  text-align:right;
+  font-variant-numeric:tabular-nums;
+  font-weight:700;
+}
+#qe-monthly th.qe-price{white-space:nowrap}
+.qe-form .qe-monthly-display td.qe-price,
+.qe-form .qe-monthly-display td.qe-ext,
+.qe-form .qe-rate-display{
+  white-space:nowrap;
+}
+.qe-form #qe-monthly input[name="line_sell"]::placeholder{
+  font-size:.8rem;
+}
+.qe-form .qe-table th.qe-num,
+.qe-form .qe-table td.qe-num{
+  width:var(--qe-col-num,2.4rem);
+  min-width:var(--qe-col-num,2.4rem);
+  max-width:var(--qe-col-num,2.4rem);
+  text-align:right;
+  color:#666;
+  font-variant-numeric:tabular-nums;
+  font-weight:650;
+  font-size:.8rem;
+  letter-spacing:.01em;
+  padding-top:8px;
+  white-space:nowrap;
+  user-select:none;
+}
+.qe-form .qe-table th.qe-num{color:#888;font-size:.7rem;letter-spacing:.04em;text-transform:uppercase;padding-top:var(--qe-cell-pad)}
+.qe-form .qe-line-no{display:block}
+
+.qe-form tr.qe-group-head,
+.qe-form.has-cost .qe-table tr.qe-group-head,
+.qe-form:not(.has-cost) .qe-table tr.qe-group-head{
+  display:grid;
+  grid-template-columns:1fr;
+  padding:10px 4px 2px;
+  align-items:end;
+}
+.qe-form tr.qe-group-head td.qe-group-label{
+  grid-column:1 / -1;
+  font-size:.72rem;
+  font-weight:750;
+  letter-spacing:.05em;
+  text-transform:uppercase;
+  color:#5c5c54;
+  padding:0 4px 2px;
+  border:0;
+  width:auto;
+  max-width:none;
+}
+.qe-form .qe-desc{display:flex;gap:6px;align-items:flex-start}
+.qe-form .qe-desc .qe-desc-input{flex:1;min-width:0}
+.qe-form .qe-monthly-display td.qe-desc{display:block}
+.qe-form .qe-type-sel{
+  flex:0 0 auto;
+  width:5.4rem;
+  margin-top:2px;
+  border:0;
+  border-radius:999px;
+  padding:4px 8px;
+  font-size:.72rem;
+  font-weight:750;
+  letter-spacing:.02em;
+  cursor:pointer;
+  appearance:none;
+  background-position:right 6px center;
+  background-repeat:no-repeat;
+  background-size:8px;
+  padding-right:16px;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='6' viewBox='0 0 8 6'><path fill='%23333' d='M0 0l4 6 4-6z'/></svg>");
+}
+.qe-form tr[data-type="material"] .qe-type-sel,
+.qe-form .qe-type-sel[value="material"]{background-color:#e6f3f2;color:#0b5c5c}
+.qe-form tr[data-type="labor"] .qe-type-sel,
+.qe-form .qe-type-sel[value="labor"]{background-color:#f8ecd6;color:#7a4a00}
+.qe-form tr[data-type="service"] .qe-type-sel,
+.qe-form .qe-type-sel[value="service"]{background-color:#ece6f8;color:#4a2d8a}
+.qe-form tr[data-type="labor"] td.qe-qty::before,
+.qe-form tr[data-type="labor"] td.qe-price::before,
+.qe-form tr[data-type="labor"] td.qe-ext::before{
+  display:block;
+  font-size:.65rem;
+  font-weight:700;
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  color:#666;
+  margin:0 0 2px;
+}
+.qe-form tr[data-type="labor"] td.qe-qty::before{content:"Hours"}
+.qe-form tr[data-type="labor"] td.qe-price::before{content:"Rate"}
+.qe-form tr[data-type="labor"] td.qe-ext::before{content:"Total"}
+.qe-form tr[data-type="labor"] td.qe-cost.qe-cost-hidden{
+  visibility:hidden;
+}
+.qe-form tr[data-type="labor"] td.qe-cost.qe-cost-hidden input{
+  display:none;
+}
+.qe-form .qe-sec-meta .qe-mat,
+.qe-form .qe-sec-meta .qe-lab,
+.qe-form .qe-sec-meta .qe-hrs,
+.qe-form .qe-sec-meta .qe-svc{white-space:nowrap}
+.qe-form .qe-sec-meta [hidden]{display:none !important}
+
+@media(max-width:1100px){
+  .qe-form{
+    --qe-col-desc-track:minmax(6rem,1fr);
+  }
+  .qe-form .qe-desc{flex-wrap:wrap}
+  .qe-form .qe-type-sel{width:4.6rem}
+  .qe-form .qe-desc .qe-desc-input{flex:1 1 100%;width:100%}
+}
+
+
+/* Below 700px, stack the grid with per-cell labels. Headers stay visible at 701px and up. */
+@media(max-width:700px){
+  .qe-form .qe-table thead{display:none !important}
+  .qe-form .qe-table thead tr,
+  .qe-form .qe-table tr.qe-line,
+  .qe-form.has-cost .qe-table thead tr,
+  .qe-form.has-cost .qe-table tr.qe-line,
+  .qe-form:not(.has-cost) .qe-table thead tr,
+  .qe-form:not(.has-cost) .qe-table tr.qe-line{
+    grid-template-columns:40px minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);
+    gap:6px 8px;
+  }
+  .qe-form .qe-table td.qe-grip{grid-column:1;grid-row:1}
+  .qe-form .qe-table td.qe-num{grid-column:1;grid-row:2;max-width:none;width:auto;text-align:center;padding-top:0}
+  .qe-form .qe-table td.qe-qty{grid-column:2;grid-row:1}
+  .qe-form .qe-table td.qe-desc{grid-column:2 / -1;grid-row:2}
+  .qe-form .qe-table td.qe-cost{grid-column:2;grid-row:3}
+  .qe-form .qe-table td.qe-price{grid-column:3;grid-row:3}
+  .qe-form .qe-table td.qe-ext{grid-column:4;grid-row:3}
+  .qe-form .qe-table td.qe-row-actions{grid-column:1 / -1;grid-row:4}
+  .qe-form .qe-table td.qe-expand{grid-column:1 / -1}
+  .qe-form .qe-table td.qe-qty::before,
+  .qe-form .qe-table td.qe-cost::before,
+  .qe-form .qe-table td.qe-price::before,
+  .qe-form .qe-table td.qe-ext::before{
+    display:block;
+    font-size:.7rem;
+    font-weight:700;
+    letter-spacing:.04em;
+    text-transform:uppercase;
+    color:#666;
+    margin:0 0 2px;
+  }
+  .qe-form .qe-table td.qe-qty::before{content:"Qty"}
+  .qe-form .qe-table td.qe-cost::before{content:"Cost"}
+  .qe-form .qe-table td.qe-price::before{content:"Unit price"}
+  .qe-form #qe-monthly td.qe-price::before{content:"Rate / mo"}
+  .qe-form .qe-table td.qe-ext::before{content:"Total"}
+  .qe-form .qe-table tr[data-type="labor"] td.qe-qty::before{content:"Hours"}
+  .qe-form .qe-table tr[data-type="labor"] td.qe-price::before{content:"Rate"}
+  .qe-form .qe-table tr[data-type="labor"] td.qe-cost.qe-cost-hidden{display:none}
+  .qe-form tr.qe-group-head{grid-column:1 / -1;grid-template-columns:1fr}
+  .qe-form .qe-table th.qe-row-actions,
+  .qe-form .qe-table td.qe-row-actions{justify-content:flex-start}
+}

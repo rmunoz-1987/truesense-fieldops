@@ -625,6 +625,18 @@ def normalize_item_type(raw):
     return aliases.get(text, '')
 
 
+def cost_input_value(val):
+    """Editor display for cost: blank when missing or zero (legacy 0 is not distinguishable from null)."""
+    if val in (None, ''):
+        return ''
+    try:
+        if float(val) == 0:
+            return ''
+    except (TypeError, ValueError):
+        return ''
+    return '%g' % float(val)
+
+
 def is_monthly_line(ln):
     kind = ln.get('kind') or 'item'
     if kind in ('group', 'tax', 'subtotal', 'discount'):
@@ -727,6 +739,51 @@ def infer_item_type(ln):
 
 def default_taxable_for_type(item_type):
     return item_type == 'material'
+
+
+LINE_GROUP_ORDER = ('material', 'labor', 'service')
+LINE_GROUP_LABELS = {'material': 'Parts', 'labor': 'Labor', 'service': 'Services'}
+
+
+def line_group_type(ln):
+    """Parts / Labor / Services bucket for a stored line. Monthly is its own section."""
+    typ = infer_item_type(ln) or 'material'
+    if typ == 'monthly' or is_monthly_line(ln):
+        return 'monthly'
+    if typ in ('labor', 'service'):
+        return typ
+    return 'material'
+
+
+def group_lines_by_type(items):
+    groups = {k: [] for k in LINE_GROUP_ORDER}
+    for ln in items or []:
+        kind = ln.get('kind') or 'item'
+        if kind not in ('item', '', 'monthly', 'text'):
+            continue
+        typ = line_group_type(ln)
+        if typ == 'monthly':
+            continue
+        groups[typ].append(ln)
+    return groups
+
+
+def grouped_lines_flat(items):
+    """Display order: Parts, then Labor, then Services, with sub-header markers."""
+    groups = group_lines_by_type(items)
+    out = []
+    for typ in LINE_GROUP_ORDER:
+        rows = groups.get(typ) or []
+        if not rows:
+            continue
+        out.append({
+            '_group_head': True,
+            'group_type': typ,
+            'group_label': LINE_GROUP_LABELS[typ],
+            'kind': 'grouphead',
+        })
+        out.extend(rows)
+    return out
 
 
 def is_after_total_line(ln):
@@ -1396,15 +1453,18 @@ def freeze_line(name, qty, cost, sell, optional=False, catalog_id=None, unit='',
         qty = float(qty if qty is not None else 0)
     except (TypeError, ValueError):
         qty = 0
-    try:
-        cost = float(cost or 0)
-    except (TypeError, ValueError):
-        cost = 0
+    if cost in (None, ''):
+        cost = None
+    else:
+        try:
+            cost = float(cost)
+        except (TypeError, ValueError):
+            cost = None
     try:
         sell = float(sell or 0) if sell is not None else 0
     except (TypeError, ValueError):
         sell = 0
-    if kind == 'item' and sell <= 0 and cost > 0 and not description and amount in (None, '', 0, 0.0):
+    if kind == 'item' and sell <= 0 and cost is not None and cost > 0 and not description and amount in (None, '', 0, 0.0):
         sell = sell_from_cost(cost)
     qty = qty if kind in ('text', 'subtotal', 'group', 'tax', 'discount') else max(0, qty)
     desc = description if isinstance(description, str) else ('' if description is None else str(description))
@@ -1425,7 +1485,7 @@ def freeze_line(name, qty, cost, sell, optional=False, catalog_id=None, unit='',
         elif kind == 'text':
             line_total = 0.0
         else:
-            line_total = round(qty * sell, 2)
+            line_total = money_tax(Decimal(str(qty or 0)) * Decimal(str(sell or 0)))
     # Keep rate precision (some QBO unit prices are more than 2 decimals).
     if kind == 'item':
         sell_out = round(sell, 6) if sell else 0
@@ -1436,7 +1496,7 @@ def freeze_line(name, qty, cost, sell, optional=False, catalog_id=None, unit='',
         'description': desc,
         'qty': qty,
         'unit': (unit or '')[:20],
-        'cost': round(cost, 2),
+        'cost': (None if cost is None else round(cost, 2)),
         'sell': sell_out,
         'optional': bool(optional),
         'catalog_id': catalog_id,
@@ -1504,11 +1564,11 @@ def line_amount(ln):
         return 0.0
     if ln.get('amount') not in (None, ''):
         try:
-            return round(float(ln['amount']), 2)
+            return money_tax(ln['amount'])
         except (TypeError, ValueError):
             pass
     try:
-        return round(float(ln.get('qty') or 0) * float(ln.get('sell') or 0), 2)
+        return money_tax(Decimal(str(ln.get('qty') or 0)) * Decimal(str(ln.get('sell') or 0)))
     except (TypeError, ValueError):
         return 0.0
 
@@ -1552,7 +1612,7 @@ def quote_totals(lines, selected=None, tax_amount=None, discount_amount=None, ta
             addons += amt
         else:
             base += amt
-    subtotal = round(base + addons, 2)
+    subtotal = money_tax(base + addons)
     discount = round(discount, 2)
     if not saw_tax and not has_manual_tax_lines(lines, selected):
         rate = DEFAULT_TAX_RATE if tax_rate is None else tax_rate
@@ -2405,7 +2465,37 @@ def proposal_model(row, decorated, selected=None):
         packages.append(g)
     if proposal_group_by_of(row) == 'area':
         required = regroup_sections_by_area(required)
+    for sec in (required or []) + (option_secs or []):
+        sec['item_list'] = grouped_lines_flat(sec.get('item_list') or [])
+    if option_lines:
+        option_lines[:] = grouped_lines_flat(option_lines)
+    assign_display_line_nos(required, option_secs, option_lines, monthly_lines)
     return required, option_secs, option_lines, monthly_lines, after_notes, packages
+
+
+def assign_display_line_nos(required, option_secs, option_lines, monthly_lines):
+    """Attach section.line labels for the proposal and print. Display only."""
+    si = 0
+
+    def number(items, keep_slot=False):
+        nonlocal si
+        vis = [ln for ln in (items or [])
+               if not ln.get('_group_head')
+               and (ln.get('kind') or 'item') in ('item', '', 'monthly', 'text')]
+        if not vis and not keep_slot:
+            return
+        si += 1
+        for i, ln in enumerate(vis, 1):
+            ln['line_no'] = '%d.%d' % (si, i)
+
+    for sec in required or []:
+        number(sec.get('item_list') or [], keep_slot=True)
+    for sec in option_secs or []:
+        number(sec.get('item_list') or [])
+    if option_lines:
+        number(option_lines)
+    if monthly_lines:
+        number(monthly_lines)
 
 
 def proposal_group_by_of(row):
@@ -2599,7 +2689,7 @@ def parse_lines_from_form(form, catalog=None):
         if not name and not (desc or '').strip() and kind == 'item':
             continue
         qty = qtys[i] if i < len(qtys) else 1
-        cost = costs[i] if i < len(costs) else 0
+        cost = costs[i] if i < len(costs) else ''
         sell = sells[i] if i < len(sells) else 0
         cid = cids[i] if i < len(cids) else ''
         unit = units[i] if i < len(units) else ''
@@ -3064,21 +3154,31 @@ def register(fo):
             )
 
 
-        def monthly_display_row(ln):
+        def monthly_display_row(ln, line_no=''):
             """Show an inferred kind=text monthly row in the Monthly table. Display only."""
             qty = ln.get('qty')
-            qty_s = '' if qty in (None, '') else ('%g' % qty)
+            # Display-only text rows never show a qty (including a stored 0).
+            qty_s = ''
+            if qty not in (None, '', 0, 0.0):
+                try:
+                    if float(qty) != 0:
+                        qty_s = '%g' % float(qty)
+                except (TypeError, ValueError):
+                    qty_s = ''
             sell_val = ln.get('sell')
             sell_s = ('' if sell_val in (None, '') else ('%.6g' % float(sell_val)))
             cost_val = ln.get('cost')
-            cost_s = ('' if cost_val in (None, '') else ('%g' % cost_val))
+            cost_s = cost_input_value(cost_val)
             amt_s = '' if ln.get('amount') in (None, '') else ('%g' % ln.get('amount'))
             rate = monthly_rate_of(ln)
-            rate_lab = (money(rate) + '/mo') if rate not in (None, '') else ''
-            return (
-                '<tr class="qe-line qe-monthly-display" data-line data-kind="text">'
-                '<td class="qe-grip">' + qe_drag_btn() + qe_move_btns() + '</td>'
-                '<td class="qe-qty"><span class="qe-readonly">%s</span>'
+            rate_lab = money(rate) if rate not in (None, '') else ''
+            ext_lab = (rate_lab + '/mo') if rate_lab else ''
+            rate_attr = '' if rate in (None, '') else ('%g' % float(rate))
+            html = (
+                '<tr class="qe-line qe-monthly-display" data-line data-kind="text" data-monthly-rate="%s">'
+                '<td class="qe-grip" draggable="true">__GRIP__</td>'
+                '<td class="qe-num"><span class="qe-line-no">%s</span></td>'
+                '<td class="qe-qty">'
                 '<input type="hidden" name="line_qty" value="%s"></td>'
                 '<td class="qe-desc"><span class="qe-readonly-name">%s</span>'
                 '%s'
@@ -3089,6 +3189,8 @@ def register(fo):
                 '<input type="hidden" name="line_sell" value="%s"></td>'
                 '<td class="qe-ext">%s</td>'
                 '<td class="qe-row-actions">'
+                '<button type="button" class="qe-convert-monthly">Convert to monthly line</button>'
+                '<button type="button" class="qe-del-row" title="Remove this row">Remove</button>'
                 '<input type="hidden" name="line_catalog_id" value="%s">'
                 '<input type="hidden" name="line_kind" value="text">'
                 '<input type="hidden" name="line_amount" value="%s">'
@@ -3100,23 +3202,26 @@ def register(fo):
                 '<input type="hidden" name="line_hours" value="">'
                 '<input type="hidden" name="line_scope" value="">'
                 '%s'
-                '</td></tr>' % (
-                    h(qty_s), h(qty_s if qty_s != '' else '0'),
+                '</td></tr>'
+            ) % (
+                    h(rate_attr),
+                    h(line_no),
+                    h(qty_s),
                     h(ln.get('name') or ''),
                     ('<div class="desc">%s</div>' % h(ln.get('description') or '')) if (ln.get('description') or '') else '',
                     h(ln.get('name') or ''), h(ln.get('description') or ''),
                     '<td class="qe-cost"></td>' if show_cost else '',
                     h(rate_lab), h(sell_s),
-                    h(rate_lab),
+                    h(ext_lab),
                     h(str(ln.get('catalog_id') or '')), h(amt_s),
                     h(ln.get('unit') or ''), h(cost_s),
                     '1' if ln.get('taxable') else '0',
                     '1' if ln.get('optional') else '0',
                     h(ln.get('item_type') or ''),
                     extra_inputs(ln))
-            )
+            return html.replace('__GRIP__', qe_drag_btn() + qe_move_btns())
 
-        def item_row(ln):
+        def item_row(ln, line_no=''):
             typ = infer_item_type(ln) or 'material'
             if typ == 'monthly' or is_monthly_line(ln):
                 typ = 'monthly'
@@ -3127,30 +3232,48 @@ def register(fo):
             sell_val = ln.get('sell')
             sell_s = ('' if sell_val in (None, '') else ('%.6g' % float(sell_val)))
             cost_val = ln.get('cost')
-            cost_s = ('' if cost_val in (None, '') else ('%g' % cost_val))
+            cost_s = cost_input_value(cost_val)
             hours_s = '' if ln.get('hours') in (None, '', 0, 0.0) else ('%g' % ln.get('hours'))
             amt_s = '' if ln.get('amount') in (None, '') else ('%g' % ln.get('amount'))
             try:
-                ext = money(round(float(qty or 0) * float(sell_val or 0), 2))
+                ext_n = money_tax(Decimal(str(qty or 0)) * Decimal(str(sell_val or 0)))
             except (TypeError, ValueError):
-                ext = money(0)
+                ext_n = 0.0
+            ext = money(ext_n)
+            if typ == 'monthly':
+                ext_cell = '<td class="qe-ext"><input class="qe-ext-input" type="number" step="0.01" min="0" value="%s" aria-label="Line total"></td>' % (
+                    ('%.2f' % ext_n) if ext_n else '')
+            else:
+                ext_cell = '<td class="qe-ext">%s</td>' % ext
             def typ_opt(val, label):
                 return '<option value="%s"%s>%s</option>' % (val, ' selected' if typ == val else '', label)
-            cost_cell = (
-                '<td class="qe-cost"><input name="line_cost" type="number" step="0.01" min="0" value="%s"></td>' % cost_s
-                if show_cost else
-                '<input type="hidden" name="line_cost" value="%s">' % cost_s
-            )
+            if typ == 'labor' and show_cost and not cost_s:
+                cost_cell = '<td class="qe-cost qe-cost-hidden"><input type="hidden" name="line_cost" value=""></td>'
+            elif show_cost:
+                cost_cell = '<td class="qe-cost"><input name="line_cost" type="number" step="0.01" min="0" value="%s"%s></td>' % (
+                    cost_s, ' aria-label="Labor cost rate"' if typ == 'labor' else '')
+            else:
+                cost_cell = '<input type="hidden" name="line_cost" value="%s">' % cost_s
+            if typ == 'monthly':
+                type_sel = '<input type="hidden" name="line_item_type" value="monthly">'
+            else:
+                type_sel = (
+                    '<select name="line_item_type" class="qe-type-sel" aria-label="Line type">'
+                    + typ_opt('material', 'Part') + typ_opt('labor', 'Labor') + typ_opt('service', 'Service')
+                    + '</select>'
+                )
             # Saved or already-filled prices must not be overwritten when cost changes.
             sell_manual = '1' if sell_s not in ('', None) else '0'
-            return (
-                '<tr class="qe-line" data-line data-kind="item">'
-                                '<td class="qe-grip">' + qe_drag_btn() + qe_move_btns() + '</td>'
+            group_typ = typ if typ in ('labor', 'service', 'monthly') else 'material'
+            html = (
+                '<tr class="qe-line" data-line data-kind="item" data-type="%s">'
+                '<td class="qe-grip" draggable="true">__GRIP__</td>'
+                '<td class="qe-num"><span class="qe-line-no">%s</span></td>'
                 '<td class="qe-qty"><input name="line_qty" type="number" step="any" min="0" value="%s"></td>'
-                '<td class="qe-desc"><textarea name="line_name" rows="1" class="qe-desc-input" placeholder="Description">%s</textarea></td>'
+                '<td class="qe-desc">%s<textarea name="line_name" rows="1" class="qe-desc-input" placeholder="Description">%s</textarea></td>'
                 '%s'
                 '<td class="qe-price"><input name="line_sell" type="number" step="any" min="0" value="%s" data-manual="%s"%s></td>'
-                '<td class="qe-ext">%s</td>'
+                '%s'
                 '<td class="qe-row-actions">'
                 '<button type="button" class="qe-toggle" aria-expanded="false">Details</button>'
                 '<button type="button" class="qe-dup-row" title="Duplicate this row">Duplicate</button>'
@@ -3165,53 +3288,68 @@ def register(fo):
                 '<label>Notes <textarea name="line_description" rows="2" placeholder="Notes">%s</textarea></label>'
                 '<label>Unit <input name="line_unit" value="%s" placeholder="ea"></label>'
                 '<label>Hours <input name="line_hours" type="number" step="any" min="0" value="%s"></label>'
-                '<label>Type <select name="line_item_type">%s%s%s%s</select></label>'
                 '<label class="qe-check"><input type="checkbox" data-taxable-box value="1"%s> Tax'
                 '<input type="hidden" name="line_taxable" value="%s"></label>'
                 '<label class="qe-check"><input type="checkbox" data-optional-box value="1"%s> Optional'
                 '<input type="hidden" name="line_optional" value="%s"></label>'
                 '<label>Area <input name="line_area" value="%s" placeholder="Area or room" data-area-box></label>'
                 '<label class="qe-check"><input type="checkbox" data-monthly-box value="1"%s> Monthly</label>'
-                '</td></tr>' % (
-                    qty_s, h(ln.get('name') or ''),
+                '</td></tr>'
+            ) % (
+                    h(group_typ),
+                    h(line_no),
+                    qty_s, type_sel, h(ln.get('name') or ''),
                     cost_cell,
-                    sell_s, sell_manual, ' placeholder="Rate / mo"' if typ == 'monthly' else '',
-                    ext, h(str(ln.get('catalog_id') or '')), h(amt_s),
+                    sell_s, sell_manual, ' placeholder="Rate"' if typ == 'monthly' else '',
+                    ext_cell, h(str(ln.get('catalog_id') or '')), h(amt_s),
                     extra_inputs({k: ln.get(k) for k in (
                         'package_group', 'package_tier', 'package_recommended',
                         'hide_qty', 'hide_price', 'hide_lines', 'section_total_only',
                         'bundle_parent')}, skip=('line_area',)),
                     h(ln.get('description') or ''),
                     h(ln.get('unit') or ''), hours_s,
-                    typ_opt('material', 'Product'), typ_opt('labor', 'Labor'),
-                    typ_opt('service', 'Service'), typ_opt('monthly', 'Monthly'),
                     ' checked' if taxable == '1' else '', taxable,
                     ' checked' if optional == '1' else '', optional,
                     h(ln.get('area') or ''),
                     ' checked' if typ == 'monthly' else '')
-            )
+            return html.replace('__GRIP__', qe_drag_btn() + qe_move_btns())
 
-        def table_head():
+        def table_head(price_label='Unit price'):
             return (
                 '<thead><tr>'
                 '<th class="qe-grip"></th>'
+                '<th class="qe-num">#</th>'
                 '<th class="qe-qty" data-col="qty">Qty<span class="qe-col-resizer" data-col="qty"></span></th>'
                 '<th class="qe-desc" data-col="desc">Description<span class="qe-col-resizer" data-col="desc"></span></th>'
                 + ('<th class="qe-cost" data-col="cost">Cost<span class="qe-col-resizer" data-col="cost"></span></th>' if show_cost else '') +
-                '<th class="qe-price" data-col="price">Unit price<span class="qe-col-resizer" data-col="price"></span></th>'
+                '<th class="qe-price" data-col="price">%s<span class="qe-col-resizer" data-col="price"></span></th>'
                 '<th class="qe-ext" data-col="ext">Total<span class="qe-col-resizer" data-col="ext"></span></th>'
-                '<th class="qe-row-actions"></th>'
+                '<th class="qe-row-actions">Actions</th>'
                 '</tr></thead>'
-            )
+            ) % (price_label,)
 
-        def section_block(sec, open_first=False):
+        def section_block(sec, open_first=False, sec_no=1):
             br = section_breakdown(sec, selected=None, tax_rate=trate / 100.0 if trate > 1 else trate,
                                    manual_quote_tax=has_manual_tax_lines(lines), lines=lines)
             name = sec.get('name') or 'Section'
             hidden = ''.join(hidden_row(e['line']) for e in (sec.get('tax_lines') or []))
             if sec.get('subtotal_line'):
                 hidden += hidden_row(sec['subtotal_line'])
-            body_rows = ''.join(item_row(ln) for ln in (sec.get('items') or []) if (ln.get('kind') or 'item') in ('item', '', 'monthly'))
+            items = [ln for ln in (sec.get('items') or []) if (ln.get('kind') or 'item') in ('item', '', 'monthly')]
+            grouped = group_lines_by_type(items)
+            body_parts = []
+            line_i = 0
+            for gtyp in LINE_GROUP_ORDER:
+                grows = grouped.get(gtyp) or []
+                if not grows:
+                    continue
+                body_parts.append(
+                    '<tr class="qe-group-head" data-group="%s"><td class="qe-group-label">%s</td></tr>'
+                    % (gtyp, LINE_GROUP_LABELS[gtyp]))
+                for ln in grows:
+                    line_i += 1
+                    body_parts.append(item_row(ln, '%d.%d' % (sec_no, line_i)))
+            body_rows = ''.join(body_parts)
             notes = ''.join(hidden_row(ln) if (ln.get('kind') or '') not in ('item', '', 'monthly') else ''
                             for ln in (sec.get('items') or []))
             header = sec.get('header') or {}
@@ -3222,12 +3360,14 @@ def register(fo):
             def tier_opt(val, label):
                 return '<option value="%s"%s>%s</option>' % (val, ' selected' if tier == val else '', label)
             hours_sum = 0.0
-            for ln in (sec.get('items') or []):
+            for ln in items:
+                if line_group_type(ln) != 'labor':
+                    continue
                 try:
-                    hours_sum += float(ln.get('hours') or 0)
+                    hours_sum += float(ln.get('qty') or 0)
                 except (TypeError, ValueError):
                     pass
-            hrs_lab = ('%g' % hours_sum) if hours_sum else '0'
+            hrs_lab = ('%g' % hours_sum) if hours_sum else ''
             return (
                 '<details class="qe-sec%s"%s>'
                 '<summary class="qe-sec-head">'
@@ -3261,8 +3401,6 @@ def register(fo):
                 '</span></div>'
                 '<div class="qe-sec-meta">'
                 '<span class="qe-count">%s</span>'
-                '<span class="qe-mat">Product %s</span>'
-                '<span class="qe-lab">Labor %s</span>'
                 '%s'
                 '<span class="qe-sec-tax">Tax %s</span>'
                 '<b class="qe-sec-total">%s</b>'
@@ -3298,9 +3436,12 @@ def register(fo):
                     '1' if header.get('hide_lines') else '0',
                     '1' if header.get('section_total_only') else '0',
                     '%d item%s' % (br['count'], '' if br['count'] == 1 else 's'),
-                    money(br['materials']),
-                    money(money_tax(float(br['labor'] or 0) + float(br['services'] or 0))),
-                    ('<span class="qe-hrs">Hrs %s</span>' % hrs_lab) if hours_sum else '',
+                    ''.join(filter(None, [
+                        '<span class="qe-mat">Parts %s</span>' % money(br['materials']) if br['materials'] else '<span class="qe-mat" hidden>Parts $0.00</span>',
+                        '<span class="qe-lab">Labor %s</span>' % money(br['labor']) if br['labor'] else '<span class="qe-lab" hidden>Labor $0.00</span>',
+                        ('<span class="qe-hrs">Hours %s</span>' % hrs_lab) if hours_sum else '<span class="qe-hrs" hidden></span>',
+                        '<span class="qe-svc">Services %s</span>' % money(br['services']) if br['services'] else '<span class="qe-svc" hidden>Services $0.00</span>',
+                    ])),
                     money(br['tax']), money(br['total']),
                     ('<label class="qe-sec-opt" onclick="event.stopPropagation()">'
                      '<input type="checkbox" data-section-optional value="1" checked> Optional</label>')
@@ -3314,35 +3455,79 @@ def register(fo):
                     ' checked' if (header.get('section_total_only') or header.get('hide_lines')) else '',
                     table_head(), body_rows, hidden, notes)
 
-        def after_block(eid, title, rows, note):
+        def after_block(eid, title, rows, note, sec_no=None):
+            n = [0]
             def after_row(e):
                 ln = e['line']
                 kind = ln.get('kind') or 'item'
+                no = ''
+                if sec_no and (is_monthly_text_line(ln) or kind in ('item', '', 'monthly')):
+                    n[0] += 1
+                    no = '%d.%d' % (sec_no, n[0])
                 if is_monthly_text_line(ln):
-                    return monthly_display_row(ln)
+                    return monthly_display_row(ln, no)
                 if kind in ('item', '', 'monthly'):
-                    return item_row(ln)
+                    return item_row(ln, no)
                 return hidden_row(ln)
-            body = ''.join(after_row(e) for e in rows)
+            if eid == 'qe-monthly':
+                body = ''.join(after_row(e) for e in rows)
+            else:
+                vis, other = [], []
+                for e in rows:
+                    ln = e['line']
+                    kind = ln.get('kind') or 'item'
+                    if (not is_monthly_text_line(ln)) and kind in ('item', '', 'monthly') and line_group_type(ln) != 'monthly':
+                        vis.append(e)
+                    else:
+                        other.append(e)
+                groups = {k: [] for k in LINE_GROUP_ORDER}
+                for e in vis:
+                    groups[line_group_type(e['line'])].append(e)
+                parts = []
+                for gtyp in LINE_GROUP_ORDER:
+                    grows = groups[gtyp]
+                    if not grows:
+                        continue
+                    parts.append(
+                        '<tr class="qe-group-head" data-group="%s"><td class="qe-group-label">%s</td></tr>'
+                        % (gtyp, LINE_GROUP_LABELS[gtyp]))
+                    parts.extend(after_row(e) for e in grows)
+                parts.extend(after_row(e) for e in other)
+                body = ''.join(parts)
             return (
                 '<details class="qe-sec" id="%s">'
                 '<summary class="qe-sec-head"><button type="button" class="qe-sec-fold" title="Expand or collapse section" aria-label="Expand or collapse section"></button><span class="qe-sec-slot" aria-hidden="true"></span><div class="qe-sec-title"><b>%s</b></div>'
                 '<div class="qe-sec-meta"><span class="muted">%s</span></div></summary>'
                 '<div class="qe-sec-body"><table class="qe-table">%s<tbody>%s</tbody></table>'
                 '<button type="button" class="qe-add-line">+ Add line</button></div></details>' % (
-                    eid, title, note, table_head(), body)
+                    eid, title, note,
+                    table_head('Rate / mo' if eid == 'qe-monthly' else 'Unit price'),
+                    body)
             )
 
         sections, after = section_groups(lines)
         if not sections:
             sections = [{'name': 'Section', 'items': [ln for ln in lines if (ln.get('kind') or 'item') in ('item', '') and not is_after_total_line(ln)],
                          'indexes': [], 'tax_lines': [], 'subtotal_line': None, 'header': {'name': 'Section'}}]
-        sec_html = ''.join(section_block(sec, open_first=True) for i, sec in enumerate(sections))
+        sec_html = ''.join(section_block(sec, open_first=True, sec_no=i + 1) for i, sec in enumerate(sections))
         mon_after = [e for e in after if is_monthly_line(e['line'])]
         opt_after = [e for e in after if not is_monthly_line(e['line'])]
+        def _count_visible(rows):
+            n = 0
+            for e in rows:
+                ln = e['line']
+                kind = ln.get('kind') or 'item'
+                if is_monthly_text_line(ln) or kind in ('item', '', 'monthly'):
+                    n += 1
+            return n
+        next_no = len(sections) + 1
+        opt_no = next_no if _count_visible(opt_after) else None
+        if opt_no:
+            next_no += 1
+        mon_no = next_no if _count_visible(mon_after) else None
         after_html = (
-            after_block('qe-after', 'Options', opt_after, 'Not included in the total unless the client ticks them')
-            + after_block('qe-monthly', 'Monthly', mon_after, 'Billed separately. Not included in the job total or deposit')
+            after_block('qe-after', 'Options', opt_after, 'Not included in the total unless the client ticks them', opt_no)
+            + after_block('qe-monthly', 'Monthly', mon_after, 'Billed separately. Not included in the job total or deposit', mon_no)
         )
 
         fav_chips = ''
@@ -3881,6 +4066,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;overflow-w
 .brand{font-weight:800;font-size:1.15rem;letter-spacing:-.02em}
 .muted{color:#6b6d60}
 .meta{text-align:right;font-size:.95rem;line-height:1.45}
+.ln-no{display:inline-block;min-width:2.2em;margin-right:.55em;color:#555;font-variant-numeric:tabular-nums;font-weight:650;font-size:.9rem;letter-spacing:.01em}
+tr.kind-grouphead td{font-size:.78rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#555;background:transparent;border-bottom:1px solid #e6e6df;padding-top:16px}
+tr.kind-grouphead td.qty,tr.kind-grouphead td.rate,tr.kind-grouphead td.amt{width:auto}
 h1{font-size:1.7rem;margin:8px 0 4px;letter-spacing:-.03em}
 h2{font-size:1.05rem;color:var(--heading);margin:22px 0 8px;border-bottom:2px solid var(--accent);padding-bottom:4px}
 .card{background:#fff;border:1px solid #ecece6;border-radius:14px;padding:16px 18px;margin:10px 0}
@@ -3921,6 +4109,9 @@ details.terms summary::-webkit-details-marker{display:none}
   .est-table{table-layout:auto;border-collapse:collapse}
   .est-table thead{display:none}
   .est-table tbody,.est-table{display:block;width:100%}
+  .est-table tr.kind-grouphead{display:block;width:100%;padding:12px 0 4px;border:0;background:transparent}
+  .est-table tr.kind-grouphead td{display:block;width:100%;border:0;padding:0}
+  .est-table tr.kind-grouphead td.qty,.est-table tr.kind-grouphead td.rate,.est-table tr.kind-grouphead td.amt{display:none}
   .est-table tr.kind-item,.est-table tr.kind-text,.est-table tr.kind-group{
     display:block;width:100%;padding:14px 0;border-bottom:1px solid #eee;background:transparent
   }
@@ -4040,12 +4231,16 @@ details.terms summary::-webkit-details-marker{display:none}
 {% endif %}
 {% macro item_rows(items, allow_tick, as_monthly) %}
 {% for ln in items %}
+{% if ln._group_head %}
+<tr class="kind-grouphead"><td class="item">{{ ln.group_label }}</td><td class="qty"></td><td class="rate"></td><td class="amt"></td></tr>
+{% else %}
 <tr class="kind-{{ ln.kind or 'item' }}">
-<td class="item">{% if allow_tick and ln.optional and not accepted and (ln.kind or 'item') == 'item' %}<label class="addon-lab"><input type="checkbox" name="addon" value="{{ ln.idx }}" form="est-form" {% if ln.idx in selected %}checked{% endif %} onchange="foTot()"> <span class="ln-name">{{ ln.name }}</span> <em class="addon-tag">Option</em></label>{% else %}<span class="ln-name">{{ ln.name }}</span>{% if ln.optional %} <em class="addon-tag">Option</em>{% endif %}{% if as_monthly or ln.monthly %}<em class="addon-tag">Monthly</em>{% endif %}{% endif %}{% if ln.description and ln.description != ln.name %}<div class="desc">{{ ln.description }}</div>{% endif %}{% if (ln.kind or 'item') == 'item' or ln.monthly %}<div class="ln-foot"><span class="ln-meta">{{ ln.qty_rate_label }}</span><span class="ln-amt">{{ ln.amount_label }}</span></div>{% endif %}</td>
+<td class="item">{% if ln.line_no %}<span class="ln-no">{{ ln.line_no }}</span> {% endif %}{% if allow_tick and ln.optional and not accepted and (ln.kind or 'item') == 'item' %}<label class="addon-lab"><input type="checkbox" name="addon" value="{{ ln.idx }}" form="est-form" {% if ln.idx in selected %}checked{% endif %} onchange="foTot()"> <span class="ln-name">{{ ln.name }}</span> <em class="addon-tag">Option</em></label>{% else %}<span class="ln-name">{{ ln.name }}</span>{% if ln.optional %} <em class="addon-tag">Option</em>{% endif %}{% if as_monthly or ln.monthly %}<em class="addon-tag">Monthly</em>{% endif %}{% endif %}{% if ln.description and ln.description != ln.name %}<div class="desc">{{ ln.description }}</div>{% endif %}{% if (ln.kind or 'item') == 'item' or ln.monthly %}<div class="ln-foot"><span class="ln-meta">{{ ln.qty_rate_label }}</span><span class="ln-amt">{{ ln.amount_label }}</span></div>{% endif %}</td>
 <td class="qty">{{ ln.qty_label }}</td>
 <td class="rate">{% if ln.show_rate %}{{ ln.amount_label if (as_monthly or ln.monthly) and ln.amount_label else money(ln.rate) }}{% endif %}</td>
 <td class="amt" data-amt="{{ ln.amt_value }}" data-kind="{{ ln.kind }}" data-taxable="{{ 1 if ln.taxable else 0 }}" data-monthly="{{ 1 if as_monthly or ln.monthly else 0 }}">{{ ln.amount_label }}</td>
 </tr>
+{% endif %}
 {% endfor %}
 {% endmacro %}
 {% if pick_err %}<div class="prop-pick-err">Pick one package before you sign.</div>{% endif %}

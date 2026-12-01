@@ -492,7 +492,7 @@ class QuoteTests(unittest.TestCase):
         self.assertNotIn('data-section-optional', editor)
         self.assertIn('Add optional section', editor)
         self.assertIn('Add monthly item', editor)
-        self.assertIn('Product ', editor)
+        self.assertIn('Parts ', editor)
         self.assertNotIn('Mat $', editor)
         self.assertNotIn('Svc $', editor)
         self.assertIn('id="qe-total">' + quote.money(totals['total']), editor)
@@ -579,7 +579,7 @@ class QuoteTests(unittest.TestCase):
         conn.commit(); conn.close()
         editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
         self.assertEqual(editor.count('data-section-optional'), 1)
-        self.assertIn('Product ', editor)
+        self.assertIn('Parts ', editor)
         self.assertIn('Labor ', editor)
         self.assertNotIn('Mat $', editor)
         self.assertNotIn('Hrs 0', editor)
@@ -1106,7 +1106,7 @@ class QuoteTests(unittest.TestCase):
         expand = editor.split('class="qe-expand"', 1)[1].split('</td>', 1)[0]
         self.assertIn('name="line_description"', expand)
         self.assertIn('Indoor camera notes', expand)
-        grip = editor.split('class="qe-grip"', 1)[1].split('</td>', 1)[0]
+        grip = editor.split('<td class="qe-grip"', 1)[1].split('</td>', 1)[0]
         self.assertIn('class="qe-up"', grip)
         self.assertNotIn('>Up</button>', grip)
         self.assertIn('aria-label="Move up"', grip)
@@ -1334,7 +1334,213 @@ class QuoteTests(unittest.TestCase):
         self.assertNotIn('· 1</li>', client)
         self.assertIn('Labor <b>$450.00</b>', client)
 
+    def test_editor_grid_alignment_monthly_and_defaults(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Align Co')
+        row, err = quote.save_quote(conn, {
+            'title': 'Align and monthly', 'company_id': co['id'],
+            'lines': [
+                {'name': 'Video', 'kind': 'group'},
+                {'name': 'Dome', 'qty': 2, 'cost': 180, 'sell': 325, 'taxable': True, 'item_type': 'material'},
+                {'name': 'Labor aim', 'qty': 2, 'cost': 0, 'sell': 185, 'taxable': False, 'item_type': 'labor'},
+                {'name': 'Remote monitoring', 'qty': 1, 'cost': '', 'sell': 49, 'taxable': False,
+                 'item_type': 'monthly', 'unit': 'mo'},
+                {'name': 'Brivo Mobile Pass', 'kind': 'text', 'qty': 0, 'cost': 0, 'sell': 0,
+                 'description': 'Access licenses at $45.75/mo. Billed separately each month.'},
+            ],
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        tok = quote.ensure_token(conn, row['id'])['token']
+        conn.commit(); conn.close()
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        self.assertIn('>Actions</th>', editor)
+        self.assertIn('data-col="cost">Cost', editor)
+        self.assertIn('class="qe-num"', editor)
+        self.assertIn('class="qe-line-no">1.1</span>', editor)
+        self.assertIn('class="qe-line-no">1.2</span>', editor)
+        self.assertIn('class="qe-line-no">2.1</span>', editor)
+        self.assertIn('class="qe-line-no">2.2</span>', editor)
+        # Header cells match row cells (expand stays hidden and is not a column).
+        import re
+        table = editor.split('id="qe-monthly"', 1)[0]
+        # first item table is in the Video section
+        head = re.search(r'<thead><tr>(.*?)</tr></thead>', table, re.S).group(1)
+        ths = re.findall(r'<th class="([^"]+)"', head)
+        # first item row
+        tr = re.search(r'<tr class="qe-line" data-line data-kind="item"[^>]*>(.*?)</tr>', table, re.S).group(1)
+        tds = re.findall(r'<td class="([^"]+)"', tr)
+        tds_cols = [c for c in tds if c != 'qe-expand']
+        self.assertEqual(ths, tds_cols)
+        # Null/zero cost renders blank, a real catalog cost stays filled.
+        labor = editor.split('Labor aim', 1)[1].split('</tr>', 1)[0]
+        self.assertIn('name="line_cost"', labor)
+        self.assertRegex(labor, r'name="line_cost"[^>]*value=""')
+        self.assertNotRegex(labor, r'name="line_cost"[^>]*value="0"')
+        dome = editor.split('Dome', 1)[1].split('</tr>', 1)[0]
+        self.assertIn('value="180"', dome)
+        # Display-only monthly text is not auto-converted and shows no qty.
+        self.assertIn('data-kind="text"', editor)
+        self.assertIn('Convert to monthly line', editor)
+        mon = editor.split('id="qe-monthly"', 1)[1]
+        self.assertIn('Brivo Mobile Pass', mon)
+        import re as _re
+        brivo_tr = _re.search(r'<tr class="qe-line qe-monthly-display"[^>]*>.*?</tr>', mon, _re.S)
+        self.assertIsNotNone(brivo_tr)
+        brivo = brivo_tr.group(0)
+        self.assertIn('Brivo Mobile Pass', brivo)
+        self.assertNotIn('qe-readonly">0', brivo)
+        qty_inp = _re.search(r'<input type="hidden" name="line_qty" value="([^"]*)">', brivo)
+        self.assertIsNotNone(qty_inp)
+        self.assertEqual(qty_inp.group(1), '')
+        self.assertIn('Rate / mo', mon)
+        self.assertIn('qe-ext-input', mon)
+        self.assertIn('$45.75/mo', mon)
+        _root = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(_root, 'static', 'quote-editor.js')) as _f: js = _f.read()
+        with open(os.path.join(_root, 'static', 'quote-editor.css')) as _f: css = _f.read()
+        self.assertIn("fieldops-qe-grid:v2:", js)
+        self.assertNotIn("return 'fieldops-qe-grid:' +", js)
+        self.assertIn('--qe-col-qty:48px', css)
+        self.assertIn('--qe-col-cost:80px', css)
+        self.assertIn('--qe-col-price:80px', css)
+        self.assertIn('--qe-col-actions:13rem', css)
+        self.assertNotIn('--qe-col-actions:max-content', css)
+        # Headers stay visible at 800px; labeled reflow starts at 700px.
+        self.assertIn('@media(max-width:700px)', css)
+        self.assertIn('content:"Qty"', css)
+        self.assertNotIn('.qe-table thead{display:none}', css.replace('.qe-form .qe-table thead{display:none !important}', ''))
+        self.assertIn('function convertMonthlyTextRow', js)
+        self.assertIn('qe-drop-line', js)
+        self.assertIn('function renumberLines', js)
+        # Half-up line amounts: 3 x 5.835 = 17.505 -> 17.51, not banker's 17.50.
+        self.assertEqual(quote.line_amount({'qty': 3, 'sell': 5.835, 'kind': 'item'}), 17.51)
+        self.assertEqual(quote.cost_input_value(0), '')
+        self.assertEqual(quote.cost_input_value(None), '')
+        self.assertEqual(quote.cost_input_value(180), '180')
+        # Estimator sees the same columns.
+        add = self.c.post('/users', data={
+            'name': 'Quinn Estimator', 'role': 'estimator', 'password': 'Estimator9!q',
+        }, follow_redirects=True)
+        self.assertIn('User added', add.get_data(as_text=True))
+        self.c.get('/logout')
+        self.login('Quinn Estimator', 'Estimator9!q')
+        est = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        self.assertIn('has-cost', est)
+        self.assertIn('data-col="cost">Cost', est)
+        self.assertIn('>Actions</th>', est)
+        self.assertIn('Convert to monthly line', est)
+        self.assertIn('class="qe-line-no">1.1</span>', est)
+        self.c.get('/logout')
+        self.login()
+        prop = self.c.get('/q/' + tok).get_data(as_text=True)
+        printed = self.c.get('/q/' + tok + '/print').get_data(as_text=True)
+        self.assertIn('class="ln-no">1.1</span>', prop)
+        self.assertIn('class="ln-no">1.2</span>', prop)
+        self.assertIn('class="ln-no">2.1</span>', prop)
+        self.assertIn('class="ln-no">1.1</span>', printed)
+        self.assertNotIn('line_cost', prop)
+
+    def test_grouping_preserves_q107_style_totals(self):
+        self.login()
+        conn = fo.get_db()
+        co = plat.upsert_company(conn, 'Group Totals Co')
+        lines = [
+            {'name': 'Video Surveillance', 'kind': 'group',
+             'scope': 'Cover aisles, docks, and the office entry.'},
+            {'name': '4MP dome camera', 'qty': 8, 'cost': 180, 'sell': 325, 'taxable': True, 'item_type': 'material', 'unit': 'ea'},
+            {'name': '16-channel NVR', 'qty': 1, 'cost': 900, 'sell': 1450, 'taxable': True, 'item_type': 'material', 'unit': 'ea'},
+            {'name': 'Camera install and aim', 'qty': 8, 'cost': 0, 'sell': 185, 'taxable': False, 'item_type': 'labor', 'unit': 'ea'},
+            {'name': 'Trip charge', 'qty': 1, 'cost': 0, 'sell': 95, 'taxable': False, 'item_type': 'service', 'unit': 'trip'},
+            {'name': 'Access control', 'kind': 'group',
+             'scope': 'Card access at the warehouse man door.'},
+            {'name': 'Door reader', 'qty': 4, 'cost': 140, 'sell': 295, 'taxable': True, 'item_type': 'material', 'unit': 'ea'},
+            {'name': 'Access install', 'qty': 1, 'cost': 0, 'sell': 1200, 'taxable': False, 'item_type': 'labor', 'unit': 'lot'},
+            {'name': 'Remote monitoring', 'qty': 1, 'cost': 0, 'sell': 49, 'taxable': False, 'item_type': 'monthly', 'unit': 'mo'},
+        ]
+        before = quote.quote_totals(lines, tax_rate=8.25)
+        grouped = []
+        for typ in quote.LINE_GROUP_ORDER:
+            grouped.extend(quote.group_lines_by_type(lines).get(typ) or [])
+        # Grouping reorders item lines only; totals must not change.
+        after_order = []
+        for ln in lines:
+            if (ln.get('kind') or 'item') not in ('item', '', 'monthly') or quote.is_monthly_line(ln):
+                after_order.append(ln)
+        # rebuild in section order with items grouped inside each section
+        rebuilt = []
+        bucket = []
+        def flush():
+            if not bucket:
+                return
+            for typ in quote.LINE_GROUP_ORDER:
+                rebuilt.extend(quote.group_lines_by_type(bucket).get(typ) or [])
+            bucket.clear()
+        for ln in lines:
+            kind = ln.get('kind') or 'item'
+            if kind == 'group':
+                flush()
+                rebuilt.append(ln)
+            elif quote.is_monthly_line(ln):
+                flush()
+                rebuilt.append(ln)
+            else:
+                bucket.append(ln)
+        flush()
+        after = quote.quote_totals(rebuilt, tax_rate=8.25)
+        self.assertEqual(before, after)
+        row, err = quote.save_quote(conn, {
+            'title': 'Q-107 style grouping', 'company_id': co['id'],
+            'tax_rate': 8.25, 'lines': lines,
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        tok = quote.ensure_token(conn, row['id'])['token']
+        conn.commit()
+        saved = quote.quote_totals(quote.lines_of(conn.execute('SELECT * FROM quotes WHERE id=?', (row['id'],)).fetchone()), tax_rate=8.25)
+        self.assertEqual(before, saved)
+        # Re-save in displayed (grouped) order, as the editor would on Save.
+        row2, err = quote.save_quote(conn, {
+            'id': row['id'], 'title': 'Q-107 style grouping', 'company_id': co['id'],
+            'tax_rate': 8.25, 'lines': rebuilt,
+        }, created_by='Roland')
+        self.assertIsNone(err)
+        conn.commit(); conn.close()
+        self.assertEqual(before, quote.quote_totals(quote.lines_of(row2), tax_rate=8.25))
+        editor = self.c.get('/quotes/%d' % row['id']).get_data(as_text=True)
+        self.assertIn('qe-group-head', editor)
+        self.assertIn('qe-group-label">Parts</td>', editor)
+        self.assertIn('qe-group-label">Labor</td>', editor)
+        self.assertIn('qe-group-label">Services</td>', editor)
+        self.assertIn('class="qe-type-sel"', editor)
+        self.assertIn('>Part</option>', editor)
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'quote-editor.css')) as _f:
+            self.assertIn('content:"Hours"', _f.read())
+        labor = editor.split('Camera install and aim', 1)[1].split('</tr>', 1)[0]
+        self.assertIn('qe-cost-hidden', labor)
+        self.assertNotIn('<label>Type <select name="line_item_type">', editor)
+        self.assertIn('Hours ', editor)
+        self.assertIn('Parts ', editor)
+        prop = self.c.get('/q/' + tok).get_data(as_text=True)
+        printed = self.c.get('/q/' + tok + '/print').get_data(as_text=True)
+        self.assertIn('kind-grouphead', prop)
+        self.assertIn('Parts', prop)
+        self.assertIn('Labor', prop)
+        self.assertIn('Services', prop)
+        self.assertNotIn('line_cost', prop)
+        self.assertIn('kind-grouphead', printed)
+        self.assertIn('Product <b>', prop)
+        self.assertIn('Labor <b>', prop)
+        self.assertIn('id="sub">', prop)
+        self.assertIn('id="tax">', prop)
+        self.assertIn('id="tot">', prop)
+        # Monthly stays out of job groups.
+        mon = editor.split('id="qe-monthly"', 1)[1]
+        job = editor.split('id="qe-monthly"', 1)[0]
+        self.assertIn('Remote monitoring', mon)
+        self.assertNotIn('Remote monitoring', job)
+
     def test_monthly_text_rows_show_in_editor_monthly_table(self):
+
 
 
 
