@@ -3564,7 +3564,8 @@ def register(fo):
         )
         vuntil = (vals.get('valid_until') or add_days(qdate, VALID_DAYS) or add_days(today, VALID_DAYS))[:10]
         try:
-            trate = float(vals.get('tax_rate') or tax_rate_percent(DEFAULT_TAX_RATE))
+            _tr = vals.get('tax_rate')
+            trate = float(_tr) if _tr not in (None, '') else tax_rate_percent(DEFAULT_TAX_RATE)
         except (TypeError, ValueError):
             trate = tax_rate_percent(DEFAULT_TAX_RATE)
         templates = get_text_templates(conn)
