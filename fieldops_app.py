@@ -2099,6 +2099,9 @@ def init_db():
     conn.execute('''CREATE TABLE IF NOT EXISTS time_punches (
         id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, sub TEXT, in_at TEXT, in_lat REAL, in_lng REAL, in_acc REAL, in_ft REAL, in_flag TEXT,
         out_at TEXT, out_lat REAL, out_lng REAL, out_acc REAL, out_ft REAL, out_flag TEXT, minutes INTEGER DEFAULT 0, edit_note TEXT, edited_by TEXT, edited_at TEXT)''')
+    conn.execute('''CREATE TABLE IF NOT EXISTS time_punch_deletions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, punch_id INTEGER, punch_json TEXT,
+        deleted_by TEXT, deleted_at TEXT, reason TEXT)''')
     conn.execute('''CREATE TABLE IF NOT EXISTS daily_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, log_date TEXT, author TEXT, work_done TEXT, crew TEXT, hours REAL, materials TEXT, issues TEXT, weather TEXT,
         photos TEXT, created_at TEXT, updated_at TEXT, UNIQUE(job_id, log_date))''')
@@ -5911,7 +5914,8 @@ input,select{width:100%;padding:12px;border:1px solid #ddd;border-radius:10px;fo
 <div>In: {{ p.in_local }}{% if p.in_dist %} &middot; {{ p.in_dist }} from site{% endif %}{% if p.in_flag %} <span class="flag">{{ p.in_flag }}</span>{% endif %}</div>
 <div>Out: {{ p.out_local or '-' }}{% if p.out_dist %} &middot; {{ p.out_dist }} from site{% endif %}{% if p.out_flag %} <span class="flag">{{ p.out_flag }}</span>{% endif %}</div>
 {% if p.edit_note %}<div class="muted">Edited by {{ p.edited_by }} {{ p.edited_local }}: {{ p.edit_note }}</div>{% endif %}
-<details><summary>Edit</summary><form method="post" action="/timelog/edit/{{ p.id }}"><input type="hidden" name="back" value="{{ job }}"><label>In</label><input type="datetime-local" name="in_at" value="{{ p.in_val }}" required><label>Out</label><input type="datetime-local" name="out_at" value="{{ p.out_val }}"><label>Why (required)</label><input name="note" required maxlength="300" placeholder="Forgot to clock out"><button class="btn gold" type="submit">Save Change</button></form></details></div>
+<details><summary>Edit</summary><form method="post" action="/timelog/edit/{{ p.id }}"><input type="hidden" name="back" value="{{ job }}"><label>In</label><input type="datetime-local" name="in_at" value="{{ p.in_val }}" required><label>Out</label><input type="datetime-local" name="out_at" value="{{ p.out_val }}"><label>Why (required)</label><input name="note" required maxlength="300" placeholder="Forgot to clock out"><button class="btn gold" type="submit">Save Change</button></form></details>
+<form method="post" action="/timelog/delete/{{ p.id }}" onsubmit="return confirm('Delete this time entry? Hours come off the timesheet.');"><input type="hidden" name="back" value="{{ job }}"><label>Reason (optional)</label><input name="reason" maxlength="300" placeholder="Entered on the wrong job"><button class="btn" type="submit">Delete</button></form></div>
 {% else %}<div class="job muted">No clock ins yet.</div>{% endfor %}</body></html>"""
 
 @app.route('/timelog')
@@ -5969,6 +5973,34 @@ def timelog_edit(pid):
     if row: add_hours_for(conn, row, p['sub'], mins-(p['minutes'] or 0))
     conn.commit(); conn.close()
     return timelog_page(msg='Saved. Hours updated.')
+
+def ensure_time_punch_deletions(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS time_punch_deletions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, punch_id INTEGER, punch_json TEXT,
+        deleted_by TEXT, deleted_at TEXT, reason TEXT)""")
+
+@app.route('/timelog/delete/<int:pid>', methods=['POST'])
+def timelog_delete(pid):
+    if not is_office(): return ('',403)
+    reason=(request.form.get('reason') or '').strip()[:300]
+    conn=get_db(); ensure_time_punch_deletions(conn)
+    p=conn.execute('SELECT * FROM time_punches WHERE id=?',(pid,)).fetchone()
+    if not p: conn.close(); return ('',404)
+    job_row=None
+    if p['job_id']:
+        job_row=conn.execute('SELECT * FROM jobs WHERE id=?',(p['job_id'],)).fetchone()
+        if job_row is not None:
+            jorg=job_row['org_id'] if 'org_id' in job_row.keys() else None
+            if jorg is not None and int(jorg)!=int(current_org_id()):
+                conn.close(); return ('',404)
+    conn.execute(
+        'INSERT INTO time_punch_deletions (punch_id,punch_json,deleted_by,deleted_at,reason) VALUES (?,?,?,?,?)',
+        (p['id'], json.dumps(dict(p), default=str), me(), datetime.utcnow().isoformat(timespec='seconds'), reason))
+    if job_row:
+        add_hours_for(conn, job_row, p['sub'], -(p['minutes'] or 0))
+    conn.execute('DELETE FROM time_punches WHERE id=?',(pid,))
+    conn.commit(); conn.close()
+    return timelog_page(msg='Deleted the time entry. Hours came off the timesheet.')
 
 FIELD_HEAD = """<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ title }}</title>
 <style>*{box-sizing:border-box}body{font-family:-apple-system,Arial,sans-serif;background:#fff;color:#111;max-width:700px;margin:auto;padding:12px;font-size:1.05rem}h2{color:var(--accent);text-align:center;margin:8px 0}
