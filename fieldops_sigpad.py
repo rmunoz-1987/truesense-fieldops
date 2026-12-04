@@ -17,8 +17,17 @@ function foBindSigPad(canvas, opts){
     if(submit)submit.disabled=!inked;
     if(typeof opts.onChange==="function")opts.onChange(inked);
   }
-  function size(){
+  function contentRect(){
     var r=canvas.getBoundingClientRect();
+    var cs=getComputedStyle(canvas);
+    var bl=parseFloat(cs.borderLeftWidth)||0,bt=parseFloat(cs.borderTopWidth)||0;
+    var br=parseFloat(cs.borderRightWidth)||0,bb=parseFloat(cs.borderBottomWidth)||0;
+    var pl=parseFloat(cs.paddingLeft)||0,pt=parseFloat(cs.paddingTop)||0;
+    var pr=parseFloat(cs.paddingRight)||0,pb=parseFloat(cs.paddingBottom)||0;
+    return {left:r.left+bl+pl,top:r.top+bt+pt,width:Math.max(1,r.width-bl-br-pl-pr),height:Math.max(1,r.height-bt-bb-pt-pb)};
+  }
+  function size(){
+    var r=contentRect();
     var dpr=window.devicePixelRatio||1;
     var cssW=Math.max(1,r.width), cssH=Math.max(1,r.height||160);
     canvas.width=Math.round(cssW*dpr);
@@ -30,7 +39,7 @@ function foBindSigPad(canvas, opts){
     ctx.strokeStyle="#111";
   }
   function pt(e){
-    var r=canvas.getBoundingClientRect();
+    var r=contentRect();
     return [e.clientX-r.left,e.clientY-r.top];
   }
   canvas.style.touchAction="none";

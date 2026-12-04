@@ -2261,7 +2261,7 @@ body.office #home .job{border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.04),0
 .mp-tools{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}.mp-tools button,.mp-b button{padding:14px 4px;border:2px solid var(--border);border-radius:10px;background:#fff;font-weight:700;font-size:1rem;color:var(--text)}.mp-tools button.on{border-color:var(--text);background:#fbfaf0}
 .mp-b{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0}.mp-addr{display:inline-block;background:#111;color:#fff;font-weight:700;font-size:12px;padding:3px 6px;border-radius:6px;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis;transform:translate(-50%,-100%);position:relative;top:-6px}.mp-addr:after{content:'';position:absolute;left:50%;bottom:-6px;margin-left:-6px;border:6px solid transparent;border-bottom:0;border-top-color:#111}
 .mp-seg{background:rgba(0,0,0,.7);color:#fff;font-weight:700;font-size:12px;padding:2px 5px;border-radius:6px;white-space:nowrap}
-#sk{position:fixed;inset:0;background:#fff;z-index:50;overflow:auto;padding:10px}#sk.hidden{display:none}
+#sk{position:fixed;inset:0;background:#fff;z-index:50;overflow:auto;padding:10px}#sk.hidden{display:none}#sk-frame{display:block;margin:0 auto;border:2px solid #ccc;background:#fff;width:fit-content;max-width:100%;line-height:0}#sk-c{display:block;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;background:#fff;cursor:crosshair;border:0}
 .sk-tools{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:6px}.sk-tools button{padding:14px 2px;border:2px solid var(--border);border-radius:10px;background:#fff;font-weight:700;font-size:.95rem;color:var(--text)}.sk-tools button.on{border-color:var(--text);background:#fbfaf0}
 
 canvas{touch-action:none;-webkit-user-select:none;user-select:none;border:2px dashed var(--border);border-radius:10px;background:#fafafa;width:100%;height:160px}
@@ -2455,7 +2455,7 @@ estList('est-follow',d.followups,'No follow-ups due.');
 <button class="big-btn gray" onclick="mapClose()">Close Map</button></div>
 <div id="sk" class="hidden"><div style="font-weight:800;font-size:1.3rem;text-align:center;margin-bottom:6px">Draw Plan</div>
 <div class="sk-tools"><button data-t="pen" onclick="skTool(this.dataset.t)">Draw</button><button data-t="line" onclick="skTool(this.dataset.t)">Line</button><button data-t="erase" onclick="skTool(this.dataset.t)">Eraser</button><button data-t="text" onclick="skTool(this.dataset.t)">Room Label</button><button onclick="skUndo()">Undo</button></div>
-<canvas id="sk-c" width="1200" height="900" style="height:auto;max-height:70vh;object-fit:contain;border:2px solid #ccc;border-style:solid"></canvas>
+<div id="sk-frame"><canvas id="sk-c" width="1200" height="900" style="touch-action:none" draggable="false" aria-label="Floor plan drawing"></canvas></div>
 <div id="sk-hint" class="muted" style="text-align:center;font-size:1.05rem"></div>
 <div class="row"><button class="big-btn gray" onclick="skClose()">Cancel</button><button class="big-btn green" onclick="skSave()">Save Plan</button></div></div>
 </div>
@@ -2860,24 +2860,52 @@ function devDelete(){const d=currentJob.devices.find(k=>k.id===devSel);if(!d||!c
 async function devPhoto(inp){if(!inp.files.length||!devSel)return;const fd=new FormData();fd.append('photo',inp.files[0]);inp.value='';
 const r=await fetch('/api/jobs/'+encodeURIComponent(currentJob.id)+'/devices/'+encodeURIComponent(devSel)+'/photo',{method:'POST',body:fd});if(r.ok){currentJob.devices=(await r.json()).devices;renderDevices()}else alert('Error')}
 async function copyPlan(src){if(!confirm('Copy the plan and devices from survey '+src+'?'))return;const r=await post('/plans/copy',{from:src});const d=await r.json().catch(()=>({}));if(r.ok){currentJob.plans=d.plans;currentJob.devices=d.devices;renderDevices()}else alert(d.error||'Error')}
-let skOps=[],skT='pen',skCur=null;const skC=document.getElementById('sk-c'),skX=skC.getContext('2d');
-function skOpen(){skOps=[];skCur=null;document.getElementById('sk').classList.remove('hidden');skTool('pen');skDraw()}
+const SK_W=1200,SK_H=900;
+let skOps=[],skT='pen',skCur=null,skResizeT=null;const skC=document.getElementById('sk-c'),skX=skC.getContext('2d');
+skC.style.touchAction='none';skC.style.userSelect='none';skC.style.webkitUserSelect='none';skC.setAttribute('draggable','false');
+skC.addEventListener('dragstart',e=>e.preventDefault());
+function skBox(){const r=skC.getBoundingClientRect(),cs=getComputedStyle(skC);
+const bl=parseFloat(cs.borderLeftWidth)||0,bt=parseFloat(cs.borderTopWidth)||0,br=parseFloat(cs.borderRightWidth)||0,bb=parseFloat(cs.borderBottomWidth)||0;
+const pl=parseFloat(cs.paddingLeft)||0,pt=parseFloat(cs.paddingTop)||0,pr=parseFloat(cs.paddingRight)||0,pb=parseFloat(cs.paddingBottom)||0;
+return{left:r.left+bl+pl,top:r.top+bt+pt,width:Math.max(1,r.width-bl-br-pl-pr),height:Math.max(1,r.height-bt-bb-pt-pb)}}
+function skP(e){const r=skBox();return{x:(e.clientX-r.left)*(SK_W/r.width),y:(e.clientY-r.top)*(SK_H/r.height)}}
+function skSize(){const sk=document.getElementById('sk');if(!sk||sk.classList.contains('hidden'))return;
+const dpr=window.devicePixelRatio||1;
+const title=sk.firstElementChild,tools=sk.querySelector('.sk-tools'),hint=document.getElementById('sk-hint'),row=sk.querySelector('.row');
+const chrome=(title?title.getBoundingClientRect().height:0)+(tools?tools.getBoundingClientRect().height:0)+(hint?hint.getBoundingClientRect().height:0)+(row?row.getBoundingClientRect().height:0)+40;
+const padX=(parseFloat(getComputedStyle(sk).paddingLeft)||0)+(parseFloat(getComputedStyle(sk).paddingRight)||0);const maxW=Math.max(80,sk.clientWidth-padX-8),maxH=Math.max(80,Math.min((window.visualViewport?visualViewport.height:window.innerHeight)*0.7,sk.clientHeight-chrome));
+let cssW=maxW,cssH=cssW*SK_H/SK_W;
+if(cssH>maxH){cssH=maxH;cssW=cssH*SK_W/SK_H}
+cssW=Math.max(1,Math.round(cssW));cssH=Math.max(1,Math.round(cssW*SK_H/SK_W));
+if(cssH>maxH){cssH=Math.max(1,Math.round(maxH));cssW=Math.max(1,Math.round(cssH*SK_W/SK_H))}
+skC.style.width=cssW+'px';skC.style.height=cssH+'px';skC.style.objectFit='fill';
+const bw=Math.max(1,Math.round(cssW*dpr)),bh=Math.max(1,Math.round(cssH*dpr));
+if(skC.width!==bw||skC.height!==bh){skC.width=bw;skC.height=bh}}
+function skPrep(ctx){ctx.setTransform(skC.width/SK_W,0,0,skC.height/SK_H,0,0);ctx.lineCap='round';ctx.lineJoin='round'}
+function skOpen(){skOps=[];skCur=null;document.getElementById('sk').classList.remove('hidden');skTool('pen');skSize();skDraw();requestAnimationFrame(function(){skSize();skDraw()})}
 function skClose(){if(skOps.length&&!confirm('Throw away this drawing?'))return;document.getElementById('sk').classList.add('hidden')}
 function skTool(t){skT=t;document.querySelectorAll('.sk-tools button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
 document.getElementById('sk-hint').textContent={pen:'Draw with your finger',line:'Drag to draw a straight line',erase:'Rub out lines',text:'Tap where the room name goes'}[t]}
 function skUndo(){skOps.pop();skDraw()}
-function skP(e){const r=skC.getBoundingClientRect();return{x:(e.clientX-r.left)*skC.width/r.width,y:(e.clientY-r.top)*skC.height/r.height}}
-function skDraw(){const L=document.createElement('canvas');L.width=skC.width;L.height=skC.height;const g=L.getContext('2d');g.lineCap='round';g.lineJoin='round';
+function skDraw(){const L=document.createElement('canvas');L.width=skC.width;L.height=skC.height;const g=L.getContext('2d');skPrep(g);
 skOps.concat(skCur?[skCur]:[]).forEach(o=>{g.globalCompositeOperation=o.t==='erase'?'destination-out':'source-over';g.strokeStyle='#111';g.fillStyle='#111';
 if(o.t==='text'){g.font='bold 40px sans-serif';g.textAlign='center';g.fillText(o.s,o.x,o.y);return}
 g.lineWidth=o.t==='erase'?40:6;g.beginPath();g.moveTo(o.p[0].x,o.p[0].y);(o.t==='line'?[o.p[o.p.length-1]]:o.p).forEach(q=>g.lineTo(q.x,q.y));g.stroke()});
-skX.fillStyle='#fff';skX.fillRect(0,0,skC.width,skC.height);skX.strokeStyle='#dde6f0';skX.lineWidth=1;skX.beginPath();
-for(let x=0;x<=skC.width;x+=40){skX.moveTo(x,0);skX.lineTo(x,skC.height)}for(let y=0;y<=skC.height;y+=40){skX.moveTo(0,y);skX.lineTo(skC.width,y)}skX.stroke();skX.drawImage(L,0,0)}
-skC.addEventListener('pointerdown',e=>{e.preventDefault();const q=skP(e);if(skT==='text'){const s=prompt('Room name','');if(s&&s.trim()){skOps.push({t:'text',x:q.x,y:q.y,s:s.trim().slice(0,40)});skDraw()}return}
+skX.setTransform(1,0,0,1,0,0);skX.fillStyle='#fff';skX.fillRect(0,0,skC.width,skC.height);
+skPrep(skX);skX.strokeStyle='#dde6f0';skX.lineWidth=1;skX.beginPath();
+for(let x=0;x<=SK_W;x+=40){skX.moveTo(x,0);skX.lineTo(x,SK_H)}for(let y=0;y<=SK_H;y+=40){skX.moveTo(0,y);skX.lineTo(SK_W,y)}skX.stroke();
+skX.setTransform(1,0,0,1,0,0);skX.drawImage(L,0,0)}
+function skOnResize(){if(!document.getElementById('sk')||document.getElementById('sk').classList.contains('hidden'))return;clearTimeout(skResizeT);skResizeT=setTimeout(function(){skSize();skDraw()},50)}
+window.addEventListener('resize',skOnResize);window.addEventListener('orientationchange',skOnResize);
+if(window.visualViewport)visualViewport.addEventListener('resize',skOnResize);
+skC.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button!==0)return;e.preventDefault();const q=skP(e);if(skT==='text'){const s=prompt('Room name','');if(s&&s.trim()){skOps.push({t:'text',x:q.x,y:q.y,s:s.trim().slice(0,40)});skDraw()}return}
 try{skC.setPointerCapture(e.pointerId)}catch(_){}skCur={t:skT,p:[q,q]};skDraw()});
 skC.addEventListener('pointermove',e=>{if(!skCur)return;e.preventDefault();const q=skP(e);if(skCur.t==='line')skCur.p[1]=q;else skCur.p.push(q);skDraw()});
-['pointerup','pointercancel'].forEach(t=>skC.addEventListener(t,e=>{if(!skCur)return;skOps.push(skCur);skCur=null;skDraw()}));
-async function skSave(){if(!skOps.length){alert('Draw something first');return}skDraw();const blob=await new Promise(r=>skC.toBlob(r,'image/png'));const fd=new FormData();fd.append('files',blob,'sketch.png');
+['pointerup','pointercancel'].forEach(t=>skC.addEventListener(t,e=>{if(!skCur)return;try{skC.releasePointerCapture(e.pointerId)}catch(_){}skOps.push(skCur);skCur=null;skDraw()}));
+async function skSave(){if(!skOps.length){alert('Draw something first');return}skDraw();
+const out=document.createElement('canvas');const outW=Math.max(SK_W,skC.width),outH=Math.max(SK_H,skC.height);out.width=outW;out.height=outH;
+const ox=out.getContext('2d');ox.drawImage(skC,0,0,outW,outH);
+const blob=await new Promise(r=>out.toBlob(r,'image/png'));const fd=new FormData();fd.append('files',blob,'sketch.png');
 const r=await fetch('/api/jobs/'+encodeURIComponent(currentJob.id)+'/plans',{method:'POST',body:fd});const d=await r.json().catch(()=>({}));if(r.ok){currentJob.plans=d.plans;skOps=[];document.getElementById('sk').classList.add('hidden');renderDevices()}else alert(d.error||'Error')}
 const MCOL=['#ff1744','#2979ff','#00e676','#ffea00','#d500f9','#ff9100'];let mpL=null,mpLay=null,mpM='',mpSel=null,mpRun=null;
 function mjob(){currentJob.map=currentJob.map||{};const m=currentJob.map;m.cameras=m.cameras||[];m.runs=m.runs||[];return m}
