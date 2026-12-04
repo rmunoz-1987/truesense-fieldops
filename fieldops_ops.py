@@ -641,24 +641,150 @@ def accept_change_order(conn, row, name, sig, ip, fo=None):
     return conn.execute('SELECT * FROM change_orders WHERE id=?', (row['id'],)).fetchone()
 
 
-def punch_minutes_in_week(conn, sub, week_start):
-    start = week_start
-    end = (parse_day(week_start) + timedelta(days=7)).isoformat() if parse_day(week_start) else week_start
-    key = ckey(sub)
+def week_bounds(week_start):
+    start = week_start if isinstance(week_start, str) else week_start.isoformat()
+    day = parse_day(start)
+    end = (day + timedelta(days=7)).isoformat() if day else start
+    return start, end
+
+
+def org_slug(org_id=None):
+    try:
+        import fieldops_orgs as _orgs
+        oid = _oid() if org_id is None else int(org_id)
+        return (_orgs.branding(oid) or {}).get('slug') or 'org'
+    except Exception:
+        return 'org'
+
+
+def local_ct(iso, fmt='%m/%d/%Y %I:%M %p'):
+    """Clock times as America/Chicago, for CSV In/Out and Date."""
+    if not iso:
+        return ''
+    try:
+        from zoneinfo import ZoneInfo
+        from datetime import timezone
+        return (datetime.fromisoformat(iso[:19].replace('Z', ''))
+                .replace(tzinfo=timezone.utc)
+                .astimezone(ZoneInfo('America/Chicago'))
+                .strftime(fmt))
+    except Exception:
+        return iso[:16]
+
+
+def punch_counted_minutes(row):
+    """Minutes that count on the timesheet. Open punches are 0 hours."""
+    if not row['out_at']:
+        return 0
+    m = row['minutes'] or 0
+    if not m and row['in_at'] and row['out_at']:
+        try:
+            a = datetime.fromisoformat(row['in_at'].replace('Z', '')[:19])
+            b = datetime.fromisoformat(row['out_at'].replace('Z', '')[:19])
+            m = max(0, int((b - a).total_seconds() // 60))
+        except Exception:
+            m = 0
+    return m
+
+
+def punches_in_week_for_org(conn, sub, week_start, org_id=None):
+    """Week punches for a sub on this org's jobs, or with no job.
+
+    Same week window and lower(trim(sub)) match as the timesheet page.
+    """
+    start, end = week_bounds(week_start)
+    oid = _oid() if org_id is None else int(org_id)
+    return conn.execute(
+        """SELECT p.id, p.job_id, p.sub, p.in_at, p.out_at, p.minutes, p.edit_note,
+                  j.customer, j.title, j.org_id
+           FROM time_punches p
+           LEFT JOIN jobs j ON j.id=p.job_id
+           WHERE lower(trim(p.sub))=? AND p.in_at>=? AND p.in_at<?
+             AND (p.job_id IS NULL OR trim(IFNULL(p.job_id,''))=''
+                  OR j.id IS NULL OR j.org_id=?)
+           ORDER BY p.in_at, p.id""",
+        (ckey(sub), start, end, oid)
+    ).fetchall()
+
+
+def punch_minutes_in_week(conn, sub, week_start, org_id=None):
     total = 0
-    for r in conn.execute(
-        "SELECT minutes, in_at, out_at FROM time_punches WHERE lower(trim(sub))=? AND in_at>=? AND in_at<?",
-        (key, start, end)):
-        m = r['minutes'] or 0
-        if not m and r['in_at'] and r['out_at']:
-            try:
-                a = datetime.fromisoformat(r['in_at'].replace('Z', ''))
-                b = datetime.fromisoformat(r['out_at'].replace('Z', ''))
-                m = max(0, int((b - a).total_seconds() // 60))
-            except Exception:
-                m = 0
-        total += m
+    for r in punches_in_week_for_org(conn, sub, week_start, org_id=org_id):
+        total += punch_counted_minutes(r)
     return total
+
+
+SUB_PAY_CSV_COLUMNS = (
+    'Sub', 'Date', 'Job ID', 'Customer', 'Job title', 'In', 'Out', 'Hours',
+    'Note', 'Hourly rate', 'Flat', 'Pay', 'Status',
+)
+
+
+def _sheet_status_label(sheet):
+    if not sheet:
+        return 'open'
+    st = (sheet['status'] or 'open')
+    if st == 'approved':
+        who = (sheet['approved_by'] or '').strip()
+        return ('approved by %s' % who) if who else 'approved'
+    return st
+
+
+def sub_pay_csv_filename(week_start, org_id=None):
+    start, _end = week_bounds(week_start)
+    return 'sub-pay-%s-%s.csv' % (org_slug(org_id), start)
+
+
+def build_sub_pay_csv(conn, week_start, subs, rates=None, sheets=None, org_id=None):
+    """One row per shift, then a total row per sub. UTF-8 BOM included.
+
+    Totals use punch_minutes_in_week so they match the /timesheets page.
+    """
+    rates = rates or {}
+    sheets = sheets or {}
+    start, _end = week_bounds(week_start)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(SUB_PAY_CSV_COLUMNS)
+    for name in subs:
+        mins = punch_minutes_in_week(conn, name, start, org_id=org_id)
+        sheet = sheets.get(ckey(name))
+        if mins <= 0 and not sheet:
+            continue
+        for p in punches_in_week_for_org(conn, name, start, org_id=org_id):
+            open_punch = not p['out_at']
+            hours = 0 if open_punch else round(punch_counted_minutes(p) / 60, 2)
+            w.writerow([
+                name,
+                local_ct(p['in_at'], '%m/%d/%Y') if p['in_at'] else '',
+                p['job_id'] or '',
+                p['customer'] or '',
+                p['title'] or '',
+                local_ct(p['in_at']) if p['in_at'] else '',
+                'Still clocked in' if open_punch else (local_ct(p['out_at']) if p['out_at'] else ''),
+                hours,
+                (p['edit_note'] or ''),
+                '', '', '', '',
+            ])
+        rate = rates.get(ckey(name)) or {}
+        try:
+            rh = rate['rate_hourly'] if rate and rate['rate_hourly'] is not None else None
+        except (KeyError, TypeError):
+            rh = None
+        try:
+            rf = rate['rate_flat'] if rate and rate['rate_flat'] is not None else None
+        except (KeyError, TypeError):
+            rf = None
+        hours = round(mins / 60, 2)
+        pay = round(hours * (rh or 0) + (rf or 0), 2)
+        w.writerow([
+            name, 'Total', '', '', '', '', '', hours, '',
+            rh if rh is not None else '',
+            rf if rf is not None else '',
+            pay,
+            _sheet_status_label(sheet),
+        ])
+    return '﻿' + buf.getvalue()
 
 
 def register(fo):
@@ -1533,26 +1659,11 @@ function foSubmit(){if(!coPad.hasInk()){alert("Please sign in the box");return f
         subs = techs_list(conn)
         rates = {r['key']: r for r in conn.execute('SELECT * FROM subs')}
         sheets = {(ckey(r['sub'])): r for r in conn.execute('SELECT * FROM timesheet_weeks WHERE week_start=?', (start.isoformat(),))}
-        buf = io.StringIO()
-        w = csv.writer(buf)
-        w.writerow(['sub', 'week_start', 'week_end', 'hours', 'rate_hourly', 'rate_flat', 'pay', 'status'])
-        for name in subs:
-            mins = punch_minutes_in_week(conn, name, start.isoformat())
-            sheet = sheets.get(ckey(name))
-            if mins <= 0 and not sheet:
-                continue
-            rate = rates.get(ckey(name)) or {}
-            rh = rate['rate_hourly'] if rate and 'rate_hourly' in rate.keys() else None
-            rf = rate['rate_flat'] if rate and 'rate_flat' in rate.keys() else None
-            hours = round(mins / 60, 2)
-            pay = round(hours * (rh or 0) + (rf or 0), 2)
-            w.writerow([name, start.isoformat(), (start + timedelta(days=6)).isoformat(), hours,
-                        rh if rh is not None else '', rf if rf is not None else '', pay,
-                        (sheet['status'] if sheet else 'open')])
+        data = build_sub_pay_csv(conn, start.isoformat(), subs, rates=rates, sheets=sheets, org_id=_oid())
+        fname = sub_pay_csv_filename(start.isoformat(), _oid())
         conn.close()
-        data = buf.getvalue()
-        return Response(data, mimetype='text/csv',
-                        headers={'Content-Disposition': 'attachment; filename=sub-pay-%s.csv' % start.isoformat()})
+        return Response(data, mimetype='text/csv; charset=utf-8',
+                        headers={'Content-Disposition': 'attachment; filename=%s' % fname})
 
 
     # end register

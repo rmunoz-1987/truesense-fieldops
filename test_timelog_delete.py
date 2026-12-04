@@ -58,12 +58,25 @@ def timesheet_hours(html, name):
     return float(m.group(1))
 
 
+
 def csv_row(text, name):
+    if text.startswith(chr(0xFEFF)):
+        text = text[1:]
     rows = list(csv.DictReader(io.StringIO(text)))
+    matches = []
     for r in rows:
-        if (r.get('sub') or '').lower() == name.lower():
-            return r
-    return None
+        sub = r.get('Sub') or r.get('sub') or ''
+        if sub.lower() != name.lower():
+            continue
+        rec = dict(r)
+        rec['hours'] = r.get('Hours', r.get('hours'))
+        rec['status'] = r.get('Status', r.get('status'))
+        rec['sub'] = sub
+        matches.append(rec)
+    for rec in matches:
+        if (rec.get('Date') or '') == 'Total':
+            return rec
+    return matches[0] if matches else None
 
 
 def run(org):
@@ -115,7 +128,7 @@ def run(org):
     row = csv_row(exp.get_data(as_text=True), who)
     assert row, 'missing CSV row before delete'
     assert float(row['hours']) == HOURS, row
-    assert row['status'] == 'approved', row
+    assert (row['status'] or '').startswith('approved'), row
 
     # Non-office session cannot delete; punch stays.
     subcl = fo.app.test_client()
@@ -181,7 +194,7 @@ def run(org):
     row2 = csv_row(exp2.get_data(as_text=True), who)
     assert row2, 'approved week disappeared from CSV after delete'
     assert float(row2['hours']) == 0.0, row2
-    assert row2['status'] == 'approved', row2
+    assert (row2['status'] or '').startswith('approved'), row2
     print('org', org, 'ok punch', pid)
 
 

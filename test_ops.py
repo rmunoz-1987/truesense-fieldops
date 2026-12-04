@@ -197,14 +197,25 @@ class OpsTests(unittest.TestCase):
         r = self.c.get('/timesheets/export?start=' + start.isoformat())
         self.assertEqual(r.status_code, 200)
         self.assertIn('text/csv', r.content_type)
+        dispo = r.headers.get('Content-Disposition') or ''
+        self.assertIn('sub-pay-true-sense-%s.csv' % start.isoformat(), dispo)
         text = r.get_data(as_text=True)
+        if text.startswith('\ufeff'):
+            text = text[1:]
         self.assertIn('woody rodriguez', text.lower())
         self.assertIn('160.0', text.replace('160.00', '160.0'))  # 4 hours * 40
         rows = list(csv.DictReader(io.StringIO(text)))
-        pay = [float(x['pay']) for x in rows if 'woody' in x['sub'].lower()]
-        self.assertTrue(pay)
-        self.assertAlmostEqual(pay[0], 160.0)
-        self.assertEqual(rows[0]['status'] if False else [x['status'] for x in rows if 'woody' in x['sub'].lower()][0], 'approved')
+        self.assertIn('Job ID', rows[0].keys())
+        self.assertIn('In', rows[0].keys())
+        self.assertIn('Out', rows[0].keys())
+        totals = [x for x in rows if 'woody' in (x.get('Sub') or '').lower() and (x.get('Date') or '') == 'Total']
+        self.assertTrue(totals)
+        self.assertAlmostEqual(float(totals[0]['Pay']), 160.0)
+        self.assertIn('approved', (totals[0].get('Status') or '').lower())
+        shifts = [x for x in rows if 'woody' in (x.get('Sub') or '').lower() and (x.get('Date') or '') != 'Total']
+        self.assertTrue(shifts)
+        self.assertEqual(shifts[0].get('Job ID'), 'TS-2026-9001')
+        self.assertAlmostEqual(float(shifts[0]['Hours']), 4.0)
         self.c.get('/logout')
         self.login('Woody Rodriguez', 'TestPass1234')
         r = self.c.get('/timesheets', follow_redirects=False)

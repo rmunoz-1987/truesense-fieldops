@@ -60,11 +60,25 @@ def timesheet_hours(html, name):
     return float(m.group(1))
 
 
+
 def csv_row(text, name):
-    for r in csv.DictReader(io.StringIO(text)):
-        if (r.get('sub') or '').lower() == name.lower():
-            return r
-    return None
+    if text.startswith(chr(0xFEFF)):
+        text = text[1:]
+    rows = list(csv.DictReader(io.StringIO(text)))
+    matches = []
+    for r in rows:
+        sub = r.get('Sub') or r.get('sub') or ''
+        if sub.lower() != name.lower():
+            continue
+        rec = dict(r)
+        rec['hours'] = r.get('Hours', r.get('hours'))
+        rec['status'] = r.get('Status', r.get('status'))
+        rec['sub'] = sub
+        matches.append(rec)
+    for rec in matches:
+        if (rec.get('Date') or '') == 'Total':
+            return rec
+    return matches[0] if matches else None
 
 
 def job_hours(jid, sub):
