@@ -5914,7 +5914,7 @@ input,select{width:100%;padding:12px;border:1px solid #ddd;border-radius:10px;fo
 <div>In: {{ p.in_local }}{% if p.in_dist %} &middot; {{ p.in_dist }} from site{% endif %}{% if p.in_flag %} <span class="flag">{{ p.in_flag }}</span>{% endif %}</div>
 <div>Out: {{ p.out_local or '-' }}{% if p.out_dist %} &middot; {{ p.out_dist }} from site{% endif %}{% if p.out_flag %} <span class="flag">{{ p.out_flag }}</span>{% endif %}</div>
 {% if p.edit_note %}<div class="muted">Edited by {{ p.edited_by }} {{ p.edited_local }}: {{ p.edit_note }}</div>{% endif %}
-<details><summary>Edit</summary><form method="post" action="/timelog/edit/{{ p.id }}"><input type="hidden" name="back" value="{{ job }}"><label>In</label><input type="datetime-local" name="in_at" value="{{ p.in_val }}" required><label>Out</label><input type="datetime-local" name="out_at" value="{{ p.out_val }}"><label>Why (required)</label><input name="note" required maxlength="300" placeholder="Forgot to clock out"><button class="btn gold" type="submit">Save Change</button></form></details>
+<details><summary>Edit</summary><form method="post" action="/timelog/edit/{{ p.id }}"><input type="hidden" name="back" value="{{ job }}"><label>Person</label><input name="sub" list="tl-people" maxlength="80" value="{{ p.sub or '' }}" placeholder="Juan Viera"><label>In</label><input type="datetime-local" name="in_at" value="{{ p.in_val }}" required><label>Out</label><input type="datetime-local" name="out_at" value="{{ p.out_val }}"><label>Why (required)</label><input name="note" required maxlength="300" placeholder="Forgot to clock out"><button class="btn gold" type="submit">Save Change</button></form></details>
 <form method="post" action="/timelog/delete/{{ p.id }}" onsubmit="return confirm('Delete this time entry? Hours come off the timesheet.');"><input type="hidden" name="back" value="{{ job }}"><label>Reason (optional)</label><input name="reason" maxlength="300" placeholder="Entered on the wrong job"><button class="btn" type="submit">Delete</button></form></div>
 {% else %}<div class="job muted">No clock ins yet.</div>{% endfor %}</body></html>"""
 
@@ -5967,10 +5967,18 @@ def timelog_edit(pid):
     if oa and oa<ia: return timelog_page(msg='Not saved. Out is before In.', ok=False)
     conn=get_db(); p=conn.execute('SELECT * FROM time_punches WHERE id=?',(pid,)).fetchone()
     if not p: conn.close(); return ('',404)
+    old_sub=p['sub'] or ''
+    who=(request.form.get('sub') or '').strip()[:80] or old_sub
     mins=punch_minutes(ia,oa) if oa else 0
-    conn.execute('UPDATE time_punches SET in_at=?,out_at=?,minutes=?,edit_note=?,edited_by=?,edited_at=? WHERE id=?',(ia,oa,mins,note,me(),datetime.utcnow().isoformat(timespec='seconds'),pid))
+    old_mins=p['minutes'] or 0
+    conn.execute('UPDATE time_punches SET sub=?,in_at=?,out_at=?,minutes=?,edit_note=?,edited_by=?,edited_at=? WHERE id=?',(who,ia,oa,mins,note,me(),datetime.utcnow().isoformat(timespec='seconds'),pid))
     row=conn.execute('SELECT * FROM jobs WHERE id=?',(p['job_id'],)).fetchone()
-    if row: add_hours_for(conn, row, p['sub'], mins-(p['minutes'] or 0))
+    if row:
+        if who!=old_sub:
+            add_hours_for(conn, row, old_sub, -old_mins)
+            add_hours_for(conn, row, who, mins)
+        else:
+            add_hours_for(conn, row, old_sub, mins-old_mins)
     conn.commit(); conn.close()
     return timelog_page(msg='Saved. Hours updated.')
 
